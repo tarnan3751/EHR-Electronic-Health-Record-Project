@@ -88,6 +88,7 @@ function renderStatus(status, waiting) {
     waiting === 0 ? 'All changes sent.' : `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`;
   byId('checked').textContent = checked ? `Checked at ${new Date(status.checkedAt).toLocaleTimeString()}.` : '';
   show(byId('sync-problem'), status.problem);
+  byId('open-browser').hidden = !online;
 }
 
 // An update (src-tauri/src/updates.rs), which the Rust side gives only while the window is unlocked and nothing is
@@ -121,14 +122,47 @@ byId('update-dismiss').addEventListener('click', async () => {
 });
 byId('update-restart').addEventListener('click', () => call('restart_for_update'));
 
-// Signed out, the page offers to sign in, and the phrases can be read but not changed (renderPhrases).
+// Signed out, the page is the sign-in alone: neither view, and no links to them.
 function renderAccount(account) {
   const signedIn = account != null;
   byId('account').hidden = !signedIn;
   byId('account-name').textContent = account ?? '';
   byId('sign-in').hidden = signedIn;
-  byId('add-quick-text').hidden = !signedIn;
+  if (!signedIn) currentView = 'charts-view';
+  viewsOpen = signedIn;
+  renderViews();
 }
+
+// The two views, chosen in the app bar as the web app's pages are (docs/brand: AppBar). Each link names its view's
+// element; Offline charts is the first, and the one a sign-in opens on.
+const viewLinks = [...byId('views').querySelectorAll('a')];
+let currentView = 'charts-view';
+let viewsOpen = false;
+
+function renderViews() {
+  byId('views').hidden = !viewsOpen;
+  for (const link of viewLinks) {
+    const current = link.dataset.view === currentView;
+    if (current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+    byId(link.dataset.view).hidden = !viewsOpen || !current;
+  }
+}
+
+for (const link of viewLinks) {
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (link.dataset.view === currentView) return;
+    // A recording never runs out of sight: leaving the chart stops and saves it, or ends one that hasn't started.
+    if (recording?.recorder?.state === 'recording') recording.recorder.stop();
+    else cancelRecording();
+    currentView = link.dataset.view;
+    renderViews();
+    byId(currentView).querySelector('h1').focus();
+  });
+}
+
+byId('open-browser').addEventListener('click', () => call('open_in_browser'));
 
 function host(url) {
   try {
@@ -173,6 +207,14 @@ function renderConflicts(conflicts) {
   if (json === shownConflicts) return;
   shownConflicts = json;
   byId('conflicts').hidden = conflicts.length === 0;
+  // How many, beside the view's link, as the web app's Inbox shows its count.
+  const count = byId('conflict-count');
+  count.hidden = conflicts.length === 0;
+  count.replaceChildren(
+    el('span', { className: 'sc-visually-hidden', textContent: ', ' }),
+    String(conflicts.length),
+    el('span', { className: 'sc-visually-hidden', textContent: ' not saved' }),
+  );
   byId('conflict-list').replaceChildren(...conflicts.map(conflictItem));
 }
 
@@ -202,8 +244,11 @@ function conflictItem(conflict) {
 // The phrases. Redrawn only when they change; a phrase being edited keeps its form and what's typed in it. Signed
 // out, they can't be changed, since a change has to be sent under someone's session: no Edit buttons, no open forms.
 let shownPhrases = '';
+// The phrases as last given, for a shortcut typed in a draft (expansion, below).
+let phrasesNow = [];
 
 function renderPhrases(phrases, signedIn) {
+  phrasesNow = phrases;
   const json = JSON.stringify({ phrases, signedIn });
   if (json === shownPhrases) return;
   shownPhrases = json;
@@ -214,8 +259,34 @@ function renderPhrases(phrases, signedIn) {
   );
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
   list.replaceChildren(...phrases.map((phrase) => editing.get(phrase.id) ?? phraseItem(phrase, signedIn)));
+  if (!phrases.length) list.append(el('li', { className: 'sc-muted', textContent: 'No phrases.' }));
   focused?.focus();
 }
+
+// Quick text in a draft: a shortcut typed as a word of its own, then a space or a new line, becomes its phrase.
+// `caret` is just after that space. Shortcuts are stored in lowercase, so .NAD is .nad (src-tauri/src/rules.rs).
+// Gives where the shortcut is and the phrase to put there, or nothing.
+function expansion(text, caret, phrases) {
+  if (caret < 2 || !/\s/.test(text[caret - 1])) return null;
+  const end = caret - 1;
+  const start = text.slice(0, end).search(/\S+$/);
+  if (start < 0) return null;
+  const word = text.slice(start, end).toLowerCase();
+  const phrase = phrases.find(({ shortcut }) => shortcut === word);
+  return phrase ? { start, end, body: phrase.body } : null;
+}
+
+// Only what was typed is expanded: never pasted text, a deletion or an undo.
+byId('draft-body').addEventListener('input', (event) => {
+  if (event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
+  const box = event.target;
+  if (box.selectionStart !== box.selectionEnd) return;
+  const found = expansion(box.value, box.selectionStart, phrasesNow);
+  if (!found) return;
+  box.setRangeText(found.body, found.start, found.end);
+  const after = found.start + found.body.length + 1;
+  box.setSelectionRange(after, after);
+});
 
 function phraseItem(phrase, signedIn) {
   const li = el('li', {}, ...phraseText(phrase));

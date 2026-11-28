@@ -14,8 +14,18 @@
   max-width: calc(var(--width-form) + 2 * var(--space-8));
 }
 
+/* The sign-in stands alone on its screen, in the middle as the lock's card is. */
+#sign-in {
+  margin: max(var(--space-4), 6vh) auto 0;
+}
+
 #sign-in > .sc-btn {
   align-self: stretch;
+}
+
+/* A view's title takes the focus when its link is chosen, so a screen reader says where it is; it shows no ring. */
+.sc-page h1[tabindex="-1"]:focus {
+  outline: none;
 }
 
 /* A notice with its buttons under it (an update, a sign-in needed), apart from what follows. */
@@ -27,6 +37,11 @@
 #update > .sc-notice,
 #sign-in-needed > .sc-notice {
   margin-bottom: var(--space-3);
+}
+
+/* The foot of every screen: what's waiting, when a server was last asked, and the version. */
+.desktop-status {
+  margin: var(--space-8) 0 0;
 }
 
 /* The downloaded charts: one button per patient, in a column, framed. */
