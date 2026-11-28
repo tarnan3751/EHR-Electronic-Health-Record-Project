@@ -113,6 +113,8 @@ else
         <div class="sc-actions">
             <button type="submit" class="sc-btn" data-note-save>Save draft</button>
             <button type="submit" asp-page-handler="Review" class="sc-btn sc-btn--primary" data-review>Sign note…</button>
+            @* Discarding asks again on its own page, where it is done. A link, so the editor's script leaves it alone. *@
+            <a class="sc-btn sc-btn--quiet" asp-page="Discard" asp-route-patientId="@Model.Patient.Id" asp-route-draftId="@(RouteData.Values["draftId"])" data-discard-link>Discard draft…</a>
             <p id="note-save-status" class="sc-status" role="status" aria-live="polite">@Model.SaveStatus</p>
         </div>
     </form>

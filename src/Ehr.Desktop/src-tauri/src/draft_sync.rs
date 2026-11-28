@@ -32,6 +32,10 @@ pub struct ServerDraft {
     /// device: the server sends no text, and any copy here is emptied.
     #[serde(default)]
     pub withheld: bool,
+    /// Its author discarded the draft in the web app: the server sends no
+    /// text, and a copy here with nothing waiting to be sent is removed.
+    #[serde(default)]
+    pub discarded: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,6 +130,20 @@ pub fn pull(
     }
     for draft in changed {
         let owner = owner.to_string();
+        if draft.discarded {
+            // Discarded in the web app. A copy here with nothing waiting to be sent goes. One holding text not yet
+            // sent is left as it is: the server refuses its push with "This draft was discarded.", so nothing typed
+            // here is lost without a word. A draft this device never had is not created.
+            let removed = tx.execute(
+                "DELETE FROM clinical_draft_sync WHERE id=?1 AND state='synced' AND EXISTS (
+                    SELECT 1 FROM clinical_drafts WHERE id=?1 AND clinician_id=?2 AND patient_id=?3)",
+                params![draft.id, owner, draft.patient_id],
+            )?;
+            if removed == 1 {
+                tx.execute("DELETE FROM clinical_drafts WHERE id=?1", params![draft.id])?;
+            }
+            continue;
+        }
         if draft.withheld {
             // Signed as a sensitive note. Whatever state the copy here is in, its text goes: the note is final, so
             // nothing local could still be saved to it. A draft this device never had is not created.
@@ -327,6 +345,7 @@ mod tests {
             body: "Theirs".to_owned(),
             version: 2,
             withheld: false,
+            discarded: false,
         };
         answer(
             &mut db,
@@ -382,6 +401,7 @@ mod tests {
             body: String::new(),
             version,
             withheld: true,
+            discarded: false,
         };
 
         // One that was synced from the server, and one typed here and still waiting to be sent.
@@ -392,6 +412,7 @@ mod tests {
             body: "Synthetic sensitive text, synced".to_owned(),
             version: 1,
             withheld: false,
+            discarded: false,
         };
         pull(&mut db, owner, "0", "1", &[server]).unwrap();
         let typed =
@@ -429,5 +450,71 @@ mod tests {
             )
             .unwrap();
         assert_eq!(kept, 0);
+    }
+
+    /// A draft its author discarded in the web app: the server sends it with no text and marked discarded. A copy
+    /// here with nothing waiting to be sent is removed. One holding text typed here and not yet sent is kept as it
+    /// is, for its push to be refused in words. A discarded draft this device never had is not created.
+    #[test]
+    fn a_discarded_draft_is_removed_here_unless_it_holds_text_not_yet_sent() {
+        let mut db = Connection::open_in_memory().unwrap();
+        drafts::initialize(&db).unwrap();
+        initialize(&db).unwrap();
+        let owner = Uuid::now_v7();
+        let patient = Uuid::now_v7();
+        let from_server = |id: &str, body: &str, version, discarded| ServerDraft {
+            id: id.to_owned(),
+            patient_id: patient.to_string(),
+            body: body.to_owned(),
+            version,
+            withheld: false,
+            discarded,
+        };
+
+        let synced = Uuid::now_v7().to_string();
+        let edited = Uuid::now_v7().to_string();
+        pull(
+            &mut db,
+            owner,
+            "0",
+            "1",
+            &[
+                from_server(&synced, "Synthetic draft, synced", 1, false),
+                from_server(&edited, "Synthetic draft, to be edited here", 1, false),
+            ],
+        )
+        .unwrap();
+        assert!(
+            edit(
+                &mut db,
+                owner,
+                patient,
+                Uuid::parse_str(&edited).unwrap(),
+                Some(1),
+                "Synthetic draft, edited here"
+            )
+            .unwrap()
+        );
+
+        let never_here = Uuid::now_v7().to_string();
+        pull(
+            &mut db,
+            owner,
+            "1",
+            "2",
+            &[
+                from_server(&synced, "", 2, true),
+                from_server(&edited, "", 2, true),
+                from_server(&never_here, "", 2, true),
+            ],
+        )
+        .unwrap();
+
+        let shown = list(&db, owner, patient).unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, edited);
+        assert_eq!(shown[0].body, "Synthetic draft, edited here");
+        assert_eq!(shown[0].state, "pending");
+        assert_eq!(waiting(&db, owner).unwrap(), 1);
     }
 }

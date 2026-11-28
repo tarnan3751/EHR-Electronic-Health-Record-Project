@@ -43,6 +43,13 @@ public class ChartModel(PhiReader phi, PatientAssignments assignments, BreakGlas
     [BindProperty(SupportsGet = true)]
     public Guid? Discontinued { get; set; }
 
+    // Set by the discard page's redirect, for the chart's confirmation, which is shown only when that draft is the
+    // reader's own, this patient's, and discarded (PhiReader.DraftDiscardedAsync).
+    [BindProperty(SupportsGet = true)]
+    public Guid? DiscardedDraft { get; set; }
+
+    public bool ConfirmsDiscardedDraft { get; private set; }
+
     // Whether to show the patient's sensitive diagnoses and medications, which the chart otherwise leaves out. Asking
     // is recorded (PhiReader.ChartAsync).
     [BindProperty(SupportsGet = true)]
@@ -218,6 +225,8 @@ public class ChartModel(PhiReader phi, PatientAssignments assignments, BreakGlas
         {
             Drafts = await phi.NoteDraftsAsync(id, HttpContext.RequestAborted);
         }
+
+        ConfirmsDiscardedDraft = DiscardedDraft is { } discarded && await phi.DraftDiscardedAsync(discarded, id, HttpContext.RequestAborted);
         return null;
     }
 }

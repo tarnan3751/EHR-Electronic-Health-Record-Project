@@ -68,7 +68,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
                 // Signed notes marked sensitive (step 10): counted here, in the patient's statement, and left out of
                 // the chart's list unless asked for, like sensitive diagnoses and medications.
                 SensitiveNotes = db.ClinicalNotes.Count(n => n.PatientId == id && n.Sensitive),
-                Drafts = db.ClinicalDrafts.Any(d => d.PatientId == id),
+                Drafts = db.ClinicalDrafts.Any(d => d.PatientId == id && d.DiscardedAt == null),
                 // Pre-visit forms (step 13e): how many, and whether the reader has an answer to review (their own
                 // inbox's item, by the index of what still needs action).
                 Forms = db.QuestionnaireRequests.Count(r => r.PatientId == id),
@@ -773,7 +773,14 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     // their panel). A yes or no, with nothing of the draft, so nothing is recorded here: what follows records its own read.
     public Task<bool> OwnsUnsignedDraftAsync(Guid draft, Guid patient, CancellationToken cancel) =>
         db.ClinicalDrafts.AnyAsync(d => d.Id == draft && d.PatientId == patient && d.ClinicianId == user.UserId
-            && !db.ClinicalNotes.Any(n => n.DraftId == d.Id), cancel);
+            && d.DiscardedAt == null && !db.ClinicalNotes.Any(n => n.DraftId == d.Id), cancel);
+
+    // Whether a draft is the reader's own, for this patient, and discarded: what the chart checks before it says so,
+    // and what the desktop's sync says in place of "no longer available". A yes or no about a draft with no text left,
+    // so nothing is recorded here.
+    public Task<bool> DraftDiscardedAsync(Guid draft, Guid patient, CancellationToken cancel) =>
+        db.ClinicalDrafts.AnyAsync(d => d.Id == draft && d.PatientId == patient && d.ClinicianId == user.UserId
+            && d.DiscardedAt != null, cancel);
 
     // Proxy access (FR-19).
 
@@ -966,11 +973,13 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     public Task<bool> IsAssignedAsync(Guid patient, CancellationToken cancellationToken) =>
         db.PatientAssignments.AnyAsync(a => a.PatientId == patient && a.ClinicianId == user.UserId && a.EndedAt == null, cancellationToken);
 
+    // The reader's own draft for this patient. A discarded draft isn't one: every page and API that opens, saves, signs
+    // or dictates into a draft reads it here, so each answers as for a draft that doesn't exist.
     public async Task<ClinicalDraft?> ReadDraftAsync(Guid id, Guid patient, CancellationToken cancellationToken, bool tracking = true)
     {
         var drafts = tracking ? db.ClinicalDrafts.AsQueryable() : db.ClinicalDrafts.AsNoTracking();
         var draft = await drafts.SingleOrDefaultAsync(
-            d => d.Id == id && d.PatientId == patient && d.ClinicianId == user.UserId, cancellationToken);
+            d => d.Id == id && d.PatientId == patient && d.ClinicianId == user.UserId && d.DiscardedAt == null, cancellationToken);
         if (draft is not null)
         {
             audit.Record(AuditActions.Read, draft.PatientId, DraftsTable, draft.Id, part: AuditParts.NoteDraft);
@@ -980,6 +989,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         return draft;
     }
 
+    // A draft discarded since then is among them, with no text, so the desktop removes its copy (DraftSyncApi).
     public async Task<IReadOnlyList<ClinicalDraft>> ChangedDraftsAsync(Guid[] patients, ulong since, ulong until, CancellationToken cancellationToken)
     {
         var drafts = await ChangeLog.ClinicalDraftsChanged(db, since, until).AsNoTracking()
@@ -1003,7 +1013,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     public async Task<IReadOnlyList<ClinicalDraft>> NoteDraftsAsync(Guid patient, CancellationToken cancel)
     {
         var drafts = await db.ClinicalDrafts.AsNoTracking()
-            .Where(d => d.PatientId == patient && d.ClinicianId == user.UserId
+            .Where(d => d.PatientId == patient && d.ClinicianId == user.UserId && d.DiscardedAt == null
                 && !db.ClinicalNotes.Any(n => n.DraftId == d.Id))
             .OrderByDescending(d => d.Id).ToListAsync(cancel);
         if (drafts.Count > 0)

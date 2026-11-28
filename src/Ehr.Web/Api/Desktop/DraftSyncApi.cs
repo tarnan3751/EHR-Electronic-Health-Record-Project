@@ -24,7 +24,9 @@ static class DraftSyncApi
     public sealed record PushRequest(Guid Key, Guid Id, Guid PatientId, long? BaseVersion, string? Body);
     // Withheld (step 10): the draft was signed as a sensitive note, which is never kept offline. Its text is not sent
     // (Body is empty), and a desktop that has an earlier copy of the text removes it.
-    public sealed record Draft(Guid Id, Guid PatientId, string Body, long Version, bool Withheld = false);
+    // Discarded: its author discarded the draft in the web app. It has no text left (Body is empty), and a desktop
+    // that has a copy removes its text. A build from before this reads it as a draft whose text is now empty.
+    public sealed record Draft(Guid Id, Guid PatientId, string Body, long Version, bool Withheld = false, bool Discarded = false);
     public sealed record PushResult(string Outcome, Draft? Current = null, string? Problem = null);
 
     static Guid? Identify(UserContext user, HttpContext context)
@@ -85,6 +87,14 @@ static class DraftSyncApi
         }
 
         var current = await phi.ReadDraftAsync(request.Id, request.PatientId, cancellationToken);
+        // A discarded draft is read as one that isn't there. Nothing is saved to it, whatever the push holds, even a
+        // repeat of the push that created it: it is never created again.
+        if (current is null && await phi.DraftDiscardedAsync(request.Id, request.PatientId, cancellationToken))
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return Results.Ok(new PushResult("invalid", Problem: "This draft was discarded."));
+        }
+
         if (await db.SyncOperations.AnyAsync(o => o.IdempotencyKey == receipt && o.RowId == request.Id, cancellationToken)
             && current is not null)
         {
@@ -148,5 +158,5 @@ static class DraftSyncApi
     }
 
     static Draft Describe(ClinicalDraft draft, bool withheld = false) =>
-        new(draft.Id, draft.PatientId, withheld ? "" : draft.Body, draft.Version, withheld);
+        new(draft.Id, draft.PatientId, withheld ? "" : draft.Body, draft.Version, withheld, draft.DiscardedAt is not null);
 }

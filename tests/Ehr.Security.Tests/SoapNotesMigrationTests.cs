@@ -47,12 +47,12 @@ public class SoapNotesMigrationTests(MigratedDatabase database) : IClassFixture<
 
     // Every row of the tables a note is kept in, as JSON, without the columns this step added, nor those a later step
     // added to a dictation's review and its proposals (step 16: a review's mode, consent and sensitivity, a proposal's
-    // sensitivity), which a migration after this one gives every row.
+    // sensitivity) or to a draft (when it was discarded), which a migration after this one gives every row.
     async Task<List<string>> RowsAsync() => await AsSuperuserAsync(
         """
         SELECT t || ' ' || (r - 'subjective' - 'objective' - 'note_template_code')::text
         FROM (SELECT 'clinical_notes' AS t, to_jsonb(n) AS r, n.id FROM ehr.clinical_notes n
-              UNION ALL SELECT 'clinical_drafts', to_jsonb(d), d.id FROM ehr.clinical_drafts d
+              UNION ALL SELECT 'clinical_drafts', to_jsonb(d) - 'discarded_at', d.id FROM ehr.clinical_drafts d
               UNION ALL SELECT 'note_addenda', to_jsonb(a), a.id FROM ehr.note_addenda a
               UNION ALL SELECT 'ai_note_reviews', to_jsonb(v) - 'mode' - 'consent_id' - 'sensitive', v.id FROM ehr.ai_note_reviews v
               UNION ALL SELECT 'ai_field_proposals', to_jsonb(p) - 'sensitive', p.id FROM ehr.ai_field_proposals p) AS rows
@@ -158,13 +158,16 @@ public class SoapNotesMigrationTests(MigratedDatabase database) : IClassFixture<
     async Task AssertNotUndoneAsync(string why)
     {
         var columns = await ColumnsAsync();
-        var rows = await AsSuperuserAsync("SELECT to_jsonb(d)::text FROM ehr.clinical_drafts d ORDER BY id");
+        // Without the column a later migration added to drafts (when one was discarded): going down, that migration is
+        // undone, and its column goes, before this one refuses.
+        const string drafts = "SELECT (to_jsonb(d) - 'discarded_at')::text FROM ehr.clinical_drafts d ORDER BY id";
+        var rows = await AsSuperuserAsync(drafts);
         // EF's execution strategy wraps what the database said.
         var refused = Assert.IsType<PostgresException>((await Assert.ThrowsAsync<InvalidOperationException>(() => MigrateAsync(Before))).InnerException);
         Assert.Equal("55000", refused.SqlState);
         Assert.Contains(why, refused.MessageText, StringComparison.Ordinal);
         Assert.Equal(columns, await ColumnsAsync());
-        Assert.Equal(rows, await AsSuperuserAsync("SELECT to_jsonb(d)::text FROM ehr.clinical_drafts d ORDER BY id"));
+        Assert.Equal(rows, await AsSuperuserAsync(drafts));
         Assert.Equal(["true true"], await AsSuperuserAsync(Protection));
         Assert.Equal(["0"], await Accounts.QueryAsync(database.OwnerConnectionString, null, "SELECT count(*) FROM ehr.clinical_drafts"));
     }
