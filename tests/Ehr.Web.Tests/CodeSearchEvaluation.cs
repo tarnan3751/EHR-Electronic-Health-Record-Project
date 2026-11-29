@@ -15,7 +15,7 @@ public static partial class CodeSearchEvaluation
 {
     public sealed record Case(string Kind, string Typed, params string[] Expected);
 
-    public sealed record Outcome(Case Case, int Rank, IReadOnlyList<string> Offered);
+    public sealed record Outcome(Case Case, int Rank, IReadOnlyList<string> Offered, bool LongTail);
 
     public sealed record Scores(int Cases, double Top1, double Top3, double Top8, double Offered, double Mrr)
     {
@@ -25,9 +25,11 @@ public static partial class CodeSearchEvaluation
 
     public sealed record Result(IReadOnlyList<Outcome> Outcomes)
     {
-        public Scores Overall => Score(Outcomes);
+        public Scores Overall => Score([.. Outcomes.Where(outcome => !outcome.LongTail)]);
 
-        public Scores Of(string kind) => Score([.. Outcomes.Where(outcome => outcome.Case.Kind == kind)]);
+        public Scores Of(string kind) => Score([.. Outcomes.Where(outcome => !outcome.LongTail && outcome.Case.Kind == kind)]);
+
+        public Scores Tail => Score([.. Outcomes.Where(outcome => outcome.LongTail)]);
 
         // The scores, overall and per kind, then every case: its rank (- when not offered) and what came first.
         public string Report(bool verbose = true)
@@ -39,13 +41,15 @@ public static partial class CodeSearchEvaluation
                 text.Append(CultureInfo.InvariantCulture, $"{kind,-11} {Of(kind)}\n");
             }
 
+            text.Append(CultureInfo.InvariantCulture, $"long tail   {Tail}\n");
+
             if (verbose)
             {
                 foreach (var outcome in Outcomes)
                 {
                     var rank = outcome.Rank == 0 ? "-" : outcome.Rank.ToString(CultureInfo.InvariantCulture);
                     text.Append(CultureInfo.InvariantCulture,
-                        $"{rank,3}  {outcome.Case.Kind,-10} {outcome.Case.Typed,-22} first: {string.Join(" | ", outcome.Offered.Take(3))}\n");
+                        $"{rank,3}  {(outcome.LongTail ? "tail " : "")}{outcome.Case.Kind,-10} {outcome.Case.Typed,-22} first: {string.Join(" | ", outcome.Offered.Take(3))}\n");
                 }
             }
 
@@ -56,11 +60,11 @@ public static partial class CodeSearchEvaluation
     public static async Task<Result> RunAsync(Func<string, string, Task<IReadOnlyList<ClinicalCode>>> search)
     {
         var outcomes = new List<Outcome>();
-        foreach (var @case in Cases)
+        foreach (var (@case, longTail) in Cases.Select(c => (c, false)).Concat(LongTail.Select(c => (c, true))))
         {
             var offered = (await search(@case.Kind, @case.Typed)).Select(code => code.Display).ToList();
             var at = offered.FindIndex(name => Answers(@case, name));
-            outcomes.Add(new(@case, at + 1, offered));
+            outcomes.Add(new(@case, at + 1, offered, longTail));
         }
 
         return new(outcomes);
@@ -71,7 +75,7 @@ public static partial class CodeSearchEvaluation
 
     // The expected names that no name of their kind matches: a case spelled unlike the reference data.
     public static IEnumerable<string> Unmatched(Func<string, IReadOnlyList<string>> namesOf) =>
-        Cases.SelectMany(@case => @case.Expected.Where(expected => !namesOf(@case.Kind).Any(Pattern(expected).IsMatch))
+        Cases.Concat(LongTail).SelectMany(@case => @case.Expected.Where(expected => !namesOf(@case.Kind).Any(Pattern(expected).IsMatch))
             .Select(expected => $"{@case.Kind} \"{@case.Typed}\": {expected}"));
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);

@@ -20,6 +20,7 @@ None of these tables is patient data. Both apps read them and nothing at runtime
 | `clinical_codes` | Medications | RxNorm Current Prescribable Content, 2 November 2026 (U.S. National Library of Medicine): clinical and branded drugs (SCD, SBD) | 20,061 |
 | `clinical_codes` | Drug allergens | The same RxNorm release: ingredients (IN) | 5,886 |
 | `clinical_codes` | Other allergens | FDA Unique Ingredient Identifiers (UNII), 4 August 2026: 21 substances chosen by this project, each given a FHIR allergy category | 21 |
+| `clinical_codes` (`commonness`, `search_keys`) | The code search's order: how commonly a primary-care clinic picks a code, and other words clinicians type for it | Curated by this project, not counted from use: hand-written in `db/reference/15-code-ranks.sql` (below, "Code search ranks") | 666 codes |
 | `order_catalog_items` | Lab orders | LOINC 2.83, Universal Lab Orders Value Set | 1,519 |
 | `order_catalog_items` | Medication orders | The same RxNorm release: clinical drugs (SCD) | 11,971 |
 | `observation_codes` | Results, vital signs, survey scores | LOINC 2.83: 33 terms chosen by this project, with UCUM units | 33 |
@@ -113,6 +114,10 @@ They are for a demonstration system's synthetic patients and **are not validated
 ### Note templates
 
 Added in the plan's step 14. The visit types a clinician can write a note for, each with a prompt for what to cover in Subjective, Objective, Assessment and Plan: guidance for writing a note of that kind, which the note editor shows under each section's own definition when the clinician picks the visit type (`docs/UC14.md`). They are hand-written in `db/reference/37-note-templates.sql`, for this project and from no published source: follow-up, new patient, acute, well-child and telephone visits. Nothing of a template is put into a note. **Not validated for clinical use:** each needs a clinician's reading before a clinic relies on it. A template a draft was written with can't be taken out of the file: the database refuses it.
+
+### Code search ranks
+
+Added for the code search (`ChartLists.SearchAsync`). `db/reference/15-code-ranks.sql` gives a few hundred codes a commonness from 9 (the commonest) down to 1, and some of them search keys: abbreviations ("htn", "afib", "pcn"), plain words ("high blood pressure", "shellfish") and brand names whose brand products the data lacks. Diagnoses (195) and allergens (81) are listed by code; medications by 93 rules, each a pattern for a plain product's whole name at any strength, which rank 390 names. **Curated, not measured:** chosen from general clinical knowledge of the commonest outpatient diagnoses, prescriptions and recorded allergies, since this clinic's data is synthetic. The file runs after `10-clinical-codes.sql` and fails when a listed code is missing or a rule matches nothing. Every other code has commonness 0 and no keys. `CodeSearchRankingTests` scores the search against an evaluation set and a long tail of codes that aren't ranked.
 
 ### Units
 

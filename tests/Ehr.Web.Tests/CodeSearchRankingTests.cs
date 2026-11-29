@@ -13,14 +13,19 @@ namespace Ehr.Web.Tests;
 // it was last raised. A failure prints every case's rank and what came first, so a regression names its query.
 public class CodeSearchRankingTests(MigratedDatabase database) : IClassFixture<MigratedDatabase>
 {
-    // Top-1, top-3, top-8 and mean reciprocal rank, overall and per kind: the search before ranking (alphabetical starts,
-    // then codes, then word matches by length).
+    // Top-1, top-3, top-8 and mean reciprocal rank, overall and per kind, and of the long tail (CodeSearchEvaluation.LongTail),
+    // as the ranked search reached them. Before ranking (alphabetical starts, then codes, then word matches by length)
+    // they were: overall 0.385, 0.542, 0.653, 0.477; diagnoses 0.233, 0.405, 0.546, 0.340; medications 0.648, 0.761,
+    // 0.859, 0.713; allergens 0.500, 0.667, 0.704, 0.578; the long tail 0.546, 0.701, 0.835, 0.645. The main set is
+    // answered in full, but it was written with the curated ranks and keys it measures (db/reference/15-code-ranks.sql):
+    // the long tail, none of it ranked, is the fairer measure of what ranking costs everything else.
     static readonly Dictionary<string, (double Top1, double Top3, double Top8, double Mrr)> Floors = new()
     {
-        ["overall"] = (0.385, 0.542, 0.653, 0.477),
-        [ClinicalCodeKind.Condition] = (0.233, 0.405, 0.546, 0.340),
-        [ClinicalCodeKind.Medication] = (0.648, 0.761, 0.859, 0.713),
-        [ClinicalCodeKind.Allergen] = (0.500, 0.667, 0.704, 0.578),
+        ["overall"] = (1, 1, 1, 1),
+        [ClinicalCodeKind.Condition] = (1, 1, 1, 1),
+        [ClinicalCodeKind.Medication] = (1, 1, 1, 1),
+        [ClinicalCodeKind.Allergen] = (1, 1, 1, 1),
+        ["long tail"] = (0.825, 0.928, 0.948, 0.877),
     };
 
     static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -43,6 +48,7 @@ public class CodeSearchRankingTests(MigratedDatabase database) : IClassFixture<M
 
         Assert.Empty(CodeSearchEvaluation.Unmatched(kind => names[kind]));
         Assert.True(CodeSearchEvaluation.Cases.Length >= 120);
+        Assert.True(CodeSearchEvaluation.LongTail.Length >= 60);
     }
 
     [Fact]
@@ -59,7 +65,7 @@ public class CodeSearchRankingTests(MigratedDatabase database) : IClassFixture<M
 
         foreach (var (scope, floor) in Floors)
         {
-            var scores = scope == "overall" ? result.Overall : result.Of(scope);
+            var scores = scope switch { "overall" => result.Overall, "long tail" => result.Tail, _ => result.Of(scope) };
             // Each floor as printed, to a tenth of a percent or a thousandth: within half of that is the same score.
             const double printed = 0.0005;
             Assert.True(scores.Top1 >= floor.Top1 - printed && scores.Top3 >= floor.Top3 - printed && scores.Top8 >= floor.Top8 - printed
