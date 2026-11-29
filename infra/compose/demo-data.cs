@@ -1,5 +1,6 @@
 // Fills the local server stack (this folder) with a believable clinic day, for a demonstration: a panel of patients
-// for the test clinician, a week's schedule, a lived-in chart and portal for the test patient, and work in the inbox.
+// for the test clinician, a week's schedule, a lived-in chart and portal for the test patient, work in the inbox, and
+// two quick text phrases to type in a note.
 // For the local stack with synthetic data only: it refuses any address but the stack's. It signs in with the accounts
 // test-accounts.cs set up and drives the web app's own pages, as the clinician and the patient would, so everything it
 // adds passes the same authorization, row-level security, audit trail and write triggers as a person's work. It never
@@ -113,6 +114,13 @@ static class Content
     public const string PanelReason = "Adding to my patients for the demonstration clinic on the local stack";
 
     public static string Mrn(int number) => $"SYN{number:D7}";
+
+    // Quick text for the team's shared list: a shortcut, and the phrase it becomes when typed in a note.
+    public static readonly (string Shortcut, string Body)[] QuickTexts =
+    [
+        (".nad", "No acute distress."),
+        (".rtc", "Return to clinic in 4 weeks, or sooner if symptoms worsen."),
+    ];
 
     // Visit types for the schedule: a reason and a length in minutes.
     public static readonly (string Reason, int Minutes)[] Visits =
@@ -370,6 +378,7 @@ sealed class Demo(Options options)
             await StepAsync("patient", () => PatientAsync(patient));
             await StepAsync("inbox", InboxAsync);
             await StepAsync("charts", ChartsAsync);
+            await StepAsync("quick text", QuickTextAsync);
         }
 
         Console.WriteLine(failed
@@ -1350,6 +1359,37 @@ sealed class Demo(Options options)
         }
 
         return portal;
+    }
+
+    // 6. Quick text: the team's shared phrases, added at the Quick text page as a clinician adds one. A shortcut the
+    // list already has is left as it is, whatever its phrase.
+    async Task<string> QuickTextAsync()
+    {
+        var url = Clinical("/quick-texts");
+        var page = await clinician.GetAsync(url);
+        Expect(page, url.AbsolutePath, "opening Quick text");
+        var said = new List<string>();
+        foreach (var (shortcut, body) in Content.QuickTexts)
+        {
+            if (Listed(page, shortcut))
+            {
+                said.Add($"{shortcut} there already");
+                continue;
+            }
+
+            var done = await clinician.PostAsync(Clinical("/quick-texts?handler=Add"), page, ("Shortcut", shortcut), ("Body", body));
+            if (!Listed(done, shortcut))
+            {
+                throw Unexpected(done, $"adding the quick text {shortcut}");
+            }
+
+            said.Add($"{shortcut} added (\"{body}\")");
+        }
+
+        return string.Join(", ", said);
+
+        static bool Listed(Page shown, string shortcut) =>
+            shown.Html.Contains($@"<span class=""sc-quicktext__shortcut"">{shortcut}</span>", StringComparison.Ordinal);
     }
 
     Uri Clinical(string pathAndQuery) => new(options.Clinical, pathAndQuery);
