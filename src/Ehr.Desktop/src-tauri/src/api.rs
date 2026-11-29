@@ -125,8 +125,14 @@ pub struct OfflineAccess {
     pub expires_unix_seconds: u64,
 }
 
-/// Why the server refused a sign-in, in words for the person.
+/// Why the server refused a sign-in, or another request (sync/request.rs), in words for the person.
 #[derive(Deserialize)]
 pub struct Refusal {
     pub problem: String,
+}
+
+/// ASP.NET's answer to a form that breaks a rule (Results.ValidationProblem): each field's messages, by field.
+#[derive(Deserialize)]
+pub struct ValidationProblem {
+    pub errors: BTreeMap<String, Vec<String>>,
 }
