@@ -51,6 +51,10 @@
 {
     <p class="sc-notice sc-notice--success" role="status" tabindex="-1" data-focus-on-load><span class="sc-notice__state">Order discontinued.</span></p>
 }
+@if (Model.ConfirmsDiscardedDraft)
+{
+    <p class="sc-notice sc-notice--success" role="status" tabindex="-1" data-focus-on-load data-draft-discarded><span class="sc-notice__state">Draft discarded.</span></p>
+}
 @if (Model.SignedOrder is not null && Model.Chart.ReplacedName is not null)
 {
     <p class="sc-notice sc-notice--success" role="status" tabindex="-1" data-focus-on-load><span class="sc-notice__state">Order changed.</span></p>

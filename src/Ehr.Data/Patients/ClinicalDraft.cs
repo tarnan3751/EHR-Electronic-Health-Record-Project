@@ -30,4 +30,9 @@ public sealed class ClinicalDraft
     // Trusted server metadata. Never bound from an editor or draft-sync request. UC 13 must set this
     // transactionally when attaching proposals and clear it only after server-side review of every field.
     public bool HasUnreviewedProposals { get; set; }
+
+    // When its author discarded it, or none. A discarded draft keeps its row, for the audit trail and so the desktop
+    // sync hears of it, and none of its text: the database empties it, sets the time, and refuses every later change
+    // (db/policies/51-draft-discard.sql). The apps read it as a draft that isn't there (PhiReader).
+    public DateTimeOffset? DiscardedAt { get; set; }
 }

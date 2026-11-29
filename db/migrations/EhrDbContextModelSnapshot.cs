@@ -2092,6 +2092,10 @@ namespace Ehr.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("clinician_id");
 
+                    b.Property<DateTimeOffset?>("DiscardedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("discarded_at");
+
                     b.Property<bool>("HasUnreviewedProposals")
                         .HasColumnType("boolean")
                         .HasColumnName("has_unreviewed_proposals");

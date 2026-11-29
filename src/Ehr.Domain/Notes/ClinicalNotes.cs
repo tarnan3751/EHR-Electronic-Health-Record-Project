@@ -86,6 +86,64 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
         return new(200, [], draft);
     }
 
+    // Discards the author's own unsigned draft, for good. The database empties the row, sets the time and refuses every
+    // later change (db/policies/51-draft-discard.sql); the apps then read it as a draft that isn't there
+    // (PhiReader.ReadDraftAsync). No version is asked for: the author is discarding the draft, whatever was last saved
+    // to it. Never while a dictation's review or one of its proposals waits: the page goes through
+    // NoteReviews.DiscardDraftAsync, which closes an open dictation first and then calls this.
+    public async Task<NoteResult> DiscardAsync(Guid patient, Guid id, CancellationToken cancel)
+    {
+        if (!authority.IsPrimaryHost)
+        {
+            return new(503, ["Discarding a draft needs the clinic's server."]);
+        }
+
+        var draft = await phi.ReadDraftAsync(id, patient, cancel);
+        if (draft is null)
+        {
+            return NoteResult.Missing;
+        }
+
+        if (await phi.SignedDraftAsync(id, patient, cancel) is not null)
+        {
+            return new(409, ["This note is signed."]);
+        }
+
+        if (await DiscardProblemsAsync(draft, cancel) is { Count: > 0 } errors)
+        {
+            return new(422, errors);
+        }
+
+        draft.DiscardedAt = DateTimeOffset.UtcNow;
+        draft.Version++;
+        await db.SaveChangesAsync(cancel);
+        return new(200, []);
+    }
+
+    // What stands in the way of discarding a draft as it is: a dictation still being recorded or reviewed, or an order
+    // or allergy one of its dictations proposed that still waits. The database checks the same (guard_draft_discard).
+    public async Task<IReadOnlyList<string>> DiscardProblemsAsync(ClinicalDraft draft, CancellationToken cancel)
+    {
+        var errors = new List<string>();
+        var reviews = await phi.AiReviewsAsync(draft.Id, AuditParts.NoteDraft, cancel);
+        if (reviews.Any(r => r.State == AiReviewStates.Recording))
+        {
+            errors.Add("Finish or discard the unfinished dictation first.");
+        }
+
+        if (draft.HasUnreviewedProposals || reviews.Any(r => r.State == AiReviewStates.Pending))
+        {
+            errors.Add("Finish the dictation review first.");
+        }
+
+        if ((await phi.WaitingChartProposalsAsync([.. reviews.Select(r => r.Id)], AuditParts.NoteDraft, cancel)).Count > 0)
+        {
+            errors.Add("Review the proposed orders and allergies first.");
+        }
+
+        return errors;
+    }
+
     public static IReadOnlyList<string> SigningProblems(ClinicalDraft draft)
     {
         var errors = NoteContent.From(draft).Validate(signing: true).ToList();

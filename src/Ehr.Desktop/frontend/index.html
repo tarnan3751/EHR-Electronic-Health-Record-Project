@@ -18,6 +18,14 @@
     <div class="sc-appbar__brand">
       <img class="sc-appbar__logo" src="img/swiftchart-lockup-reversed.png" alt="SwiftChart" width="105" height="24">
     </div>
+    <!-- The two views (docs/brand: AppBar), shown while someone is signed in: the work on the left and Quick text,
+         the clinician's own, on the right, as in the web app. app.js shows the one chosen. -->
+    <nav id="views" class="sc-appbar__nav" aria-label="Main" hidden>
+      <a class="sc-appbar__link" href="#charts" data-view="charts-view">Offline charts</a>
+      <div class="sc-appbar__account">
+        <a class="sc-appbar__link" href="#quick-text" data-view="phrases">Quick text <span id="conflict-count" class="sc-appbar__count" hidden></span></a>
+      </div>
+    </nav>
     <div class="sc-appbar__end">
       <span id="connection" class="sc-conn" role="status">Connecting…</span>
       <button type="button" id="sync-now" class="sc-appbar__signout">Sync now</button>
@@ -28,12 +36,7 @@
     </div>
   </header>
   <main id="page" class="sc-page">
-    <h1>Quick text</h1>
-
-    <section aria-label="Sync">
-      <p class="sc-status"><span id="waiting"></span> <span id="checked"></span> <span id="version"></span></p>
-      <p id="sync-problem" class="sc-notice sc-notice--warning" hidden></p>
-    </section>
+    <p id="sync-problem" class="sc-notice sc-notice--warning" hidden></p>
 
     <!-- An update, offered only while the window is unlocked and nothing is recording (the expansion plan's step 20;
          src-tauri/src/updates.rs). Its words are set by app.js. -->
@@ -56,7 +59,7 @@
     </section>
 
     <form id="sign-in" class="sc-form sc-card desktop-card" hidden>
-      <h2>Sign in</h2>
+      <h1>Sign in</h1>
       <!-- Where the password goes: the servers this build was made for (src-tauri/src/sync.rs). -->
       <p id="sign-in-servers" class="sc-muted"></p>
       <!-- Why the kept sign-in was forgotten as the app started, when it was (src-tauri/src/main.rs, starting_lock). -->
@@ -80,77 +83,93 @@
 
     <p id="request-error" class="sc-notice sc-notice--danger" role="alert" hidden></p>
 
-    <section id="offline-charts" hidden>
-      <h2>Offline charts</h2>
-      <!-- When the charts were last downloaded: nothing refreshes them but Download my charts (the expansion plan's step 19a). -->
-      <p id="charts-updated" class="sc-status"></p>
-      <div class="sc-actions">
-        <button type="button" id="download-panel" class="sc-btn">Download my charts</button>
+    <!-- Offline charts, the first view: its title with the way to the web app beside it, which is offered while a
+         server answers (main.rs, open_in_browser). -->
+    <section id="charts-view" hidden>
+      <div class="sc-titlebar">
+        <h1 tabindex="-1">Offline charts</h1>
+        <button type="button" id="open-browser" class="sc-btn" hidden>Open in browser</button>
       </div>
-      <p id="clinical-waiting" class="sc-status" role="status"></p>
-      <p id="offline-message" class="sc-status" role="status"></p>
-      <ul id="offline-panel" class="sc-list desktop-panel"></ul>
-      <section id="offline-chart" class="sc-panel" hidden>
-        <div class="desktop-patient">
-          <h3 id="chart-name" class="sc-banner__name"></h3>
-          <p id="chart-demographics" class="sc-banner__meta"></p>
-        </div>
-        <div id="chart-sections" class="desktop-summary"></div>
-        <!-- What the clinician adds here: a draft and a recording on the left, what's saved on the right. -->
-        <div class="desktop-work">
-          <div>
-            <form id="clinical-draft" class="sc-form sc-form--wide">
-              <div class="sc-field sc-field--wide">
-                <label id="draft-label" class="sc-field__label" for="draft-body">New draft</label>
-                <textarea class="sc-field__input" id="draft-body" name="body" rows="5" required></textarea>
-              </div>
-              <div class="sc-actions">
-                <button class="sc-btn">Save draft</button>
-                <button type="button" id="cancel-draft-edit" class="sc-btn sc-btn--quiet" hidden>Cancel</button>
-              </div>
-            </form>
-            <h4>Dictation</h4>
-            <div class="sc-actions">
-              <button type="button" id="record-audio" class="sc-btn">Record audio</button>
-            </div>
-            <p class="sc-muted">English only. For Spanish, use Dictate in the web app.</p>
-            <p id="recording-message" class="sc-status" role="status"></p>
-            <ul id="saved-recordings" class="sc-list"></ul>
-          </div>
-          <div>
-            <h4>Saved drafts</h4>
-            <ul id="saved-drafts" class="sc-list"></ul>
-          </div>
-        </div>
-      </section>
-    </section>
-    <p id="offline-sign-in" class="sc-notice sc-notice--info" hidden>Offline charts unavailable. Sign out and sign in again.</p>
-
-    <section id="conflicts" hidden>
-      <h2>Changes not saved</h2>
-      <ul id="conflict-list" class="sc-quicktexts"></ul>
-    </section>
-
-    <!-- The phrases, and the form that adds one while signed in, in one panel. -->
-    <div class="sc-panel desktop-phrases">
-      <form id="add-quick-text" class="sc-quicktext-form" hidden>
-        <div class="sc-field">
-          <label class="sc-field__label" for="add-shortcut">Shortcut</label>
-          <input class="sc-field__input sc-field__input--mono" id="add-shortcut" name="shortcut" autocomplete="off" placeholder=".nad" aria-describedby="add-shortcut-error">
-          <span class="sc-field__error" id="add-shortcut-error" data-for="shortcut"></span>
-        </div>
-        <div class="sc-field">
-          <label class="sc-field__label" for="add-body">Text</label>
-          <textarea class="sc-field__input" id="add-body" name="body" rows="2" aria-describedby="add-body-error"></textarea>
-          <span class="sc-field__error" id="add-body-error" data-for="body"></span>
-        </div>
+      <p class="sc-lede">Read your patients' charts and write drafts offline. For orders, results and signing, use SwiftChart in the browser.</p>
+      <div id="offline-charts" hidden>
+        <!-- When the charts were last downloaded: nothing refreshes them but Download my charts (the expansion plan's step 19a). -->
+        <p id="charts-updated" class="sc-status"></p>
         <div class="sc-actions">
-          <button class="sc-btn sc-btn--primary">Add phrase</button>
+          <button type="button" id="download-panel" class="sc-btn">Download my charts</button>
         </div>
-      </form>
+        <p id="clinical-waiting" class="sc-status" role="status"></p>
+        <p id="offline-message" class="sc-status" role="status"></p>
+        <ul id="offline-panel" class="sc-list desktop-panel"></ul>
+        <section id="offline-chart" class="sc-panel" hidden>
+          <div class="desktop-patient">
+            <h3 id="chart-name" class="sc-banner__name"></h3>
+            <p id="chart-demographics" class="sc-banner__meta"></p>
+          </div>
+          <div id="chart-sections" class="desktop-summary"></div>
+          <!-- What the clinician adds here: a draft and a recording on the left, what's saved on the right. -->
+          <div class="desktop-work">
+            <div>
+              <form id="clinical-draft" class="sc-form sc-form--wide">
+                <div class="sc-field sc-field--wide">
+                  <label id="draft-label" class="sc-field__label" for="draft-body">New draft</label>
+                  <textarea class="sc-field__input" id="draft-body" name="body" rows="5" required></textarea>
+                </div>
+                <div class="sc-actions">
+                  <button class="sc-btn">Save draft</button>
+                  <button type="button" id="cancel-draft-edit" class="sc-btn sc-btn--quiet" hidden>Cancel</button>
+                </div>
+              </form>
+              <h4>Dictation</h4>
+              <div class="sc-actions">
+                <button type="button" id="record-audio" class="sc-btn">Record audio</button>
+              </div>
+              <p class="sc-muted">English only. For Spanish, use Dictate in the web app.</p>
+              <p id="recording-message" class="sc-status" role="status"></p>
+              <ul id="saved-recordings" class="sc-list"></ul>
+            </div>
+            <div>
+              <h4>Saved drafts</h4>
+              <ul id="saved-drafts" class="sc-list"></ul>
+            </div>
+          </div>
+        </section>
+      </div>
+      <p id="offline-sign-in" class="sc-notice sc-notice--info" hidden>Offline charts unavailable. Sign out and sign in again.</p>
+    </section>
 
-      <ul id="quick-texts" class="sc-quicktexts"></ul>
-    </div>
+    <!-- Quick text, the second view. Signed out, the page is the sign-in alone (app.js, renderViews). -->
+    <section id="phrases" hidden>
+      <h1 tabindex="-1">Quick text</h1>
+      <p class="sc-lede">Reusable phrases, shared across the clinic. In a draft, type a shortcut and a space to insert its text.</p>
+      <section id="conflicts" hidden>
+        <h2>Changes not saved</h2>
+        <ul id="conflict-list" class="sc-quicktexts"></ul>
+      </section>
+
+      <!-- The phrases, and the form that adds one, in one panel. -->
+      <div class="sc-panel desktop-phrases">
+        <form id="add-quick-text" class="sc-quicktext-form">
+          <div class="sc-field">
+            <label class="sc-field__label" for="add-shortcut">Shortcut</label>
+            <input class="sc-field__input sc-field__input--mono" id="add-shortcut" name="shortcut" autocomplete="off" placeholder=".nad" aria-describedby="add-shortcut-error">
+            <span class="sc-field__error" id="add-shortcut-error" data-for="shortcut"></span>
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="add-body">Text</label>
+            <textarea class="sc-field__input" id="add-body" name="body" rows="2" aria-describedby="add-body-error"></textarea>
+            <span class="sc-field__error" id="add-body-error" data-for="body"></span>
+          </div>
+          <div class="sc-actions">
+            <button class="sc-btn sc-btn--primary">Add phrase</button>
+          </div>
+        </form>
+
+        <ul id="quick-texts" class="sc-quicktexts"></ul>
+      </div>
+    </section>
+
+    <!-- At the foot of every screen: what's waiting to be sent, when a server was last asked, and the version. -->
+    <p class="sc-status desktop-status"><span id="waiting"></span> <span id="checked"></span> <span id="version"></span></p>
   </main>
 
   <!-- The lock (the expansion plan's step 19a). While it's up the body has desktop-locked: the app bar and the page are

@@ -790,6 +790,41 @@ fn quit(handle: AppHandle) {
     handle.exit(0);
 }
 
+const NOT_OPENED: &str = "Not opened. The browser couldn't be started.";
+
+/// The page's "Open in browser": opens SwiftChart's web app in the computer's browser, at the server that last
+/// answered. The page gives no address, so the browser is only ever sent to a server this build was made for.
+#[tauri::command]
+fn open_in_browser(app: State<'_, App>) -> Result<(), String> {
+    let server = app.status().server.clone();
+    let server = server.ok_or("Not opened. No server can be reached.")?;
+    let mut browser = browser_command(&server)
+        .and_then(|mut command| command.spawn().ok())
+        .ok_or(NOT_OPENED)?;
+    // Waited for apart, since on Linux the opener can last as long as the browser it starts.
+    std::thread::spawn(move || {
+        let _ = browser.wait();
+    });
+    Ok(())
+}
+
+/// The operating system's own way to open a web address in the default browser. Only a web address is handed over,
+/// so nothing in it can be taken for an option or a file.
+fn browser_command(address: &str) -> Option<std::process::Command> {
+    if !address.starts_with("https://") && !address.starts_with("http://") {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    let (program, before) = ("open", None::<&str>);
+    #[cfg(windows)]
+    let (program, before) = ("rundll32", Some("url.dll,FileProtocolHandler"));
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let (program, before) = ("xdg-open", None::<&str>);
+    let mut command = std::process::Command::new(program);
+    command.args(before).arg(address);
+    Some(command)
+}
+
 const TOO_MANY: &str = "Too many wrong passwords. Sign in when the clinic's server can be reached.";
 
 fn wait_problem(seconds: i64) -> String {
@@ -1055,6 +1090,7 @@ fn main() {
             accept_update,
             dismiss_update,
             restart_for_update,
+            open_in_browser,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");
@@ -1263,10 +1299,27 @@ mod tests {
             "accept_update",
             "dismiss_update",
             "restart_for_update",
+            "open_in_browser",
             "a_command_added_later",
         ];
         assert!(commands.iter().all(|command| !open_after_deletion(command)));
         assert!(open_after_deletion("view") && open_after_deletion("quit"));
+    }
+
+    /// "Open in browser" hands the operating system a web address and nothing else.
+    #[test]
+    fn only_a_web_address_is_handed_to_the_browser() {
+        let command = browser_command("https://ehr.example.com:8443").expect("a web address");
+        assert_eq!(
+            command
+                .get_args()
+                .last()
+                .and_then(|address| address.to_str()),
+            Some("https://ehr.example.com:8443")
+        );
+        for other in ["", "-a Calculator", "file:///etc/hosts", "/etc/hosts"] {
+            assert!(browser_command(other).is_none(), "{other}");
+        }
     }
 
     /// TC-UC7-12 (proposed FR-69): the remote wipe's marker deletes what's kept here only for a sign-in made with the

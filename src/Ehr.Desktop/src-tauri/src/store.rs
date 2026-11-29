@@ -919,6 +919,7 @@ mod tests {
                         body: "Synthetic first draft".to_owned(),
                         version: 1,
                         withheld: false,
+                        discarded: false,
                     },
                 },
             )

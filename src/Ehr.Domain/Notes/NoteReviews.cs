@@ -206,7 +206,15 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
         if (review.State != AiReviewStates.Pending) return ReviewResult.Invalid("Retrieve the visit's draft before finishing its review.");
         if (draft.Version != version) return ReviewResult.Conflict(draft.Version);
         if (await phi.SignedDraftAsync(draft.Id, draft.PatientId, cancel) is not null) return ReviewResult.Signed;
-        var waiting = (await phi.AiProposalsAsync(id, cancel, tracking: true)).Where(p => p.State == AiProposalStates.Pending).ToList();
+        await RejectWaitingAndFinishAsync(review, draft, cancel);
+        return new(200, [], review, draft.Version);
+    }
+
+    // Every proposal of a pending review that still waits is rejected, each with its own recorded decision, nothing is
+    // added to the note, and the review is finished.
+    async Task RejectWaitingAndFinishAsync(AiNoteReview review, ClinicalDraft draft, CancellationToken cancel)
+    {
+        var waiting = (await phi.AiProposalsAsync(review.Id, cancel, tracking: true)).Where(p => p.State == AiProposalStates.Pending).ToList();
         foreach (var proposal in waiting)
         {
             proposal.State = AiProposalStates.Rejected;
@@ -218,7 +226,51 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
         Advance(draft);
         await db.SaveChangesAsync(cancel);
         await FinishAsync(review, draft, cancel);
-        return new(200, [], review, draft.Version);
+    }
+
+    // What stands in the way of discarding a draft, which the page says before its button is pressed: an order or
+    // allergy one of its dictations proposed that still waits. Each is an instruction its clinician dictated, decided on
+    // its own review, and no page would show it once the draft is gone.
+    public async Task<IReadOnlyList<string>> DraftDiscardProblemsAsync(Guid draft, CancellationToken cancel)
+    {
+        var reviews = await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel);
+        return (await phi.WaitingChartProposalsAsync([.. reviews.Select(r => r.Id)], AuditParts.NoteDraft, cancel)).Count > 0
+            ? ["Review the proposed orders and allergies first."]
+            : [];
+    }
+
+    // Whether a dictation into the draft is still open: being recorded, or waiting for its review. Discarding the draft
+    // closes it, and the page says so.
+    public async Task<bool> HasOpenDictationAsync(Guid draft, CancellationToken cancel) =>
+        (await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel)).Any(r => r.State is AiReviewStates.Recording or AiReviewStates.Pending);
+
+    // Discards the author's own unsigned draft with whatever dictation it still has open ("Discard draft"). A dictation
+    // still being recorded is cancelled; one waiting for review has every field still waiting rejected and is finished,
+    // so nothing of it goes into any note, and a recorded visit's transcript goes with its review. Then the draft is
+    // discarded (ClinicalNotes.DiscardAsync). All under the draft's row lock, as every review change is.
+    public async Task<NoteResult> DiscardDraftAsync(Guid patient, Guid draftId, CancellationToken cancel)
+    {
+        if (!authority.IsPrimaryHost) return new(503, ["Discarding a draft needs the clinic's server."]);
+        var draft = await phi.LockDraftAsync(draftId, patient, cancel);
+        if (draft is null) return NoteResult.Missing;
+        if (await phi.SignedDraftAsync(draftId, patient, cancel) is not null) return new(409, ["This note is signed."]);
+        if (await DraftDiscardProblemsAsync(draftId, cancel) is { Count: > 0 } problems) return new(422, problems);
+        foreach (var open in await phi.AiReviewsAsync(draftId, AuditParts.NoteDraft, cancel))
+        {
+            if (open.State is not (AiReviewStates.Recording or AiReviewStates.Pending)) continue;
+            var review = (await phi.AiReviewAsync(open.Id, cancel, tracking: true))!;
+            if (review.State == AiReviewStates.Recording)
+            {
+                review.State = AiReviewStates.Cancelled;
+                await db.SaveChangesAsync(cancel);
+            }
+            else
+            {
+                await RejectWaitingAndFinishAsync(review, draft, cancel);
+            }
+        }
+
+        return await notes.DiscardAsync(patient, draftId, cancel);
     }
 
     // What a visit's review says once its transcript has gone while it was open: after the days the clinic keeps one.

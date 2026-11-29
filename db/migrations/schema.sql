@@ -2499,3 +2499,11 @@ VALUES ('20261127100300_DesktopSessionRevokedBy', '10.0.13');
 
 COMMIT;
 
+START TRANSACTION;
+ALTER TABLE ehr.clinical_drafts ADD discarded_at timestamp with time zone;
+
+INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
+VALUES ('20261128224003_DiscardClinicalDrafts', '10.0.13');
+
+COMMIT;
+
