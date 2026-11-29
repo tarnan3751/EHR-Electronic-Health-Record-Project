@@ -175,7 +175,7 @@ function unread(holder, failed, nav) {
 }
 
 // The chart's notes panel: "Your drafts" and "Signed notes".
-export function listScreen({ sensitive = false } = {}) {
+function listScreen({ sensitive = false } = {}) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_list', { patient: nav.patient.id, sensitive });
     holder.append(nav.backToChart(), heading('Clinical notes'), ...extraNotices(extra));
@@ -238,7 +238,7 @@ const editor = (nav, draftId) => editorScreen(nav, draftId, {
 });
 
 // A signed note, read-only, with its addenda and its visit summaries (the View page).
-export function noteScreen(noteId, { sensitive = false } = {}) {
+function noteScreen(noteId, { sensitive = false } = {}) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_note', { patient: nav.patient.id, noteId, sensitive: sensitive || Boolean(extra.showSensitive) });
     holder.append(nav.backLink('Back to notes'));
@@ -355,7 +355,7 @@ export function sectionsOf(sections) {
 }
 
 // A visit summary's three parts, a withdrawn one struck through.
-export function summaryParts(summary) {
+function summaryParts(summary) {
   const part = el('section', { className: 'sc-note' });
   const parts = [['What we talked about', summary.talkedAbout], ['What we found', summary.found], ['What happens next', summary.nextSteps]];
   for (const [title, text] of parts) {
@@ -367,7 +367,7 @@ export function summaryParts(summary) {
 }
 
 // A draft as the server has it, to sign: Confirm signature, with the page's words.
-export function draftScreen(draftId) {
+function draftScreen(draftId) {
   const draw = async (holder, extra, nav) => {
     const [answer, view] = await Promise.all([ask('notes_draft', { patient: nav.patient.id, draftId }), call('view')]);
     holder.append(nav.backLink('Back to draft'), heading('Confirm signature'), ...extraNotices(extra));
@@ -387,7 +387,7 @@ export function draftScreen(draftId) {
 
 // Discard draft, a screen of its own as the web's Discard page: the draft as saved, what stands in the way, the
 // at-the-clinic line, and Discard draft; no sign button near it.
-export function discardScreen(draftId) {
+function discardScreen(draftId) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });
     holder.append(nav.backLink('Back to draft'), heading('Discard draft'), ...extraNotices(extra));

@@ -13,7 +13,7 @@ export { announced, ask, busy, failureNotice, link, loading, showFields } from '
 // The clinic's time zone, as the server's last answer named it, to write its times in.
 let zone = 'UTC';
 
-export function setZone(given) {
+function setZone(given) {
   if (given) zone = given;
 }
 
@@ -80,7 +80,7 @@ export function heading(words) {
 
 // A success notice of what was just done, or a failure's, announced, to put at the top of a screen. `notice` is
 // { state, words, tone } or a failure from ask().
-export function topNotice(notice) {
+function topNotice(notice) {
   if (!notice) return null;
   if (notice.kind) return failureNotice(notice, 'Not saved.');
   const element = el('p', { className: `sc-notice sc-notice--${notice.tone ?? 'success'}`, tabIndex: -1 },

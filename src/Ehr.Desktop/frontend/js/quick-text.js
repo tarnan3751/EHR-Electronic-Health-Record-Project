@@ -66,7 +66,7 @@ let shownPhrases = '';
 // The phrases as last given, for a shortcut typed in a draft (expansion, below).
 let phrasesNow = [];
 
-export function currentPhrases() {
+function currentPhrases() {
   return phrasesNow;
 }
 
