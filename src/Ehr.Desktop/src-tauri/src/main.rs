@@ -21,6 +21,7 @@ mod api;
 mod asking;
 mod capture;
 mod key;
+mod notes;
 mod patients;
 mod rules;
 mod store;
@@ -1252,6 +1253,15 @@ fn main() {
             admin::admin_emergency_access,
             admin::admin_review,
             admin::admin_inbox,
+            notes::notes_list,
+            notes::notes_note,
+            notes::notes_draft,
+            notes::notes_sign,
+            notes::notes_discard,
+            notes::notes_add_addendum,
+            notes::notes_change_sensitivity,
+            notes::notes_release_summary,
+            notes::notes_withdraw_summary,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");

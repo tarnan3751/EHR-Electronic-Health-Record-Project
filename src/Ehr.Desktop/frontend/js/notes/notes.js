@@ -1,0 +1,329 @@
+// The patient's notes, opened from the chart in the Patients view ("Notes", in the Clinical notes panel): the
+// clinician's drafts and the signed notes, as the web chart lists them; a signed note with its addenda and visit
+// summaries, as its page shows it (View); and a draft as the server has it, to sign (Confirm signature) or discard
+// (Discard draft). The forms that change a signed note are in forms.js. Every screen asks the Rust side (notes.rs),
+// which asks the server each time: nothing of a note is kept on this computer, so with no server a screen says it needs
+// one. The words are the web pages'.
+//
+// A note is typed in the desktop's own draft editor, in Offline charts ("New note" goes there), whose drafts reach the
+// server through the draft sync; these screens act on the drafts the server has.
+//
+// The screens are drawn one at a time in the chart action's place (patients/actions.js), each with a way back to the
+// one it was opened from: the list back to the chart, a note or a draft back to the list, a form back to its note.
+// Imports only what is after it in main.js's list.
+
+import { ask, announced, busy, failureNotice, link, loading } from '../admin/common.js';
+import { openChart } from '../charts/chart.js';
+import { button, el, notice } from '../dom.js';
+import { registerChartAction } from '../patients/actions.js';
+import { clinicTime } from '../patients/parts.js';
+import { call } from '../tauri.js';
+import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
+
+registerChartAction({ id: 'notes', label: 'Notes', panel: 'notes', open: (patient, screen) => navigator(patient, screen).open(listScreen()) });
+
+// The way between the notes screens, inside the chart action's place. Each screen is a function that draws into an
+// element it is given (with this navigator), asking the server first; the place shows "Loading…" meanwhile, and a
+// screen that comes back after the person went elsewhere is dropped.
+function navigator(patient, screen) {
+  const stack = [];
+  const nav = {
+    patient,
+    zone: 'UTC',
+    backToChart: () => screen.backLink(),
+    // A screen over the one shown.
+    open(draw) {
+      stack.push(draw);
+      return show(draw);
+    },
+    // The screen shown, drawn again (asked of the server again), with `extra` for it: what was just done, or a notice.
+    redraw(extra) {
+      return show(stack.at(-1), extra);
+    },
+    // In place of the screen shown, as when a draft just signed becomes its note.
+    replace(draw, extra) {
+      stack[stack.length - 1] = draw;
+      return show(draw, extra);
+    },
+    // Back to the screen this one was opened from, drawn again with `extra`; from the first, back to the chart.
+    back(extra) {
+      stack.pop();
+      if (!stack.length) return screen.close({ refresh: true });
+      return show(stack.at(-1), extra);
+    },
+    // The way back to the screen this one was opened from, in its words.
+    backLink(words) {
+      return el('div', { className: 'sc-pagehead' }, el('p', {}, link(words, () => nav.back(), 'sc-back')));
+    },
+  };
+
+  async function show(draw, extra = {}) {
+    const holder = el('div', { className: 'desktop-notes' });
+    screen.element.replaceChildren(loading());
+    await draw(holder, extra);
+    if (!screen.isOpen() || stack.at(-1) !== draw) return;
+    screen.element.replaceChildren(holder);
+    holder.querySelector('h2')?.focus();
+  }
+
+  current = nav;
+  return nav;
+}
+
+// The navigator the notes screens are drawn in: one at a time, the latest opened from a chart.
+let current = null;
+
+const heading = (text, ...more) => el('h2', { tabIndex: -1, textContent: text }, ...more);
+const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
+const tag = (text, tone = '') => el('span', { className: `sc-tag${tone ? ` sc-tag--${tone}` : ''}`, textContent: text });
+const stated = (state, text, tone) => announced(notice(state, text, tone), tone);
+
+// What was just done (the page's "Addendum signed." and the rest), or a notice to show above the screen.
+function extraNotices({ done, warning } = {}) {
+  return [
+    ...(done ? [stated(done, '', 'success')] : []),
+    ...(warning ? [warning] : []),
+  ];
+}
+
+// A read that didn't happen: its notice, "Try again" asking again.
+function unread(holder, failed, nav) {
+  const shown = failureNotice(failed, 'Not shown.', () => nav.redraw());
+  if (shown) holder.append(shown);
+}
+
+// The chart's notes panel: "Your drafts" and "Signed notes".
+export function listScreen({ sensitive = false } = {}) {
+  const draw = async (holder, extra) => {
+    const nav = current;
+    const answer = await ask('notes_list', { patient: nav.patient.id, sensitive });
+    holder.append(nav.backToChart(), heading('Clinical notes'), ...extraNotices(extra));
+    if (answer.failed) return unread(holder, answer.failed, nav);
+    const list = answer.value;
+    nav.zone = list.clinicTimeZone;
+    const again = (shown) => nav.replace(listScreen({ sensitive: shown }));
+    if (list.sensitiveShown) {
+      holder.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive items shown.' }),
+        ' Your view is logged. ', link('Hide sensitive items', () => again(false))));
+    } else if (list.sensitiveHidden > 0) {
+      const n = list.sensitiveHidden;
+      holder.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive items hidden.' }),
+        ` ${n} signed ${n === 1 ? 'note is' : 'notes are'} not shown. `, link('Show sensitive items', () => again(true))));
+    }
+    holder.append(list.onPanel
+      ? el('div', { className: 'sc-actions' }, button('New note', () => newNote(nav.patient), 'sc-btn sc-btn--compact'))
+      : muted('To write a note, add this patient to My patients.'));
+    if (list.drafts.length) {
+      holder.append(el('h3', { textContent: 'Your drafts' }), el('ul', { className: 'sc-list' },
+        ...list.drafts.map((draft) => el('li', {}, link('Open draft', () => nav.open(draftScreen(draft.id))), ' · unsigned'))));
+    }
+    if (list.notes.length) {
+      holder.append(el('h3', { textContent: 'Signed notes' }), el('ul', { className: 'sc-list' }, ...list.notes.map((note) => el('li', {},
+        link(`Signed note · ${clinicTime(note.signedAt, list.clinicTimeZone)}`, () => nav.open(noteScreen(note.id, { sensitive }))),
+        ...(note.sensitive ? [' ', tag('Sensitive', 'warning')] : []),
+        ...(note.summaryReleased ? [' ', tag('Summary released')] : [])))));
+    } else {
+      holder.append(muted(list.sensitiveHidden > 0 ? 'No other signed notes.' : 'No signed notes.'));
+    }
+  };
+  return draw;
+}
+
+// "New note": the draft editor in Offline charts, on this patient's chart, kept there for the clinician on the panel.
+function newNote(patient) {
+  document.querySelector('a[data-view="charts-view"]')?.click();
+  void openChart(patient.id);
+}
+
+// A signed note, read-only, with its addenda and its visit summaries (the View page).
+export function noteScreen(noteId, { sensitive = false } = {}) {
+  const draw = async (holder, extra) => {
+    const nav = current;
+    const answer = await ask('notes_note', { patient: nav.patient.id, noteId, sensitive: sensitive || Boolean(extra.showSensitive) });
+    holder.append(nav.backLink('Back to notes'));
+    if (answer.failed) {
+      holder.append(heading('Clinical note'), ...extraNotices(extra));
+      return unread(holder, answer.failed, nav);
+    }
+    const view = answer.value;
+    nav.zone = view.clinicTimeZone;
+    const at = (moment) => clinicTime(moment, view.clinicTimeZone);
+    const note = view.note;
+    const offered = view.onPanel && view.canWrite;
+    const shownAgain = (shown) => nav.replace(noteScreen(noteId, { sensitive: shown }));
+    const reopen = (done) => nav.redraw(done);
+    holder.append(heading('Clinical note ', tag('Signed · read-only', 'success'), ...(note.sensitive ? [' ', tag('Sensitive', 'warning')] : [])));
+    holder.append(...(extra.done || extra.warning ? extraNotices(extra) : [stated('Signed.', '', 'success')]));
+    if (view.waitingProposals > 0) {
+      const one = view.waitingProposals === 1;
+      holder.append(notice('Awaiting review.', `${one ? 'An order or allergy' : `${view.waitingProposals} orders or allergies`} proposed from dictation.`, 'warning'));
+    }
+    if (note.sensitive) holder.append(notice('Sensitive note.', 'Your view is logged.', 'info'));
+
+    const changeWords = (change) => muted(`${change.words} ${at(change.at)}: ${change.reason}`);
+    const doc = el('div', { className: 'sc-notedoc' },
+      el('dl', { className: 'record' }, el('dt', { textContent: 'Signed by' }), el('dd', { textContent: note.signer }),
+        el('dt', { textContent: 'Signed' }), el('dd', {}, el('time', { dateTime: note.signedAt, textContent: at(note.signedAt) }))),
+      sectionsOf(note.sections));
+    if (note.sensitivityChange) doc.append(changeWords(note.sensitivityChange));
+    if (offered) {
+      doc.append(el('p', {}, link(note.sensitive ? 'Unmark this note as sensitive' : 'Mark this note sensitive',
+        () => nav.open(sensitivityForm(nav, view, { kind: 'note' }, reopen)))));
+    }
+    holder.append(doc);
+
+    // Addenda: the note never changes; each addendum is a signed text after it, oldest first.
+    const addenda = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Addenda' }));
+    if (view.addenda.sensitiveHidden > 0) {
+      const n = view.addenda.sensitiveHidden;
+      addenda.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive addenda hidden.' }),
+        ` ${n} ${n === 1 ? 'addendum is' : 'addenda are'} not shown. `, link('Show sensitive addenda', () => shownAgain(true))));
+    } else if (view.addenda.sensitiveShown && !note.sensitive && view.addenda.shown.some((a) => a.sensitive)) {
+      addenda.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive addenda shown.' }),
+        ' Your view is logged. ', link('Hide sensitive addenda', () => shownAgain(false))));
+    }
+    if (!view.addenda.shown.length) {
+      addenda.append(muted(view.addenda.sensitiveHidden > 0 ? 'No other addenda.' : 'No addenda.'));
+    } else {
+      addenda.append(el('ol', { className: 'sc-list' }, ...view.addenda.shown.map((addendum) => el('li', {},
+        el('p', {}, el('strong', { textContent: addendum.byNoteAuthor ? addendum.author : `Addendum by ${addendum.author}, not the note's author` }),
+          el('span', { className: 'sc-muted', textContent: ` · signed ${at(addendum.signedAt)}` }),
+          ...(addendum.sensitive ? [' ', tag(addendum.sensitiveInherited ? 'Sensitive with the note' : 'Sensitive', 'warning')] : [])),
+        el('p', { className: 'sc-note__text', textContent: addendum.text }),
+        ...(addendum.sensitivityChange ? [changeWords(addendum.sensitivityChange)] : []),
+        ...(offered && addendum.canChangeSensitivity
+          ? [el('p', {}, link(addendum.sensitive ? 'Unmark as sensitive' : 'Mark sensitive',
+            () => nav.open(sensitivityForm(nav, view, { kind: 'addendum', item: addendum }, reopen))))]
+          : [])))));
+    }
+    if (!view.onPanel) addenda.append(muted('To sign an addendum, add this patient to My patients.'));
+    else if (view.canWrite) addenda.append(el('p', {}, button('Add addendum', () => nav.open(addendumForm(nav, view, reopen)))));
+    holder.append(addenda);
+
+    // The visit summary: what the patient reads of this note, written for them.
+    const summary = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Visit summary' }));
+    if (view.summaries.sensitiveHidden > 0) {
+      const n = view.summaries.sensitiveHidden;
+      summary.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive summaries hidden.' }),
+        ` ${n} ${n === 1 ? 'visit summary is' : 'visit summaries are'} not shown. `, link('Show sensitive summaries', () => shownAgain(true))));
+    } else if (view.summaries.sensitiveShown && !note.sensitive && view.summaries.shown.some((s) => s.sensitive)) {
+      summary.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive summaries shown.' }),
+        ' Your view is logged. ', link('Hide sensitive summaries', () => shownAgain(false))));
+    }
+    if (!view.summaries.hasStanding) summary.append(muted('No visit summary released.'));
+    for (const each of view.summaries.shown) {
+      const sensitiveTag = each.sensitive ? [' ', tag(each.sensitiveInherited ? 'Sensitive with the note' : 'Sensitive', 'warning')] : [];
+      const item = el('div', {});
+      item.dataset.summary = each.withdrawnAt ? 'withdrawn' : 'standing';
+      item.append(each.withdrawnAt
+        ? el('p', { className: 'sc-muted' }, `Released by ${each.releasedBy}, ${at(each.releasedAt)}. `, el('strong', { textContent: `Withdrawn by ${each.withdrawnBy}` }),
+          ` · ${at(each.withdrawnAt)}: ${each.withdrawnReason}`, ...sensitiveTag)
+        : el('p', {}, el('strong', { textContent: `Released to the patient by ${each.releasedBy}` }),
+          el('span', { className: 'sc-muted', textContent: ` · ${at(each.releasedAt)}` }), ...sensitiveTag));
+      item.append(el('div', { className: 'sc-notedoc' }, summaryParts(each)));
+      if (each.sensitivityChange) item.append(changeWords(each.sensitivityChange));
+      if (offered) {
+        const offers = [];
+        if (!each.withdrawnAt) offers.push(link('Withdraw summary…', () => nav.open(withdrawForm(nav, view, each, reopen))));
+        if (each.canChangeSensitivity) {
+          if (offers.length) offers.push(' · ');
+          offers.push(link(each.sensitive ? 'Unmark as sensitive' : 'Mark sensitive',
+            () => nav.open(sensitivityForm(nav, view, { kind: 'summary', item: each }, reopen))));
+        }
+        if (offers.length) item.append(el('p', {}, ...offers));
+      }
+      summary.append(item);
+    }
+    if (!view.onPanel) summary.append(muted('To write a visit summary, add this patient to My patients.'));
+    else if (view.canWrite && !view.summaries.hasStanding) summary.append(el('p', {}, button('Write visit summary', () => nav.open(summaryForm(nav, view, reopen)))));
+    holder.append(summary);
+  };
+  return draw;
+}
+
+// A note's sections, read-only, under the headings it was written with.
+export function sectionsOf(sections) {
+  const part = el('section', { className: 'sc-note' });
+  if (sections.length && sections[0].title === 'History') part.append(muted('Earlier format: History, Assessment and Plan.'));
+  for (const section of sections) part.append(el('h3', { textContent: section.title }), el('p', { className: 'sc-note__text', textContent: section.text }));
+  return part;
+}
+
+// A visit summary's three parts, a withdrawn one struck through.
+export function summaryParts(summary) {
+  const part = el('section', { className: 'sc-note' });
+  const parts = [['What we talked about', summary.talkedAbout], ['What we found', summary.found], ['What happens next', summary.nextSteps]];
+  for (const [title, text] of parts) {
+    part.append(el('h3', { textContent: title }), summary.withdrawnAt
+      ? el('p', { className: 'sc-note__text sc-muted' }, el('s', { textContent: text }))
+      : el('p', { className: 'sc-note__text', textContent: text }));
+  }
+  return part;
+}
+
+// A draft as the server has it: Confirm signature, then Discard draft, each with the page's words.
+export function draftScreen(draftId) {
+  const draw = async (holder, extra) => {
+    const nav = current;
+    const [answer, view] = await Promise.all([ask('notes_draft', { patient: nav.patient.id, draftId }), call('view')]);
+    holder.append(nav.backLink('Back to notes'), heading('Confirm signature'), ...extraNotices(extra));
+    if (answer.failed) return unread(holder, answer.failed, nav);
+    const draft = answer.value;
+    nav.zone = draft.clinicTimeZone;
+    holder.append(el('div', { className: 'sc-notedoc' }, sectionsOf(draft.sections)));
+    if (draft.signingProblems.length) {
+      holder.append(announced(el('div', { className: 'sc-notice sc-notice--danger' },
+        ...draft.signingProblems.map((problem) => el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not ready to sign.' }), ` ${problem}`))), 'danger'));
+    } else if (draft.canWrite) {
+      holder.append(signForm(nav, draft, view?.status?.account));
+    }
+
+    const discard = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Discard draft' }));
+    if (draft.discardAtTheClinic) {
+      discard.append(notice('Read-only here.', 'Finish this review at the clinic.', 'warning'));
+    } else if (draft.canWrite) {
+      if (draft.discardProblems.length) {
+        discard.append(announced(el('div', { className: 'sc-notice sc-notice--danger' },
+          ...draft.discardProblems.map((problem) => el('p', {}, el('span', { className: 'sc-notice__state', textContent: "Can't be discarded." }), ` ${problem}`))), 'danger'));
+      }
+      if (draft.openDictation) discard.append(muted('The dictation waiting on this draft is discarded with it.'));
+      discard.append(muted("This can't be undone."));
+      const place = el('div');
+      const discarding = button('Discard draft', () => busy(discarding, async () => {
+        const done = await ask('notes_discard', { patient: nav.patient.id, draftId, version: draft.version });
+        if (done.value) return nav.back({ done: done.value.done });
+        if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not discarded.') });
+        place.replaceChildren(failureNotice(done.failed, "Can't be discarded.") ?? '');
+      }), 'sc-btn sc-btn--danger');
+      discard.append(place, el('div', { className: 'sc-actions' }, discarding));
+    }
+    holder.append(discard);
+  };
+  return draw;
+}
+
+// "I have reviewed this note and sign it as …", "Sensitive", and Sign note.
+function signForm(nav, draft, signer) {
+  const form = el('form', { className: 'sc-form sc-form--wide sc-formcard sc-formcard--wide' });
+  const place = el('div');
+  const confirmed = el('input', { type: 'checkbox', name: 'confirmed' });
+  const sensitive = el('input', { type: 'checkbox', name: 'sensitive' });
+  const hint = el('p', { className: 'sc-field__hint', id: `note-sensitive-hint-${draft.id}`, textContent: 'Views are logged.' });
+  sensitive.setAttribute('aria-describedby', hint.id);
+  const signing = el('button', { type: 'submit', className: 'sc-btn sc-btn--primary', textContent: 'Sign note' });
+  form.append(place,
+    el('label', { className: 'sc-check' }, confirmed, ` I have reviewed this note and sign it${signer ? ` as ${signer}` : ''}.`),
+    el('label', { className: 'sc-check' }, sensitive, ' Sensitive'), hint,
+    muted("This can't be undone."), signing);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void busy(signing, async () => {
+      const done = await ask('notes_sign', { patient: nav.patient.id, draftId: draft.id, version: draft.version, confirmed: confirmed.checked, sensitive: sensitive.checked });
+      if (done.value) return nav.replace(noteScreen(done.value.noteId, { sensitive: sensitive.checked }), { done: 'Signed.' });
+      if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not signed.') });
+      place.replaceChildren(failureNotice(done.failed, 'Not signed.') ?? '');
+      if (done.failed.fields?.confirmed) confirmed.focus();
+    });
+  });
+  return form;
+}

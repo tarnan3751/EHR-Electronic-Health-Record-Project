@@ -1,0 +1,942 @@
+//! The notes screens' requests (frontend/js/notes/): one command per request of the server's notes API
+//! (src/Ehr.Web/Api/Desktop/DesktopNotesApi.cs, its JSON in DesktopNotesContract.cs, camelCase on the wire), each asked
+//! for by the clinician on a screen, never by the background round (sync.rs). The server decides what the clinician may
+//! do, with the web's rules, and records it; each command checks the lock and that the session is a clinician's before
+//! it asks, and again when the answer arrives (asking.rs), only so that the page gets a clean answer.
+//!
+//! Nothing of these screens is stored on this computer: not the list of notes, a signed note, its addenda or visit
+//! summaries, nor a draft as the server has it. A note is typed in the desktop's own draft editor, whose drafts reach
+//! the server through the draft sync (draft_sync.rs); these screens act on the drafts the server already has. With no
+//! server, a screen says it needs one.
+//!
+//! A write is sent at most once (Sync::post) and never again from here: when it isn't confirmed the screen reloads, so
+//! the clinician sees whether it was applied.
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+use uuid::Uuid;
+
+use crate::App;
+use crate::asking::{self, Failed, Role, asked};
+use crate::sync::Sync;
+
+/// Where a patient's data is, under the desktop API.
+const PATIENTS: &str = "/api/desktop/patients";
+
+// The JSON, as DesktopNotesContract.cs defines it. Times are the server's, as strings: the page writes them in the
+// clinic's time zone, which each answer names.
+
+/// The copy that answered a read.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyOf {
+    pub site: String,
+    pub watermark: String,
+    #[serde(default)]
+    pub position: Option<String>,
+}
+
+/// A patient's notes, as the web chart's notes panel lists them.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesAnswer {
+    pub drafts: Vec<ListedDraft>,
+    pub notes: Vec<ListedNote>,
+    pub sensitive_hidden: u32,
+    pub sensitive_shown: bool,
+    pub on_panel: bool,
+    pub copy: CopyOf,
+    pub clinic_time_zone: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedDraft {
+    pub id: Uuid,
+    pub version: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedNote {
+    pub id: Uuid,
+    pub signed_at: String,
+    pub sensitive: bool,
+    pub summary_released: bool,
+}
+
+/// A section of a note or draft under the heading it was written with.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Section {
+    pub title: String,
+    pub text: String,
+}
+
+/// A change to something's sensitivity since it was signed or released: the words, when, and the reason.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SensitivityChange {
+    pub words: String,
+    pub at: String,
+    pub reason: String,
+}
+
+/// A signed note as its page shows it, with its addenda and visit summaries and what the page offers.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteAnswer {
+    pub note: SignedNote,
+    pub addenda: Addenda,
+    pub summaries: Summaries,
+    pub sources_sensitive: bool,
+    pub on_panel: bool,
+    pub can_write: bool,
+    pub waiting_proposals: u32,
+    pub copy: CopyOf,
+    pub clinic_time_zone: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignedNote {
+    pub id: Uuid,
+    pub draft_id: Uuid,
+    pub signed_at: String,
+    pub signer: String,
+    pub sensitive: bool,
+    pub sections: Vec<Section>,
+    pub sensitivity_change: Option<SensitivityChange>,
+    pub may_unmark: bool,
+    pub is_signer: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Addenda {
+    pub shown: Vec<Addendum>,
+    pub sensitive_hidden: u32,
+    pub sensitive_shown: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Addendum {
+    pub id: Uuid,
+    pub text: String,
+    pub signed_at: String,
+    pub author: String,
+    pub by_note_author: bool,
+    pub sensitive: bool,
+    pub sensitive_inherited: bool,
+    pub sensitivity_change: Option<SensitivityChange>,
+    pub may_unmark: bool,
+    pub can_change_sensitivity: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Summaries {
+    pub shown: Vec<Summary>,
+    pub sensitive_hidden: u32,
+    pub sensitive_shown: bool,
+    pub has_standing: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub id: Uuid,
+    pub talked_about: String,
+    pub found: String,
+    pub next_steps: String,
+    pub released_by: String,
+    pub released_at: String,
+    pub sensitive: bool,
+    pub sensitive_inherited: bool,
+    pub sensitivity_change: Option<SensitivityChange>,
+    pub withdrawn_at: Option<String>,
+    pub withdrawn_by: Option<String>,
+    pub withdrawn_reason: Option<String>,
+    pub may_unmark: bool,
+    pub can_change_sensitivity: bool,
+}
+
+/// A draft as the Confirm signature and Discard draft pages show it.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftAnswer {
+    pub id: Uuid,
+    pub version: i64,
+    pub sections: Vec<Section>,
+    pub signing_problems: Vec<String>,
+    pub discard_problems: Vec<String>,
+    pub open_dictation: bool,
+    pub discard_at_the_clinic: bool,
+    pub can_write: bool,
+    pub copy: CopyOf,
+    pub clinic_time_zone: String,
+}
+
+/// The note just signed.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSigned {
+    pub note_id: Uuid,
+}
+
+/// What the note's page says once a change is done, and whether to show sensitive items when it is shown again.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteChanged {
+    pub done: String,
+    pub show_sensitive: bool,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct SignDraft {
+    version: i64,
+    confirmed: bool,
+    sensitive: bool,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct DiscardDraft {
+    version: i64,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct NewAddendum<'a> {
+    text: &'a str,
+    sensitive: bool,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct ChangeSensitivity<'a> {
+    mark: bool,
+    reason: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    addendum: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<Uuid>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct NewSummary<'a> {
+    talked_about: &'a str,
+    found: &'a str,
+    next_steps: &'a str,
+    sensitive: bool,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct WithdrawSummary<'a> {
+    reason: &'a str,
+}
+
+// The requests, on the sync client: each refused without a request for a session that isn't a clinician's, and
+// answered only to the session that asked (asking.rs).
+
+fn notes_path(patient: Uuid) -> String {
+    format!("{PATIENTS}/{patient}/notes")
+}
+
+fn with_sensitive(path: String, sensitive: bool) -> String {
+    if sensitive {
+        format!("{path}?sensitive=true")
+    } else {
+        path
+    }
+}
+
+async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
+    asking::get(sync, Role::Clinician, doing, path).await
+}
+
+/// A write: sent at most once (Sync::post), and never again from here.
+async fn post<B: Serialize, T: DeserializeOwned>(
+    sync: &Sync,
+    doing: &str,
+    path: &str,
+    body: &B,
+) -> Result<T, Failed> {
+    asking::post(sync, Role::Clinician, doing, path, Some(body)).await
+}
+
+async fn list(sync: &Sync, patient: Uuid, sensitive: bool) -> Result<NotesAnswer, Failed> {
+    let path = with_sensitive(notes_path(patient), sensitive);
+    get(sync, "load the notes", &path).await
+}
+
+async fn note(
+    sync: &Sync,
+    patient: Uuid,
+    note: Uuid,
+    sensitive: bool,
+) -> Result<NoteAnswer, Failed> {
+    let path = with_sensitive(format!("{}/{note}", notes_path(patient)), sensitive);
+    get(sync, "load the note", &path).await
+}
+
+async fn draft(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<DraftAnswer, Failed> {
+    let path = format!("{}/drafts/{draft}", notes_path(patient));
+    get(sync, "load the draft", &path).await
+}
+
+async fn sign(
+    sync: &Sync,
+    patient: Uuid,
+    draft: Uuid,
+    version: i64,
+    confirmed: bool,
+    sensitive: bool,
+) -> Result<DraftSigned, Failed> {
+    let path = format!("{}/drafts/{draft}/sign", notes_path(patient));
+    let body = SignDraft {
+        version,
+        confirmed,
+        sensitive,
+    };
+    post(sync, "sign the note", &path, &body).await
+}
+
+async fn discard(
+    sync: &Sync,
+    patient: Uuid,
+    draft: Uuid,
+    version: i64,
+) -> Result<NoteChanged, Failed> {
+    let path = format!("{}/drafts/{draft}/discard", notes_path(patient));
+    post(sync, "discard the draft", &path, &DiscardDraft { version }).await
+}
+
+async fn add_addendum(
+    sync: &Sync,
+    patient: Uuid,
+    note: Uuid,
+    text: &str,
+    sensitive: bool,
+) -> Result<NoteChanged, Failed> {
+    let path = format!("{}/{note}/addenda", notes_path(patient));
+    let body = NewAddendum { text, sensitive };
+    post(sync, "sign the addendum", &path, &body).await
+}
+
+async fn change_sensitivity(
+    sync: &Sync,
+    patient: Uuid,
+    note: Uuid,
+    mark: bool,
+    reason: &str,
+    addendum: Option<Uuid>,
+    summary: Option<Uuid>,
+) -> Result<NoteChanged, Failed> {
+    let path = format!("{}/{note}/sensitivity", notes_path(patient));
+    let body = ChangeSensitivity {
+        mark,
+        reason,
+        addendum,
+        summary,
+    };
+    post(sync, "change the sensitivity", &path, &body).await
+}
+
+async fn release_summary(
+    sync: &Sync,
+    patient: Uuid,
+    note: Uuid,
+    summary: (&str, &str, &str),
+    sensitive: bool,
+) -> Result<NoteChanged, Failed> {
+    let path = format!("{}/{note}/summaries", notes_path(patient));
+    let (talked_about, found, next_steps) = summary;
+    let body = NewSummary {
+        talked_about,
+        found,
+        next_steps,
+        sensitive,
+    };
+    post(sync, "release the visit summary", &path, &body).await
+}
+
+async fn withdraw_summary(
+    sync: &Sync,
+    patient: Uuid,
+    note: Uuid,
+    summary: Uuid,
+    reason: &str,
+) -> Result<NoteChanged, Failed> {
+    let path = format!(
+        "{}/{note}/summaries/{summary}/withdraw",
+        notes_path(patient)
+    );
+    let body = WithdrawSummary { reason };
+    post(sync, "withdraw the visit summary", &path, &body).await
+}
+
+// The commands, one per request, each through `asked!` (asking.rs): the lock checked before and after, the answer only
+// for the session that asked.
+
+#[tauri::command]
+pub async fn notes_list(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    sensitive: bool,
+) -> Result<NotesAnswer, Failed> {
+    asked!(app, handle, |sync| list(sync, patient, sensitive))
+}
+
+#[tauri::command]
+pub async fn notes_note(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    note_id: Uuid,
+    sensitive: bool,
+) -> Result<NoteAnswer, Failed> {
+    asked!(app, handle, |sync| note(sync, patient, note_id, sensitive))
+}
+
+#[tauri::command]
+pub async fn notes_draft(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+) -> Result<DraftAnswer, Failed> {
+    asked!(app, handle, |sync| draft(sync, patient, draft_id))
+}
+
+#[tauri::command]
+pub async fn notes_sign(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    version: i64,
+    confirmed: bool,
+    sensitive: bool,
+) -> Result<DraftSigned, Failed> {
+    asked!(app, handle, |sync| sign(
+        sync, patient, draft_id, version, confirmed, sensitive
+    ))
+}
+
+#[tauri::command]
+pub async fn notes_discard(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    version: i64,
+) -> Result<NoteChanged, Failed> {
+    asked!(app, handle, |sync| discard(
+        sync, patient, draft_id, version
+    ))
+}
+
+#[tauri::command]
+pub async fn notes_add_addendum(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    note_id: Uuid,
+    text: String,
+    sensitive: bool,
+) -> Result<NoteChanged, Failed> {
+    asked!(app, handle, |sync| add_addendum(
+        sync, patient, note_id, &text, sensitive
+    ))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn notes_change_sensitivity(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    note_id: Uuid,
+    mark: bool,
+    reason: String,
+    addendum: Option<Uuid>,
+    summary: Option<Uuid>,
+) -> Result<NoteChanged, Failed> {
+    asked!(app, handle, |sync| change_sensitivity(
+        sync, patient, note_id, mark, &reason, addendum, summary
+    ))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn notes_release_summary(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    note_id: Uuid,
+    talked_about: String,
+    found: String,
+    next_steps: String,
+    sensitive: bool,
+) -> Result<NoteChanged, Failed> {
+    asked!(app, handle, |sync| release_summary(
+        sync,
+        patient,
+        note_id,
+        (&talked_about, &found, &next_steps),
+        sensitive
+    ))
+}
+
+#[tauri::command]
+pub async fn notes_withdraw_summary(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    note_id: Uuid,
+    summary_id: Uuid,
+    reason: String,
+) -> Result<NoteChanged, Failed> {
+    asked!(app, handle, |sync| withdraw_summary(
+        sync, patient, note_id, summary_id, &reason
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use keyring_core::api::CredentialStoreApi;
+    use keyring_core::mock;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::asking::NOT_CLINICIAN;
+    use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
+
+    const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
+    const PATIENT: &str = "018f0000-0000-7000-8000-0000000000d1";
+    const NOTE: &str = "018f0000-0000-7000-8000-0000000000e1";
+    const DRAFT: &str = "018f0000-0000-7000-8000-0000000000f1";
+    const OTHER: &str = "018f0000-0000-7000-8000-0000000000c1";
+
+    /// A sync client for `servers`, signed in with `roles`, or signed out.
+    fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
+        let credentials = mock::Store::new().unwrap();
+        let entry = credentials
+            .build(crate::key::SERVICE, "server-session", None)
+            .unwrap();
+        if let Some(roles) = roles {
+            let session = json!({ "token": "the-token", "displayName": "Dr. Example",
+                "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
+                "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
+            entry.set_password(&session.to_string()).unwrap();
+        }
+        Sync::new(
+            servers.iter().map(|server| (*server).to_owned()).collect(),
+            entry,
+            "0.2.0",
+        )
+        .unwrap()
+    }
+
+    fn clinician(servers: &[&str]) -> Sync {
+        signed_in(servers, Some(&["Clinician"]))
+    }
+
+    fn uuid(text: &str) -> Uuid {
+        text.parse().unwrap()
+    }
+
+    fn copy() -> Value {
+        json!({ "site": "on-prem", "watermark": "42", "position": "0/16B3748" })
+    }
+
+    fn note_answer() -> Value {
+        json!({
+            "note": { "id": NOTE, "draftId": DRAFT, "signedAt": "2026-11-28T10:00:00+00:00", "signer": "Dr. Example",
+                "sensitive": false, "sections": [{ "title": "Subjective", "text": "Synthetic subjective." }],
+                "sensitivityChange": null, "mayUnmark": true, "isSigner": true },
+            "addenda": { "shown": [{ "id": OTHER, "text": "Synthetic addendum.", "signedAt": "2026-11-28T11:00:00+00:00",
+                "author": "Dr. Other", "byNoteAuthor": false, "sensitive": true, "sensitiveInherited": false,
+                "sensitivityChange": { "words": "Marked sensitive by Dr. Other", "at": "2026-11-28T12:00:00+00:00",
+                    "reason": "Synthetic reason." }, "mayUnmark": false, "canChangeSensitivity": true }],
+                "sensitiveHidden": 0, "sensitiveShown": true },
+            "summaries": { "shown": [{ "id": OTHER, "talkedAbout": "Your cough.", "found": "Clear chest.",
+                "nextSteps": "Rest.", "releasedBy": "Dr. Example", "releasedAt": "2026-11-28T13:00:00+00:00",
+                "sensitive": false, "sensitiveInherited": false, "sensitivityChange": null,
+                "withdrawnAt": null, "withdrawnBy": null, "withdrawnReason": null, "mayUnmark": true,
+                "canChangeSensitivity": true }], "sensitiveHidden": 0, "sensitiveShown": true, "hasStanding": true },
+            "sourcesSensitive": true, "onPanel": true, "canWrite": true, "waitingProposals": 1,
+            "copy": copy(), "clinicTimeZone": "America/Chicago"
+        })
+    }
+
+    /// The API's answer to each request, as DesktopNotesApi gives it.
+    fn the_api(request: &crate::test_support::Request) -> (u16, String) {
+        let (method_and_path, _, _) = request;
+        let path = method_and_path.split_once(' ').unwrap().1;
+        let answer = if method_and_path.starts_with("GET") {
+            if path.contains("/drafts/") {
+                json!({ "id": DRAFT, "version": 2, "sections": [{ "title": "Plan", "text": "Rest." }],
+                    "signingProblems": [], "discardProblems": ["Review the proposed orders and allergies first."],
+                    "openDictation": true, "discardAtTheClinic": false, "canWrite": true, "copy": copy(),
+                    "clinicTimeZone": "UTC" })
+            } else if path.contains(&format!("/notes/{NOTE}")) {
+                note_answer()
+            } else {
+                json!({ "drafts": [{ "id": DRAFT, "version": 2 }],
+                    "notes": [{ "id": NOTE, "signedAt": "2026-11-28T10:00:00+00:00", "sensitive": false,
+                        "summaryReleased": true }],
+                    "sensitiveHidden": 1, "sensitiveShown": false, "onPanel": true, "copy": copy(),
+                    "clinicTimeZone": "UTC" })
+            }
+        } else if path.ends_with("/sign") {
+            json!({ "noteId": NOTE })
+        } else {
+            json!({ "done": "Done.", "showSensitive": true })
+        };
+        (200, answer.to_string())
+    }
+
+    /// Each request goes with the method, path and body the API expects (DesktopNotesApi.MapDesktopNotes), with the
+    /// session's token, and the API's answer is read.
+    #[tokio::test]
+    async fn each_request_is_the_one_the_api_expects() {
+        let server = FakeServer::start(the_api);
+        let sync = clinician(&[&server.url]);
+        let (patient, note_id, draft_id, other) =
+            (uuid(PATIENT), uuid(NOTE), uuid(DRAFT), uuid(OTHER));
+
+        let listed = list(&sync, patient, false).await.unwrap();
+        assert_eq!(
+            listed.drafts,
+            [ListedDraft {
+                id: draft_id,
+                version: 2
+            }]
+        );
+        assert!(listed.notes[0].summary_released && listed.sensitive_hidden == 1);
+        assert_eq!(listed.copy.position.as_deref(), Some("0/16B3748"));
+        list(&sync, patient, true).await.unwrap();
+        let shown = note(&sync, patient, note_id, false).await.unwrap();
+        assert_eq!(shown.note.signer, "Dr. Example");
+        assert_eq!(
+            shown.addenda.shown[0]
+                .sensitivity_change
+                .as_ref()
+                .unwrap()
+                .words,
+            "Marked sensitive by Dr. Other"
+        );
+        assert!(shown.summaries.has_standing && shown.waiting_proposals == 1);
+        note(&sync, patient, note_id, true).await.unwrap();
+        let saved = draft(&sync, patient, draft_id).await.unwrap();
+        assert_eq!(
+            (
+                saved.version,
+                saved.open_dictation,
+                saved.discard_problems.len()
+            ),
+            (2, true, 1)
+        );
+        assert_eq!(
+            sign(&sync, patient, draft_id, 2, true, false)
+                .await
+                .unwrap()
+                .note_id,
+            note_id
+        );
+        assert_eq!(
+            discard(&sync, patient, draft_id, 2).await.unwrap().done,
+            "Done."
+        );
+        add_addendum(&sync, patient, note_id, "Synthetic addendum.", true)
+            .await
+            .unwrap();
+        change_sensitivity(&sync, patient, note_id, true, "A reason.", None, None)
+            .await
+            .unwrap();
+        change_sensitivity(
+            &sync,
+            patient,
+            note_id,
+            false,
+            "A reason.",
+            Some(other),
+            None,
+        )
+        .await
+        .unwrap();
+        change_sensitivity(
+            &sync,
+            patient,
+            note_id,
+            true,
+            "A reason.",
+            None,
+            Some(other),
+        )
+        .await
+        .unwrap();
+        let released = release_summary(
+            &sync,
+            patient,
+            note_id,
+            ("We talked.", "We found.", "Next."),
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(released.show_sensitive);
+        withdraw_summary(&sync, patient, note_id, other, "Wrong visit.")
+            .await
+            .unwrap();
+
+        let notes = format!("/api/desktop/patients/{PATIENT}/notes");
+        let none = || None;
+        let expected = [
+            (format!("GET {notes}"), none()),
+            (format!("GET {notes}?sensitive=true"), none()),
+            (format!("GET {notes}/{NOTE}"), none()),
+            (format!("GET {notes}/{NOTE}?sensitive=true"), none()),
+            (format!("GET {notes}/drafts/{DRAFT}"), none()),
+            (
+                format!("POST {notes}/drafts/{DRAFT}/sign"),
+                Some(json!({ "version": 2, "confirmed": true, "sensitive": false })),
+            ),
+            (
+                format!("POST {notes}/drafts/{DRAFT}/discard"),
+                Some(json!({ "version": 2 })),
+            ),
+            (
+                format!("POST {notes}/{NOTE}/addenda"),
+                Some(json!({ "text": "Synthetic addendum.", "sensitive": true })),
+            ),
+            (
+                format!("POST {notes}/{NOTE}/sensitivity"),
+                Some(json!({ "mark": true, "reason": "A reason." })),
+            ),
+            (
+                format!("POST {notes}/{NOTE}/sensitivity"),
+                Some(json!({ "mark": false, "reason": "A reason.", "addendum": OTHER })),
+            ),
+            (
+                format!("POST {notes}/{NOTE}/sensitivity"),
+                Some(json!({ "mark": true, "reason": "A reason.", "summary": OTHER })),
+            ),
+            (
+                format!("POST {notes}/{NOTE}/summaries"),
+                Some(
+                    json!({ "talkedAbout": "We talked.", "found": "We found.", "nextSteps": "Next.",
+                    "sensitive": false }),
+                ),
+            ),
+            (
+                format!("POST {notes}/{NOTE}/summaries/{OTHER}/withdraw"),
+                Some(json!({ "reason": "Wrong visit." })),
+            ),
+        ];
+        let requests = server.requests();
+        assert_eq!(requests.len(), expected.len());
+        for (request, (path, body)) in requests.iter().zip(expected) {
+            assert_eq!(request.0, path);
+            assert_eq!(request.1.as_deref(), Some("Bearer the-token"), "{path}");
+            let sent: Option<Value> =
+                (!request.2.is_empty()).then(|| serde_json::from_str(&request.2).unwrap());
+            assert_eq!(sent, body, "{path}");
+        }
+    }
+
+    /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in
+    /// takes over: nothing reaches the network.
+    #[tokio::test]
+    async fn only_a_clinicians_session_is_sent() {
+        let server = FakeServer::start(the_api);
+        let admin = signed_in(&[&server.url], Some(&["Admin"]));
+        let signed_out = signed_in(&[&server.url], None);
+        let refused = Failed::Refused {
+            words: NOT_CLINICIAN.to_owned(),
+            fields: BTreeMap::new(),
+        };
+
+        assert_eq!(
+            list(&admin, uuid(PATIENT), false).await.unwrap_err(),
+            refused
+        );
+        assert_eq!(
+            add_addendum(&admin, uuid(PATIENT), uuid(NOTE), "Text.", false)
+                .await
+                .unwrap_err(),
+            refused
+        );
+        assert_eq!(
+            note(&signed_out, uuid(PATIENT), uuid(NOTE), false)
+                .await
+                .unwrap_err(),
+            Failed::Stopped {
+                words: "Sign in to load the note.".to_owned()
+            }
+        );
+        assert!(server.requests().is_empty(), "nothing sent");
+    }
+
+    /// Each failure kind reaches the page as its own kind: no server, an unconfirmed write (a 5xx or a hang-up, never
+    /// sent again), the chart's refusal and a refusal in the page's words, a form's field messages by field, the
+    /// sign-in's end, and anything else.
+    #[tokio::test]
+    async fn each_failure_reaches_the_page_as_its_kind() {
+        let (patient, note_id, draft_id) = (uuid(PATIENT), uuid(NOTE), uuid(DRAFT));
+        let address = nothing_there();
+        let Failed::Unreachable { words } = list(&clinician(&[&address]), patient, false)
+            .await
+            .unwrap_err()
+        else {
+            panic!("reached");
+        };
+        assert!(
+            words.starts_with(&format!("Couldn't connect to {address} (")),
+            "{words}"
+        );
+
+        let not_saved = FakeServer::start(|_| {
+            (
+                503,
+                json!({ "problem": "Not saved. The clinic's server can't be reached." })
+                    .to_string(),
+            )
+        });
+        assert_eq!(
+            sign(
+                &clinician(&[&not_saved.url]),
+                patient,
+                draft_id,
+                2,
+                true,
+                false
+            )
+            .await
+            .unwrap_err(),
+            Failed::Unknown {
+                words: "Not saved. The clinic's server can't be reached.".to_owned()
+            }
+        );
+        assert_eq!(not_saved.requests().len(), 1, "sent once");
+        let hangs_up = FakeServer::start(|_| (HANG_UP, String::new()));
+        let Failed::Unknown { .. } = discard(&clinician(&[&hangs_up.url]), patient, draft_id, 2)
+            .await
+            .unwrap_err()
+        else {
+            panic!("confirmed");
+        };
+        assert_eq!(hangs_up.requests().len(), 1, "sent once");
+
+        let refuses = FakeServer::start(|request| {
+            if request.0.ends_with("/addenda") {
+                (
+                    400,
+                    json!({ "title": "One or more validation errors occurred.", "status": 400,
+                        "errors": { "text": ["Addendum is required."] } })
+                    .to_string(),
+                )
+            } else if request.0.ends_with("/sensitivity") {
+                (
+                    409,
+                    json!({ "problem": "Already marked sensitive." }).to_string(),
+                )
+            } else if request.0.ends_with("/summaries") {
+                (
+                    403,
+                    json!({ "problem": "To write a visit summary, add this patient to My patients." })
+                        .to_string(),
+                )
+            } else if request.0.contains("/drafts/") {
+                (
+                    404,
+                    json!({ "problem": "This draft isn't available. Check that the patient is in My patients and the draft is yours." })
+                        .to_string(),
+                )
+            } else if request.0.starts_with("GET") && request.0.contains(&format!("/notes/{NOTE}"))
+            {
+                (429, "{}".to_owned())
+            } else {
+                (
+                    403,
+                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
+                        .to_string(),
+                )
+            }
+        });
+        let sync = clinician(&[&refuses.url]);
+        let refused = |words: &str| Failed::Refused {
+            words: words.to_owned(),
+            fields: BTreeMap::new(),
+        };
+        assert_eq!(
+            add_addendum(&sync, patient, note_id, " ", false)
+                .await
+                .unwrap_err(),
+            Failed::Refused {
+                words: "Addendum is required.".to_owned(),
+                fields: BTreeMap::from([(
+                    "text".to_owned(),
+                    vec!["Addendum is required.".to_owned()]
+                )]),
+            }
+        );
+        assert_eq!(
+            change_sensitivity(&sync, patient, note_id, true, "Why.", None, None)
+                .await
+                .unwrap_err(),
+            refused("Already marked sensitive.")
+        );
+        assert_eq!(
+            release_summary(&sync, patient, note_id, ("a", "b", "c"), false)
+                .await
+                .unwrap_err(),
+            refused("To write a visit summary, add this patient to My patients.")
+        );
+        assert_eq!(
+            draft(&sync, patient, draft_id).await.unwrap_err(),
+            refused(
+                "This draft isn't available. Check that the patient is in My patients and the draft is yours."
+            )
+        );
+        assert_eq!(
+            list(&sync, patient, false).await.unwrap_err(),
+            refused("Not one of your patients.")
+        );
+        assert_eq!(
+            withdraw_summary(&sync, patient, note_id, uuid(OTHER), "Why.")
+                .await
+                .unwrap_err(),
+            refused("Not one of your patients.")
+        );
+        assert_eq!(
+            note(&sync, patient, note_id, false).await.unwrap_err(),
+            Failed::Problem {
+                words: "Couldn't load the note. The server answered 429 Too Many Requests."
+                    .to_owned()
+            }
+        );
+
+        let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
+        let sync = clinician(&[&revoked.url]);
+        assert!(matches!(
+            list(&sync, patient, false).await.unwrap_err(),
+            Failed::Stopped { .. }
+        ));
+        assert_eq!(
+            sync.take_ending(),
+            Some(crate::sync::Ending::Revoked),
+            "handed on"
+        );
+    }
+}

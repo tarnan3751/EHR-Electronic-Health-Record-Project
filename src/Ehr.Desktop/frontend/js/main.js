@@ -5,6 +5,7 @@
 //
 // Imports go one way: a module imports only modules after it in this list, so there are no cycles.
 //   main.js, sign-in.js, lock.js, status.js, views.js,
+//   notes/notes.js, notes/forms.js,
 //   patients/view.js, patients/list.js, patients/chart.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
@@ -13,6 +14,8 @@
 // charts/drafts.js and charts/recording.js show the chart again with reopenChart() from charts/state.js.
 
 import { views } from './views.js';
+// The chart's Notes action, registered as it loads (patients/actions.js).
+import './notes/notes.js';
 import { renderSignIn } from './sign-in.js';
 import { applyLock, applyLockAndRedraw, setServerAnswered, showDeleted } from './lock.js';
 import { renderAccount, renderStatus, renderUpdate, renderVersion } from './status.js';
