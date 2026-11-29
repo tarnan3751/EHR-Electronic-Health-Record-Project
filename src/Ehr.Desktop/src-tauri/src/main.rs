@@ -18,6 +18,7 @@
 
 mod admin;
 mod api;
+mod asking;
 mod capture;
 mod chart_access;
 mod key;
