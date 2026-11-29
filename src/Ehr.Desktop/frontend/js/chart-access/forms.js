@@ -186,9 +186,7 @@ async function openAnswers(patient, screen, response, state) {
   ]);
 }
 
-// One questionnaire's scores over time, as the page draws it (_Trend.cshtml, docs/brand: sc-trend), every place on the
-// chart the server's: the band under the follow-up value, the line, each score (a diamond when it needs follow-up), the
-// sentence that says what it shows, and every score in a table, so the chart is never the only way to read them.
+// One questionnaire's scores over time (_Trend.cshtml), every place on the chart the server's.
 const trend = (shown) => trendFigure({
   code: shown.code, title: shown.title, unit: null, summary: shown.summary, note: shown.note, clockName: shown.clockName,
   chart: { width: shown.width, height: shown.height, band: shown.band, line: shown.line, points: shown.points },

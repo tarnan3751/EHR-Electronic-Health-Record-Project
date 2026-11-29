@@ -25,9 +25,8 @@ let generation = 0;
 
 export const isSearching = () => searching;
 
-// "Born" and the rest of a row, as _PatientTable lists it: the name is the link to the chart. In a search, a patient on
-// the panel is marked "Yours"; one off it is "Restricted", and their name leads to the Reason page ("Break the glass")
-// first, unless an access of the clinician's is in force, as the web's row does.
+// A row as _PatientTable lists it. In a search, "Yours" or "Restricted" (whose chart is asked under emergency access
+// once refused).
 function table(patients, markPanel) {
   const row = (patient) => {
     const marks = !markPanel ? [] : patient.onPanel ? [' ', tag('Yours')] : [' ', tag('Restricted', 'warning')];
@@ -89,8 +88,7 @@ export async function refreshPanel() {
       panelNotice = answer.notice;
       panelZone = answer.zone ?? panelZone;
     } else {
-      // The command failed, and call() says why in words the store's answer would clear, so the store isn't read:
-      // the notice just no longer says a check is under way.
+      // The command failed and call() said why; the store isn't read (its answer would clear those words).
       panelNotice = panelKept
         ? { tone: 'warning', state: 'Not refreshed.', text: panelNotice?.at != null ? 'Showing the list as of {at}.' : 'Showing an older list.', at: panelNotice?.at ?? null }
         : { tone: 'danger', state: 'Not refreshed.', text: 'Select Refresh to try again.', at: null };

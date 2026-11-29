@@ -1,7 +1,5 @@
-// An order's results (Orders/Results.cshtml): the tests with their values, flagged when outside the reference range
-// and listed first, with the range; "Acknowledge results", which can't be undone; and, while the order still takes
-// results, entering the values the lab reported. Every flag, range and unit is the server's (ResultsAnswer), and so is
-// every place on the trends' charts: they are drawn here as the page draws them (_Trend.cshtml, sc-trend), in SVG.
+// An order's results (Orders/Results.cshtml). Every flag, range and unit, and every place on the trends' charts, is the
+// server's (ResultsAnswer).
 
 import { busy, el, empty, loading, muted, notice as standing, screenTitle, sheet, table, tag, trendFigure } from '../dom.js';
 import { clockInput } from '../schedule/parts.js';
@@ -46,7 +44,7 @@ async function drawResults(place, nav, notice, mine, orderId) {
         return row;
       })));
     if (order.trends?.length) {
-      // Each test's values over time, this result with the patient's earlier ones (step 9).
+      // Each test's values over time, this result with the patient's earlier ones.
       parts.push(el('h3', { textContent: 'Trends' }), el('div', { className: 'sc-trends' }, ...order.trends.map(trend)));
     }
     parts.push(acknowledgment(nav, order));
@@ -137,8 +135,7 @@ function collectedAt(form) {
   return shownDay && time ? `${shownDay}T${time}` : '';
 }
 
-// One test's values over time (_Trend.cshtml): the chart, with the range as a band behind the line and values outside it
-// as diamonds, the sentence that says what it shows, and every value in a table, so the chart is never the only way.
+// One test's values over time (_Trend.cshtml, dom.js trendFigure).
 const trend = (shown) => trendFigure({
   code: shown.code, title: shown.title, unit: shown.unit, summary: shown.summary, note: shown.note, clockName: shown.clockName,
   chart: { width: shown.width, height: shown.height, band: shown.band, line: shown.line, points: shown.points },

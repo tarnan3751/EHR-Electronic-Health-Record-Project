@@ -1,8 +1,5 @@
-// What the chart's "Patient portal" screens share (forms.js, proxies.js, enrollment.js): each is drawn in the place a
-// chart action is given (patients/actions.js), asked of the Rust side (src-tauri/src/chart_access.rs), which asks the
-// server every time a screen is shown. Nothing of these screens is kept on this computer, so with no server a screen
-// says it needs one. How a request didn't happen is said by dom.js failureNotice; after a write, the chart behind is
-// told (chart-editing/flow.js chartChanged).
+// What the chart's "Patient portal" screens share. Each screen is asked of the server every time it is shown
+// (chart_access.rs); nothing of them is kept on this computer.
 
 import { el, focusAnswer, title } from '../dom.js';
 

@@ -1,12 +1,6 @@
-// The chart's orders, as the web chart's Orders and Results panels show them (Chart.cshtml): the active orders with
-// "Change", "Discontinue…" and, for a lab order, "Enter results", the way to the discontinued orders, and the lab
-// orders with results in. Registered as two of the chart's actions (patients/actions.js): "Orders", and "New order",
-// which opens the order form ("Orders" takes { results: orderId } to open that order's results straight away, as the
-// inbox does with openChartAction('orders', { results, inbox })); and two with no button, which other screens open:
-// "refill-request" (the inbox, with openChartAction('refill-request', { request, inbox })) and "order-from-proposal"
-// (the dictation's review, with openChartAction('order-from-proposal', { proposal })). `inbox`, from the inbox, is the
-// way back to it, beside the chart's. The server decides what is offered: change and discontinue only for a patient on
-// the clinician's panel while the clinic's server answers (OrdersAnswer.Writable).
+// The chart's orders, as the web chart's Orders and Results panels (Chart.cshtml). Four chart actions: "Orders" (with
+// { results, inbox } from the inbox), "New order", and, with no button, "refill-request" ({ request, inbox }) and
+// "order-from-proposal" ({ proposal }). The server decides what is offered (OrdersAnswer.Writable).
 
 import { el, link, loading, muted, screenTitle, sheet, tag } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
@@ -36,7 +30,7 @@ registerChartAction({
   open: (patient, screen) => navigator(patient, screen).under(orders).open(orderForm({})),
 });
 
-// An order the clinician's dictation proposed (step 15), from the dictation's review: openChartAction('order-from-proposal',
+// An order the clinician's dictation proposed, from the dictation's review: openChartAction('order-from-proposal',
 // { proposal }). Signed, the form goes back to the orders. No button, as for a refill request.
 registerChartAction({
   id: 'order-from-proposal',

@@ -7,9 +7,8 @@ import { invoke } from './tauri.js';
 
 // ---- Answers (docs/brand: Notice) ---------------------------------------------------------------------------------
 //
-// Each save answers in the view: "Saved." in the place above the phrases (#phrases-answer), taking the focus, once the
-// list is drawn again; a refusal in its form, with the cursor in the first field to fix; a failure (no server, or
-// the Rust side's words) as "Not saved." and those words, in its form, taking the focus.
+// "Saved." above the phrases (#phrases-answer), focused, once the list is drawn again; a refusal or a failure in its
+// form, the cursor in the first field to fix or the notice focused.
 
 // The phrase command `command`, as { answer } or { problem } (the Rust side's words), never in the page's own alert.
 async function ask(command, args) {
@@ -153,11 +152,9 @@ function renderPhrases(phrases, signedIn) {
   focused?.focus();
 }
 
-// Quick text in a draft: a shortcut typed as a word of its own, then a space or a new line, becomes its phrase.
-// `caret` is just after that space. Shortcuts are stored in lowercase, so .NAD is .nad (src-tauri/src/rules.rs).
-// Gives where the shortcut is and the phrase to put there, its line breaks as a text box holds them (one character,
-// not "\r\n"), or nothing. The word is found by stepping back from the caret: a search of everything before it took
-// longer the longer the text ran without a space.
+// A shortcut typed as a word of its own, then a space or a new line (`caret` just after it), becomes its phrase.
+// Shortcuts are stored in lowercase (rules.rs). Gives where the shortcut is and the phrase, with "\n" line breaks, or
+// nothing. The word is found by stepping back from the caret, so the cost doesn't grow with the text.
 function expansion(text, caret, phrases) {
   if (caret < 2 || !/\s/.test(text[caret - 1])) return null;
   const end = caret - 1;
@@ -169,13 +166,9 @@ function expansion(text, caret, phrases) {
   return phrase ? { start, end, body: phrase.body.replace(/\r\n?/g, '\n') } : null;
 }
 
-// Only what was typed is expanded: never pasted text, a deletion or an undo. The phrase goes in as typing does where
-// the web view lets it, so undo still works in the box afterwards: put in directly, the phrase left undo doing nothing
-// there, for it or for anything typed before it. How far one undo goes is the web view's own choice: WebKitGTK's takes
-// the phrase together with the words typed before it; Chromium's, in the web app, brings the shortcut back. Putting the
-// phrase in calls this listener again, which waits. The web app's note editor does the same
-// (src/Ehr.Design/wwwroot/js/note-editor.js). An `input` listener for a text box: the offline draft box
-// (charts/drafts.js) and each section of the notes editor (notes/editor.js).
+// An `input` listener (the offline draft box, the notes editor's sections), as the web's note-editor.js. Only typing is
+// expanded, never a paste, deletion or undo. The phrase goes in as typing does (insertText), so undo keeps working in
+// the box; that re-enters this listener, which `expanding` ignores.
 let expanding = false;
 
 export function expandTyped(event) {

@@ -1,17 +1,6 @@
-// The patient's notes, opened from the chart in the Patients view ("Notes", in the Clinical notes panel): the
-// clinician's drafts and the signed notes, as the web chart lists them; a signed note with its addenda and visit
-// summaries, as its page shows it (View); and a draft as the server has it, to sign (Confirm signature) or discard
-// (Discard draft). The forms that change a signed note are in forms.js. Every screen asks the Rust side (notes.rs),
-// which asks the server each time: nothing of a note is kept on this computer, so with no server a screen says it needs
-// one. The words are the web pages'.
-//
-// A note is typed in the editor (editor.js), online, as on the web's Edit page; the offline draft box in Offline charts
-// is another thing, and a draft it last saved opens in the editor with its text in Subjective, as on the web.
-//
-// The screens are drawn one at a time in the chart action's place (patients/actions.js), each with a way back to the
-// one it was opened from: the list back to the chart, a note or the editor back to the list, a form back to its note, the
-// sign screen back to the editor.
-// Imports only what is after it in main.js's list.
+// The chart's Notes action: the list, a signed note (View), Confirm signature and Discard draft, in the web pages'
+// words; the editor is editor.js, the forms that change a signed note forms.js. Every screen asks the server through
+// notes.rs: nothing of a note is kept on this computer.
 
 import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
@@ -25,8 +14,7 @@ import { afterUnlock, editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
 import { reviewScreen } from './review.js';
 
-// Opened with `{ note }` (openChartAction('notes', { note }), as the inbox opens a signed note), that note's screen at
-// once, its way back the Notes list as usual; otherwise the list.
+// Opened with `{ note }` (the inbox), that note's screen at once, its way back the Notes list.
 registerChartAction({
   id: 'notes', label: 'Notes', panel: 'notes',
   open: (patient, screen, params) => (params?.note
@@ -34,36 +22,28 @@ registerChartAction({
     : navigator(patient, screen).open(listScreen())),
 });
 
-// The way between the notes screens, inside the chart action's place. Each screen is a function that draws into an
-// element it is given, with this navigator, asking the server first; the place shows "Loading…" meanwhile. Nothing is
-// asked or drawn for a screen that has closed: each change of screen is a request of its own (a counter), and only the
-// latest, while the chart action is still the one shown, touches the place, which another screen may have now.
+// The way between the notes screens. Each screen draws off-screen into a holder, asking the server first, and is
+// swapped in only if it is still the latest request while the chart action is shown.
 function navigator(patient, screen) {
   const stack = [];
   let requests = 0;
-  // Each way between screens counts here as it starts, before the screen shown is asked whether it may be left: an
-  // answer to something asked from a screen (its ticket, below) acts only while no way has started since.
+  // Counted as each way starts, before the guard is asked: a screen's ticket acts only while none has started since.
   let moves = 0;
   // One way at a time: a second click while one is on its way (a slow save before Back) does nothing.
   let moving = false;
   const nav = {
     patient,
-    // What the screen shown asks before the person leaves it: the editor saves what is typed first, and when it can't,
-    // asks whether to stay or leave without saving (editor.js). Each screen drawn sets its own, or none. Asked too before
-    // the chart action itself closes (screen.beforeClose, patients/actions.js): the chart's Back, another view, another
-    // chart.
+    // Asked before the screen shown is left, the chart action's own close included (screen.beforeClose): the editor's
+    // save-or-ask (editor.js). Each screen drawn sets its own, or none.
     guard: null,
     isOpen: () => screen.isOpen(),
-    // Set once anything was written from these screens (a note signed, an addendum, a sensitivity change, a summary
-    // released or withdrawn, a draft started or discarded, or one of them perhaps done): the chart is then asked of the
-    // server again whichever way the person goes back to it.
+    // Set once anything was (or may have been) written here: the chart is asked again on the way back to it.
     wrote: false,
     // "Back to chart", from the list: the chart, asked again when something was written.
     backToChart(...pageActions) {
       return pageHead(backLink('Back to chart', () => move(() => screen.close({ refresh: nav.wrote }))), ...pageActions);
     },
-    // Taken when a screen asks something: true while it is still the screen shown and no way to another has started
-    // since, so a late answer never acts on another screen (or this one, being left).
+    // Taken when a screen asks something: true while no way to another screen has started since.
     ticket() {
       const at = moves;
       const shown = requests;
@@ -74,16 +54,14 @@ function navigator(patient, screen) {
       stack.push(draw);
       return show(draw);
     }),
-    // The screen shown, drawn again (asked of the server again), with `extra` for it: what was just done, or a notice.
-    // Left first, as any way out is, so typed text is saved before the editor is drawn again.
+    // The screen shown, asked and drawn again with `extra`. Left first, so typed text is saved before a redraw.
     redraw: (extra) => move(() => show(stack.at(-1), extra)),
     // In place of the screen shown, as when a draft just signed becomes its note.
     replace: (draw, extra) => move(() => {
       stack[stack.length - 1] = draw;
       return show(draw, extra);
     }),
-    // The list again, with `draw` over it when given: once a draft is signed or discarded, the screens that showed it
-    // as a draft are gone from the way back.
+    // The list again, with `draw` over it: once a draft is signed or discarded, its screens leave the way back.
     fromList: (draw, extra, list) => move(() => {
       if (list) stack.splice(0, stack.length, list);
       stack.length = 1;
@@ -142,14 +120,13 @@ function navigator(patient, screen) {
   return nav;
 }
 
-// A notice whose last words are a link ("Sensitive items hidden. 2 signed notes are not shown. Show sensitive items").
+// A notice whose last words are a link ("Awaiting review. … Review it").
 const withLink = (shown, words, go) => {
   shown.append(' ', link(words, go));
   return shown;
 };
 
-// What was just done (the page's "Addendum signed." and the rest), or a warning about it (a change not confirmed): the
-// answer to the person's action, which takes the focus when the screen is shown (the navigator's show).
+// What was just done, or a warning about it: the answer, focused when the screen is shown.
 function extraNotices({ done, warning } = {}) {
   return [
     ...(done ? [answerNotice(done, '', 'success')] : []),
@@ -168,9 +145,8 @@ function unread(holder, failed, nav) {
   if (shown) holder.append(shown);
 }
 
-// The chart's notes panel: "Your drafts" and "Signed notes", each signed note by when it was signed on the clinic's
-// clock, with its tags, as the web chart lists them ("New note" on the line above the title, as a clinic page's action).
-// The list's answer names no author or visit type for a note, and no time for a draft, so none is shown.
+// "Your drafts" and "Signed notes", as the web chart lists them. The answer names no author or visit type for a note,
+// and no time for a draft, so none is shown.
 function listScreen({ sensitive = false } = {}) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_list', { patient: nav.patient.id, sensitive });
@@ -335,8 +311,7 @@ function noteScreen(noteId, { sensitive = false } = {}) {
   return draw;
 }
 
-// A note's sections, read-only, under the headings it was written with; one with nothing in it tagged "Left empty", as
-// the editor's conflict and the review tag it (a draft's, on Confirm signature and Discard draft).
+// A note's sections, read-only, under the headings it was written with; an empty one tagged "Left empty".
 function sectionsOf(sections) {
   const part = el('section', { className: 'sc-note' });
   if (sections.length && sections[0].title === 'History') part.append(muted('Earlier format: History, Assessment and Plan.'));
@@ -377,8 +352,7 @@ function draftScreen(draftId) {
   return draw;
 }
 
-// Discard draft, a screen of its own as the web's Discard page: the draft as saved, what stands in the way, the
-// at-the-clinic line, and Discard draft; no sign button near it.
+// Discard draft, as the web's Discard page: a screen of its own, no sign button near it.
 function discardScreen(draftId) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });

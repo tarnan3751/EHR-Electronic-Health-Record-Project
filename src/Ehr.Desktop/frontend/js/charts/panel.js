@@ -66,9 +66,7 @@ async function loadPanel() {
   if (selectedPatient && !panel.some((patient) => patient.id === selectedPatient)) clearChart();
 }
 
-// "Offline charts updated …", on the clinic's clock when the charts named it, for the lock and the band after the
-// sign-in's 12 hours. Only Download my charts refreshes them, so this says how old the copy is; charts downloaded by
-// a build that didn't record it say so.
+// "Offline charts updated …", for the lock and the band after the sign-in's 12 hours: how old the copy is.
 export function chartsUpdatedText(updated) {
   if (updated) return `Offline charts updated ${clinicTime(updated.at, updated.clinicTimeZone)}.`;
   return panelSize ? 'Offline charts updated: date unknown.' : '';
@@ -89,9 +87,7 @@ function renderChartsUpdated() {
   setText(byId('charts-updated'), downloadedText(chartsUpdated));
 }
 
-// The answer to Download my charts takes the focus (docs/brand: Notice): "Downloaded.", or "Not downloaded." and the
-// Rust side's words ("Not downloaded. Offline."), said here once, not in the page's alert as well. While it works,
-// the button is disabled and says so.
+// The answer to Download my charts, focused; said here, not in the page's alert as well.
 downloadPanel.addEventListener('click', async () => {
   const place = byId('download-answer');
 

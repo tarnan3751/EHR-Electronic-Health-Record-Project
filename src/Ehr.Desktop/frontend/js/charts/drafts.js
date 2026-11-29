@@ -11,10 +11,8 @@ let editingDraft = null;
 // The box's label, "New draft" or "Edit draft", with its "(required)".
 const labelDraft = (words) => byId('draft-label').replaceChildren(`${words} `, el('span', { textContent: '(required)' }));
 
-// The answer to Save draft or to a conflict's choice, beside the draft box, taking the focus (docs/brand: Notice):
-// "Draft saved.", "Saved." or "Kept theirs.", or "Not saved." and the Rust side's words ("Not saved. Offline."). The
-// command's words are said here once, not in the page's own alert as well. It goes as the person takes the next action
-// here (clearAnswer).
+// The answer to Save draft or a conflict's choice, above the draft box, focused; said here, not in the page's alert as
+// well. It goes with the next action here (clearAnswer).
 const answerPlace = byId('draft-answer');
 
 function answer(shown) {

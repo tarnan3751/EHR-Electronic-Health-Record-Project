@@ -1,26 +1,19 @@
-// What the orders screens share (frontend/js/orders/): the way between them inside the chart's screen, headings, the
-// form's text fields, and times on the clinic's clock. Every request goes through the Rust side (src-tauri/src/
-// orders.rs), which asks the server each time a screen is shown: nothing of an order, a result or a refill request is
-// kept on this computer, so with no server a screen says it needs one. The words on screen are the web pages' and the
-// server's; nothing here works out a warning, a flag or a rule. Imports only modules after it (main.js).
+// What the orders screens share. Every screen is asked of the server each time it is shown (orders.rs): nothing of an
+// order, a result or a refill request is kept here, and nothing here works out a warning, a flag or a rule.
 
 import { answerNotice, asAnswer, backLink, el, failureNotice, field, focusAnswer, pageHead, refuseFields, showFields } from '../dom.js';
 import { clinicDay, clinicTime } from '../time.js';
 import { ask } from '../tauri.js';
 
-// The clinic's time zone, as the server's last answer named it (each answer's clinicTimeZone, taken by read()), to
-// write its times in, on its clock and labeled (time.js).
+// The clinic's time zone, as the last answer read() took named it.
 let zone = null;
 
 export const when = (at) => clinicTime(at, zone);
 export const day = (at) => clinicDay(at, zone);
 
-// The screens of one chart action, inside the chart's screen (patients/actions.js): `open(draw)` draws a screen over the
-// one shown, `back(notice)` draws the one before again (asked of the server again, with a notice of what was just
-// done), and `pageHead(...actions)` is the line above a screen's title: its way back, "Back to chart" from the first,
-// and the screen's own actions on the right. `inbox`, for a screen opened from the inbox (inbox/view.js), is the way
-// back to it: the first screen then has two ways back, the chart and the inbox. Each draw is `draw(place, nav,
-// notice)`; an answer that arrives once the person has gone elsewhere is dropped (`current`).
+// The screens of one chart action: `open(draw)` over the one shown, `back(notice)` to the one before, asked again, and
+// `pageHead(...actions)`, "Back to chart" from the first (and "Back to inbox" with `inbox`). Each draw is `draw(place,
+// nav, notice, mine)`; a late answer is dropped (`current(mine)`).
 export function navigator(patient, screen, { inbox = null } = {}) {
   const stack = [];
   let move = 0;
@@ -68,9 +61,7 @@ export function navigator(patient, screen, { inbox = null } = {}) {
 // The orders' kinds, as the web's order pages name them.
 export const typeNames = { lab: 'Lab', imaging: 'Imaging', medication: 'Medication', referral: 'Referral' };
 
-// What was just done, or why it wasn't, at the top of a screen: the answer to the person's action (dom.js
-// answerNotice), so it takes the focus and isn't also announced. `notice` is { state, words, tone } or a failure from
-// ask().
+// What was just done, or why not, at the top of a screen, as the answer. `notice`: { state, words, tone } or a failure.
 function topNotice(notice) {
   if (!notice) return null;
   if (notice.kind) return asAnswer(failureNotice(notice, 'Not saved.'));
@@ -84,10 +75,8 @@ export function focusFirst(head, notice) {
   if (!focusAnswer(shown)) head.focus();
 }
 
-// A form's answer to a refusal, in `place` (the form's notice place): with field messages, "Not saved." and the words
-// of any field with no place on the form, or else `fix`, the messages beside their fields (dom.js showFields) and the
-// cursor in the first field to fix; with none, the failure's own notice, which takes the focus. Returns whether it drew
-// anything.
+// A form's answer to a failure, in `place`: field messages (refuseFields, `fix` as its words), else the failure's own
+// notice, focused. Returns whether it drew anything.
 export function refusal(form, place, failed, fix) {
   if (refuseFields(form, place, failed.kind === 'refused' ? failed.fields : null, { fix, orAnswer: true })) return true;
   showFields(form, {});

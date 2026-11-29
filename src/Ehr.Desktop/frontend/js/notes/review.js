@@ -1,9 +1,5 @@
-// A dictation's review, as the web's Review page shows it (Notes/Review): the transcript, each proposed field to accept,
-// edit or reject, the orders and allergies the dictation proposes, and "Add approved fields and continue to note"; for a
-// recorded visit, "Reject every proposal and delete the conversation", and, while its transcript is kept, decisions at
-// the clinic only. Each change goes through the Rust side (notes.rs) once, and the screen is drawn from its answer; a
-// change not confirmed reloads the review. Nothing of it is kept on this computer. Retrieving a dictation still being
-// processed is the web app's. Imports only what is after it in main.js's list.
+// A dictation's review, as the web's Review page (Notes/Review). Each change is sent once (notes.rs) and the screen is
+// drawn from its answer; a change not confirmed reloads the review. Nothing of it is kept on this computer.
 
 import { ask } from '../tauri.js';
 import { openChartAction } from '../patients/actions.js';
@@ -44,11 +40,8 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     draw(holder, review, extra);
   };
 
-  // A change's answer: finished, back to the draft, drawn again, saying so (`finished`: "Review finished." and the
-  // rest); otherwise the review as it now stands, from the answer, with `done` said when given ("Proposal dismissed.").
-  // Only for this review still shown and not being left (its ticket): an answer after "Back to draft" does nothing. A
-  // recorded visit's answer has no transcript, as the page's decision answers have none: the one shown stays. The
-  // answer takes the focus (the navigator's show, or here for a refusal).
+  // A change's answer: finished, back to the draft; otherwise the review as it now stands, with `done`. Only for this
+  // review still shown (its ticket). A recorded visit's answer has no transcript: the one shown stays.
   async function change(command, args, place, state, { finished = null, done: doneWords = null } = {}) {
     const fresh = nav.ticket();
     const done = await ask(command, { patient: nav.patient.id, draftId, reviewId, ...args });

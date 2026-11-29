@@ -1,21 +1,12 @@
-// The note editor, online: a draft as the web's Edit page opens it, its four sections saved on the server as the
-// clinician types (src/Ehr.Design/wwwroot/js/note-editor.js does the same on the web), with the visit type's prompts,
-// the vital signs for Objective, quick text in each section, "Sign note…", which saves, checks the draft for signing and
-// opens the sign screen (notes.js), and "Resume dictation review" for a dictation waiting on it (review.js). The editor
-// keeps nothing on this computer: the text is in the page and on the server. (The background draft sync does keep the
-// text of a patient's drafts for the offline charts it downloaded, these included, as it always has; that is the offline
-// charts', not this editor's.) The offline draft box in Offline charts is another thing, unchanged; a draft it last
-// saved opens here with all its text in Subjective, as on the web.
+// The online note editor, as the web's Edit page (src/Ehr.Design/wwwroot/js/note-editor.js): each section autosaves
+// as the clinician types; nothing is kept on this computer. A draft the offline draft box saved opens with all its text
+// in Subjective, as on the web.
 //
-// Text typed and not saved never leaves the screen without a word: leaving waits for it to be saved and, when it can't
-// be, asks: Stay, or Leave without saving (the navigator's guard, which the chart's own ways out ask too). A save the lock stopped is
-// checked again once it opens; one never confirmed, at once: the draft read again, and its version taken when it holds
-// what was sent.
+// Leaving with unsaved text saves first, then offers Stay / Leave without saving (nav.guard). A save stopped by the lock
+// is checked again after unlock; an unconfirmed save re-reads the draft.
 //
-// While what is typed isn't saved (typed and not yet sent, or a save that failed), the editor says so to the rest of the
-// window, so the foot line doesn't say everything was sent: a `swiftchart:unsaved` event on the document, its detail
-// `{ unsaved }`, sent each time that changes, and `unsaved: false` on every way the editor ends (saved, left without
-// saving, discarded, closed, signed out). Imports only what is after it in main.js's list.
+// While text is unsaved the editor dispatches `swiftchart:unsaved` ({ unsaved }) on document, and `unsaved: false` on
+// every way it ends, so the foot line doesn't say "All changes sent." (status.js).
 
 import { ask } from '../tauri.js';
 import { actions, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, link, notice, setText, tag, title, version as versionOf } from '../dom.js';
@@ -43,8 +34,7 @@ const RETRY_MOST = 60000;
 
 const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5], ['Assessment', 'assessment', 5], ['Plan', 'plan', 5]];
 
-// The editor for `draftId`, in the notes screens' navigator. `openSign()` opens the sign screen once "Sign note…" finds
-// nothing in the way; `openDiscard()` the screen that discards it; `sectionsOf` draws a draft as saved (notes.js).
+// The editor for `draftId`, in the notes navigator. `sectionsOf` draws a draft as saved (notes.js).
 export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, sectionsOf }) {
   return async (holder, extra) => {
     // The editor this replaces registers its last save as it leaves the page (its observer, a moment later): waited for
@@ -54,14 +44,12 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     if (!nav.isOpen()) return;
     const answer = await ask('notes_editor', { patient: nav.patient.id, draftId });
     holder.append(nav.backLink('Back to notes'), title(2, 'Clinical note', tag('Draft · unsigned', 'warning')));
-    // What was just done (a review finished), or a warning about it: the answer, which takes the focus (notes.js).
-    // Each goes once the person edits, saves or signs (editorForm's `answered`), as any answer goes with the next action.
+    // What was just done, or a warning about it: answers, gone with the next edit, save or sign (`answered`).
     const answers = [];
     if (extra.done) answers.push(asAnswer(notice(extra.done, '', 'success')));
     if (extra.warning) answers.push(asAnswer(extra.warning));
-    // A dictation whose start wasn't confirmed (dictation(), below): with one waiting on the draft as read now, it may
-    // have started, and that is said above it (as it is when the draft couldn't be read); with none, it didn't, and the
-    // answer goes with the dictation control.
+    // A dictation start that wasn't confirmed: with a dictation waiting on the draft it may have started, said above;
+    // with none it didn't, and the answer goes beside the dictation control.
     const startUnconfirmed = extra.dictationStart != null && (!answer.value || answer.value.dictationWaiting);
     if (startUnconfirmed) answers.push(asAnswer(notice('Not confirmed.', extra.dictationStart, 'warning')));
     holder.append(...answers);
@@ -102,17 +90,15 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
   };
 }
 
-// What a dictation's start that wasn't confirmed says once the draft, read again, has no dictation waiting: it didn't
-// start, in the server's words ("Dictation isn't available right now."). Rust's sentence for an unconfirmed write asks
-// the person to check, which the read just did: then only "Try again.".
+// An unconfirmed dictation start with no dictation waiting: the server's words, or "Try again." in place of Rust's
+// "check first" sentence, since the read just checked.
 const UNCONFIRMED = 'Check whether the change was saved before trying again.';
 const notStartedWords = (words) => (!words || words === UNCONFIRMED ? 'Try again.' : words);
 
 function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted = null, answered = () => {} }) {
   const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
-  // What is said above the sections: the way-out choice, then the save's notice, then Dictate, spaced as a stack. The
-  // notice is a passive update (announced) while saving goes on by itself, and the answer (focused, by "Sign note…")
-  // while "Sign note…" waits for its save: `answering`.
+  // Above the sections: the way-out choice, the save's notice, then Dictate. The notice is passive while autosaving,
+  // and the focused answer while "Sign note…" waits for its save (`answering`).
   const top = el('div', { className: 'sc-stack' });
   const errors = el('div', { hidden: true });
   top.append(errors);
@@ -169,9 +155,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
   }, closedNow: () => closed, openReview, setReadOnly, notStarted });
   if (dictated) top.append(dictated.element);
 
-  // As the web editor: each change saved 750 ms after typing stops, one save at a time, each with the version the one
-  // before had acknowledged; a refusal for the version (or a draft gone) stops saving until the clinician acts; a save
-  // never confirmed is said, and not sent again unprompted.
+  // As the web editor: saved 750 ms after typing stops, one save at a time, at the last acknowledged version. A version
+  // refusal stops saving until the clinician acts; an unconfirmed save is never sent again unprompted.
   let version = draft.version;
   let revision = 0;
   let savedRevision = 0;
@@ -188,15 +173,14 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
   let retryIn = RETRY_FIRST;
   // Left without saving (the choice below): what was typed since the last save is not sent.
   let abandoned = false;
-  // The status line, and with it whether the window is told that what is typed isn't saved: every change of the two
-  // counters, of a choice to leave without saving, or of the editor closing goes through here or through closing.
+  // The status line and swiftchart:unsaved: every change of the counters, of leaving without saving or of closing
+  // goes through here (or closing).
   const setStatus = (text) => {
     setText(status, text);
     sayUnsaved(!closed && !abandoned && revision !== savedRevision);
   };
-  // The save's notice above the sections (one at a time), or none: announced, or, while "Sign note…" waits, the answer.
-  // The same words again (a save tried again by itself) leave the notice shown as it is, so it isn't announced again and
-  // keeps the focus if it has it; under "Sign note…" it becomes the answer.
+  // The save's notice, or none. The same words again leave it as it is, so it isn't announced again and keeps the
+  // focus; under "Sign note…" it becomes the answer.
   let noticeWords = '';
   const showNotice = (shown, tone = 'danger') => {
     const words = shown?.textContent ?? '';
@@ -212,9 +196,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
     errors.replaceChildren(...(shown ? [shown] : []));
     errors.hidden = !shown;
   };
-  // What holds a save or the signature: each message beside its section (its words start with the section's name, or
-  // `fields` names it), the section marked; and the notice, "<state> Fix the highlighted fields and try again.", or the
-  // words that belong to no section. None: nothing said, no section marked.
+  // Each message beside its section (its words start with the section's name, or `fields` names it), the section
+  // marked, and one notice with the words that belong to no section.
   const showProblems = (state, problems, fields = {}) => {
     const placed = {};
     const rest = [];
@@ -304,9 +287,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
     return result;
   }
 
-  // The save tried again by itself after `retryIn`, which doubles each time up to RETRY_MOST; never after a conflict or a
-  // refusal (they wait for the person), under the lock (it waits for the lock to open), or once the editor has closed
-  // or been left without saving. Typing or Save draft meanwhile sends at once, as ever.
+  // Retried after `retryIn`, doubling up to RETRY_MOST; never after a conflict or a refusal, under the lock, or once
+  // the editor closed or was left without saving.
   function retryLater() {
     clearTimeout(retryTimer);
     const wait = retryIn;
@@ -321,9 +303,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
     }, wait);
   }
 
-  // After a save that may have been applied: the draft read again. Holding what was sent, the save landed and its
-  // version is taken; at the version this editor had, nothing landed, and what is typed is saved; anything else was
-  // saved elsewhere, a conflict, the text kept here.
+  // After a save that may have been applied, the draft read again: holding what was sent, take its version; at our
+  // version, save again; anything else is a conflict, the text kept here.
   async function resync(sent, sentRevision) {
     if (closed) return;
     const fresh = await ask('notes_editor', { patient: nav.patient.id, draftId: draft.id });
@@ -349,11 +330,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
     schedule();
   }
 
-  // Saved elsewhere since this editor opened it: the text typed here stays, and nothing is saved over the other until the
-  // clinician chooses (docs/brand: a conflict shows both versions side by side, never merged silently). "Compare
-  // versions" reads the saved draft and shows it beside what is typed here, and adopts nothing; then "Keep mine" saves
-  // what is here at the version just shown, and "Keep theirs" puts the saved draft in the editor, dropping what was typed
-  // here. Either way the notice goes and the cursor is back in the section the person was in.
+  // Saved elsewhere: nothing is saved over it until the clinician chooses (docs/brand: both versions side by side,
+  // never merged). "Keep mine" saves at the version shown; "Keep theirs" loads it, dropping what was typed here.
   function showConflict() {
     const compared = el('div');
     const compare = button('Compare versions', async () => {
@@ -396,8 +374,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
       actions(compare), compared), 'warning');
   }
 
-  // A version of the draft as the conflict shows it: the visit type (`withType`: either version has one), then each
-  // section under its name, or "Left empty", as the review tags a field with nothing in it.
+  // A version as the conflict shows it: the visit type (`withType`), then each section, or "Left empty".
   function draftText(shown, withType) {
     const typeName = (code) => (code ? draft.visitTypes.find((type) => type.code === code)?.title ?? code : 'No visit type');
     const part = (name, text) => el('div', {}, el('p', {}, el('strong', { textContent: name })), el('p', { className: 'sc-note__text', textContent: text }));
@@ -492,10 +469,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
     openDiscard();
   });
 
-  // Leaving (Back, "Sign note…", "Discard draft…", or the chart's own ways out): what is typed is saved first, at the
-  // acknowledged version. If it can't be (the server out of reach, a refusal, a conflict), the editor says why and
-  // offers the choice: Stay, with the text, or Leave without saving, when what was typed since the last save goes. It
-  // never keeps anyone for good; sign-out and the lock don't ask it at all.
+  // Leaving by any way but sign-out or the lock: what is typed is saved first. If it can't be, the editor says why and
+  // offers Stay or Leave without saving.
   let choosing = null;
   nav.guard = () => {
     choosing ??= (async () => {
@@ -516,10 +491,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
     return choosing;
   };
 
-  // "Stay" or "Leave without saving", in the editor, by keyboard as by mouse: the focus on Stay, the safe choice, and
-  // Escape meaning Stay, as a dialog's. The notice is an alert dialog named by its words, so moving the focus to Stay
-  // inside it says them once. `saving`: a save still on its way, which, landing, lets the person go; failing, leaves
-  // the choice with its words.
+  // The focus on Stay, the safe choice, and Escape is Stay. The notice is an alert dialog named by its words, so the
+  // focus moving to Stay says them once. `saving`: a save still on its way, which lets the person go if it lands.
   let choices = 0;
   function chooseToLeave(saving) {
     return new Promise((resolve) => {
@@ -576,10 +549,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted 
     });
   }
 
-  // Closed from outside the notes screens (another chart opened, the chart or the view left): what is typed is saved
-  // then, once, unless it is a sign-out, when it goes, as the offline draft box's does. Either way no autosave fires
-  // after: it would be for an editor no longer there. Under the lock the editor stays, as it is, and saves nothing
-  // until it opens.
+  // Closed from outside the notes screens: what is typed is saved once, unless it is a sign-out, when it goes. No
+  // autosave fires after. Under the lock the editor stays as it is and saves nothing.
   const watch = new MutationObserver(() => {
     if (form.isConnected) return;
     watch.disconnect();
@@ -657,16 +628,11 @@ function vitalsHelper(nav, draft, objective) {
   return [el('div', { className: 'sc-actions' }, ask_), offer, status];
 }
 
-// "Dictate into this draft", offered only when dictation can be taken (the editor's answer says so, as the Dictate page
-// decides it): what is typed saved first; then the dictation started on the server (notes_dictate_start), so that a
-// refusal costs nothing; only then the microphone, in the web view's own recording format (never a fixed one: the server
-// normalizes it), up to the dictation's time, holding the lock off while it lasts, as the offline recorder does; then
-// the recording sent, stopped and staged (notes_dictate_send), and the review opens. Given up before it is sent (the
-// editor left, the lock, an empty recording, no microphone), the recording goes, unsent, and its review is discarded.
-// The words are the guide's (docs/brand: Dictation) and the web's Dictate page's: "Stop" while recording, the status line
-// "Recording. Speak your note, then select Stop.", and a minute, 30 and 10 seconds before the limit, what is left. An
-// answer to the control (a refusal, nothing recorded) takes the focus and goes once the person next uses the control or
-// edits (`clear`). Returns { element, clear }.
+// "Dictate into this draft": what is typed saved first, the dictation started on the server (so a refusal costs
+// nothing), then the microphone, in the web view's own format (never a fixed one: the server normalizes it), holding
+// the lock off while it records; then sent and staged, and the review opens. Given up before it is sent, the recording
+// is dropped and its review discarded. Words: docs/brand Dictation and the web's Dictate page. An answer to the control
+// takes the focus and goes with the next use of the control or edit (`clear`). Returns { element, clear }.
 const DICTATION_SECONDS = 180;
 
 function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly, notStarted = null }) {
@@ -674,8 +640,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly, 
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   const place = el('div');
-  // A start just refused (notStarted, editorScreen): the answer to "Dictate into this draft", focused as the editor is
-  // drawn again (notes.js), until the person next uses the control, edits or saves.
+  // A start just refused (notStarted): the answer, until the person next uses the control, edits or saves.
   const refusal = () => asAnswer(notice('Dictation not started.', notStartedWords(notStarted), 'warning'));
   if (!draft.canDictate) {
     // With no dictation to take, the standing line, or in its place the answer that just said so, until it is cleared.

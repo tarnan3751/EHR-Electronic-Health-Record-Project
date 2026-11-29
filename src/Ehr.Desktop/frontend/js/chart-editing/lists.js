@@ -1,8 +1,5 @@
-// The chart's lists screens, as the web shows them: the allergies, medications and diagnoses with each entry's
-// "Change" and each list's "Add" (Chart.cshtml), "Record no known allergies", the entry form with its code search
-// (Lists/Entry.cshtml, js/code-search.js), and the lists' history (Lists/History.cshtml). Opened from the chart: "Add …"
-// in each list's panel, and the lists themselves from the row under the banner. The server holds every rule and word
-// (DesktopChartEditingApi); nothing is kept here.
+// The chart's lists screens, as the web's (Chart.cshtml, Lists/Entry.cshtml with js/code-search.js,
+// Lists/History.cshtml). The server holds every rule and word (DesktopChartEditingApi); nothing is kept here.
 
 import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, link, loading, muted, refuseFields, screenTitle, sensitiveNotice, stated, table, tag } from '../dom.js';
 import { clinicDay, clinicTime, plainDate } from '../time.js';

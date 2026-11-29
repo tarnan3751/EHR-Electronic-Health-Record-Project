@@ -14,10 +14,8 @@ function host(url) {
   }
 }
 
-// Whether something typed isn't saved yet: the notes editor says so with the event `swiftchart:unsaved` ({ unsaved }),
-// whenever that changes. Meanwhile the foot says "Draft not saved." where it would say "All changes sent.". Forgotten at
-// sign-out and under the lock (setUnsaved(false), sign-in.js and lock.js), when the screens that had it are closed or
-// covered.
+// Whether the notes editor holds unsaved text (`swiftchart:unsaved`): the foot says "Draft not saved." meanwhile.
+// Forgotten at sign-out and under the lock (sign-in.js, lock.js).
 let unsaved = false;
 let lastFoot = null;
 
@@ -39,9 +37,8 @@ function renderWaiting(waiting, clinical = 0) {
   setText(byId('waiting'), [unsaved ? 'Draft not saved.' : '', sent].filter(Boolean).join(' '));
 }
 
-// Why the last sync round didn't happen (Rust's status.problem), when it says more than the app bar's status: no band
-// for "Offline." while the status says "Offline" (the older words, "Couldn't connect to …", are the same fact), and
-// none signed out, when the sign-in card is all there is.
+// Why the last sync round didn't happen (Rust's status.problem), when it says more than the app bar's status: nothing
+// for "Offline." or "Couldn't connect to …" (sync.rs) while the status says "Offline", and nothing signed out.
 function syncProblem(status, signedIn, online) {
   if (!signedIn || !status.problem) return null;
   const sameAsStatus = !online && /^(Offline\.$|Couldn't connect to )/.test(status.problem);
@@ -110,8 +107,7 @@ byId('update-dismiss').addEventListener('click', async () => {
 });
 byId('update-restart').addEventListener('click', () => call('restart_for_update'));
 
-// Who is signed in, in the app bar; signed out, the sign-in form instead. Which views are offered follows, by the
-// account's roles as the lock's view gives them (views.js).
+// Who is signed in, in the app bar, and the views their roles are offered (views.js).
 export function renderAccount(account, lock) {
   const signedIn = account != null;
   setAccount(account);

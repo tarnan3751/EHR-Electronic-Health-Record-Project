@@ -5,10 +5,8 @@
 // label: "Nov 15, 2026". Never this computer's zone, and never ISO on screen. The one exception is the audit log,
 // which is in UTC, labeled "UTC" (utcTime).
 //
-// `zone` is the clinic's IANA time zone as an answer names it (`clinicTimeZone` on the server's answers and on the
-// offline charts). With none, or one this computer doesn't know, a moment is written in UTC, labeled "UTC", never on
-// this computer's clock. The label is this computer's short name for the zone ("CST"), or its offset ("GMT-6") where
-// it has none.
+// `zone` is the clinic's IANA time zone as an answer names it (`clinicTimeZone`). With none, or one unknown here, a
+// moment is written in UTC, labeled "UTC", never on this computer's clock.
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

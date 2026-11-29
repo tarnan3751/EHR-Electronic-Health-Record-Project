@@ -1,9 +1,5 @@
-// The forms that change a signed note, each over the note it is about (notes.js), with the web page's words: Add
-// addendum, marking sensitive or unmarking (the note, an addendum or a visit summary), Write visit summary and
-// Withdraw visit summary. Each sends its one request through the Rust side (notes.rs) and goes back to the note, asked
-// of the server again, saying what was done. A refusal is shown above the form, with each field's messages beside it;
-// a write that wasn't confirmed goes back to the note with the warning, so the clinician sees whether it was applied.
-// Imports only what is after it in main.js's list.
+// The forms that change a signed note, in the web pages' words. Each sends one request (notes.rs) and goes back to
+// the note, asked again; a write not confirmed goes back with the warning, so the clinician sees whether it applied.
 
 import { ask } from '../tauri.js';
 import { clinicTime } from '../time.js';
@@ -22,9 +18,8 @@ function sensitiveTick() {
   return { input, parts: [el('label', { className: 'sc-check' }, input, ' Sensitive'), el('p', { className: 'sc-field__hint', id, textContent: 'Views are logged.' })] };
 }
 
-// A form card: the notice place, then the fields, then the button and Cancel, a quiet link. `send` makes the request from
-// the form's values; `state` is the word a refusal starts with ("Not signed."); `danger`: the button is the danger one,
-// which names a destructive action ("Withdraw visit summary").
+// A form card. `send` makes the request; `state` is the word a refusal starts with ("Not signed."); `danger`: the
+// button names a destructive action.
 function formCard(nav, { fields, words, button: label, state, send, danger = false }) {
   const form = el('form', { className: 'sc-form sc-form--wide', noValidate: true });
   const place = el('div');

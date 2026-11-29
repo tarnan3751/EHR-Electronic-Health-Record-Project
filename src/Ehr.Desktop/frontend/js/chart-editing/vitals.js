@@ -109,9 +109,8 @@ function recording(flow, vitals, options) {
       focusAnswer(formNotice);
       return;
     }
-    // Not confirmed, or refused for a rule: the flowsheet as it is now, so the clinician sees whether it was recorded.
-    // Not confirmed, the form keeps saying so beside whatever the next try answers ("Vital signs are already recorded
-    // for that time." when it was), until the screen is left.
+    // Not confirmed, or refused for a rule: the flowsheet as it is now. Not confirmed, the form keeps saying so beside
+    // the next answer until the screen is left.
     const uncertain = failed.kind === 'unknown' || !!options.uncertain;
     await flow.replace((notices) => drawFlowsheet(flow, { ...options, uncertain }, notices), [writeFailed(failed, 'Not saved.', CHECK_RECORDED)]);
   });

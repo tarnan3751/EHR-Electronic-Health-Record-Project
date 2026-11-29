@@ -22,10 +22,8 @@
     <div class="sc-appbar__brand">
       <img class="sc-appbar__logo" src="img/swiftchart-lockup-reversed.png" alt="SwiftChart" width="105" height="24">
     </div>
-    <!-- The views (docs/brand: AppBar), shown while someone is signed in: the work on the left, in the web app bar's
-         order, and Quick text, the person's own, on the right, as in the web app. js/views.js shows the one chosen, and
-         offers each account its roles' views: a clinician Patients and Offline charts, an administrator Inbox, Staff and
-         Audit, an account with both roles both. -->
+    <!-- The views (docs/brand: AppBar), in the web app bar's order, Quick text on the right; js/views.js offers each
+         account its roles' views. -->
     <nav id="views" class="sc-appbar__nav" aria-label="Main" hidden>
       <a class="sc-appbar__link" href="#patients" data-view="patients-view">Patients</a>
       <a class="sc-appbar__link" href="#schedule" data-view="schedule">Schedule</a>
@@ -52,8 +50,7 @@
          (js/status.js), never focused, and not shown signed out, when the sign-in card is all there is. -->
     <p id="sync-problem" class="sc-notice sc-notice--warning" role="alert" hidden></p>
 
-    <!-- An update, offered only while the window is unlocked and nothing is recording (the expansion plan's step 20;
-         src-tauri/src/updates.rs). Its words are set by js/status.js. -->
+    <!-- An update, offered only while the window is unlocked and nothing is recording (src-tauri/src/updates.rs). -->
     <section id="update" aria-label="Update" hidden>
       <p id="update-text" class="sc-notice sc-notice--info" role="status"></p>
       <div class="sc-actions">
@@ -64,8 +61,8 @@
       </div>
     </section>
 
-    <!-- The sign-in's 12 hours are over and the lock opened with the password alone, since no server could complete a
-         sign-in (the expansion plan's step 19a): a sign-in with both factors is needed as soon as one can. -->
+    <!-- The sign-in's 12 hours are over and the lock opened with the password alone: a full sign-in is needed as soon as
+         a server answers. -->
     <section id="sign-in-needed" aria-label="Sign in again" hidden>
       <p id="sign-in-needed-text" class="sc-notice sc-notice--warning" role="status"></p>
       <div class="sc-actions">
@@ -137,17 +134,12 @@
         <div id="patients-results"></div>
       </div>
       <div id="patient-screen" hidden>
-        <!-- The patient banner first (docs/brand: PatientBanner; _PatientBanner.cshtml), drawn by js/patients/chart.js
-             with dom.js's patientBanner: its name is the h1 (#patient-name). It stays over every screen opened from the
-             chart. -->
+        <!-- The patient banner (js/patients/chart.js), its name the h1; it stays over every screen opened from the chart. -->
         <section id="patient-banner" class="sc-banner" aria-label="Patient" hidden>
           <h1 id="patient-name" class="sc-banner__name" tabindex="-1"></h1>
         </section>
-        <!-- The chart's one page head under it: the ways back (to where the chart was opened from, "Back to inbox" or
-             "Back to appointment", first when it was opened from another view; then the list: "/" goes back to the
-             search, as on the web), then, on the right, the chart's other screens as links, "Add to my patients" or
-             "Remove from my patients", and Refresh. Hidden while a screen opened from the chart shows its own head
-             (js/patients/actions.js). -->
+        <!-- The chart's page head: the ways back, then the chart's other screens, "Add/Remove from my patients" and
+             Refresh. Hidden while a screen opened from the chart shows its own head. -->
         <div id="patient-head" class="sc-pagehead">
           <p id="patient-from-line" hidden><a href="#patients" id="patient-from" class="sc-back"></a></p>
           <p><a href="#patients" id="patient-back" class="sc-back" aria-keyshortcuts="/">Back to patients</a></p>
@@ -205,8 +197,8 @@
         </div>
         <p class="sc-lede">Read your patients' charts and write drafts offline. For everything else, use Patients.</p>
         <div id="offline-charts" hidden>
-          <!-- One line: when the charts were downloaded (nothing refreshes them but Download my charts, the expansion
-               plan's step 19a), and how many drafts and recordings are waiting, when any are (js/charts/). -->
+          <!-- When the charts were downloaded (only Download my charts refreshes them), and how many drafts and
+               recordings are waiting. -->
           <p class="sc-status"><span id="charts-updated"></span> <span id="clinical-waiting" role="status"></span></p>
           <div class="sc-actions">
             <button type="button" id="download-panel" class="sc-btn">Download my charts</button>
@@ -405,9 +397,8 @@
     <p id="foot" class="sc-status desktop-status" hidden><span id="waiting"></span> <span id="checked"></span> <span id="version"></span></p>
   </main>
 
-  <!-- The lock (the expansion plan's step 19a). While it's up the body has desktop-locked: the app bar and the page are
-       inert and out of sight (js/lock.js, app.css), kept exactly as they were, and this fills the window. Its words are set
-       by js/lock.js from what the Rust side says (src-tauri/src/lock.rs). -->
+  <!-- The lock. While it's up the body has desktop-locked: the app bar and the page are inert and out of sight, kept as
+       they were, and this fills the window (js/lock.js). -->
   <div id="lock" class="desktop-lock" role="dialog" aria-modal="true" aria-labelledby="lock-title" hidden>
     <form id="lock-form" class="sc-form sc-card desktop-card desktop-lock__form" novalidate>
       <p class="sc-brandmark">
@@ -438,9 +429,8 @@
     </form>
   </div>
 
-  <!-- Everything SwiftChart kept on this computer was deleted, after an administrator revoked its sign-in (the expansion
-       plan's step 20; src-tauri/src/wipe.rs). The page was loaded again, so nothing it showed is kept; this fills the
-       window as the lock does, and its words are set by js/lock.js. -->
+  <!-- Everything kept on this computer was deleted after an administrator revoked its sign-in (src-tauri/src/wipe.rs);
+       this fills the window as the lock does (js/lock.js). -->
   <div id="deleted" class="desktop-lock" role="dialog" aria-modal="true" aria-labelledby="deleted-title" hidden>
     <div class="sc-form sc-card desktop-card desktop-lock__form">
       <p class="sc-brandmark">

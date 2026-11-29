@@ -1,17 +1,12 @@
-// The Inbox view, the app bar's one Inbox, as the web's inbox shows it (Areas/Clinical/Pages/Inbox/Index.cshtml): a
-// clinician's items, an administrator's (admin/inbox.js), and for an account with both roles both lists, under one
-// heading each, with the same tabs, Needs action and Done. Asked of the server each time it's shown
-// (src-tauri/src/inbox.rs): nothing of the inbox is kept on this computer.
+// The Inbox view, as the web's inbox (Areas/Clinical/Pages/Inbox/Index.cshtml): a clinician's items and an
+// administrator's (admin/inbox.js), both under one heading each for an account with both roles. This module owns the
+// tabs. Asked of the server each time it's shown (inbox.rs); nothing of the inbox is kept on this computer.
 //
-// A clinician's item names its patient, as the page does, and opens where the page's link goes: the screen of the
-// patient's chart for it (a conversation, messages.js; results and a refill request, orders/; a note and a pre-visit
-// form's answers, their areas'), over the chart in the Patients view, with the way back to the inbox beside the chart's
-// ("Back to chart", "Back to inbox"). The app bar still has Inbox as the current view meanwhile (showView, state.js).
+// A clinician's item opens the chart's screen for it over the chart in the Patients view, with "Back to inbox" beside
+// "Back to chart"; the app bar keeps Inbox current meanwhile (showView).
 //
-// "Mark done" is offered where the page offers it, and is sent once. Its answer is one notice, which takes the focus:
-// refused ("Nothing to mark."), not confirmed (the list asked for again, to show whether it was done), or not sent
-// ("Not saved. Offline.", with "Try again", the list left as it was); gone once a later try is answered. Done, the list
-// is drawn again with the focus on the next "Mark done".
+// "Mark done" is sent once. Its answer is one notice, focused; done, the list is drawn again with the focus on the next
+// "Mark done".
 
 import { asAnswer, busy, button, byId, cell, dash, el, empty, failureNotice, focusAnswer, link, loading, muted, notice, stated, table, tag } from '../dom.js';
 import { clinicTime } from '../time.js';
@@ -86,13 +81,11 @@ async function load(focusAt = null) {
   }
 }
 
-// Back to the inbox from a screen an item opened: the Inbox view chosen in the app bar (again, while it is the view
-// shown), which draws the list as it is now, an answered item done.
+// Back to the inbox: the Inbox view chosen in the app bar, which draws the list as it is now.
 const backToInbox = () => byId('views').querySelector('a[data-view="inbox"]').click();
 
-// The patient's chart, in the Patients view's place, and on it `then`, a screen of the chart's: as the inbox's links go
-// to the patient's pages on the web. The app bar keeps Inbox as the current view meanwhile (showView's `current`,
-// state.js), until the person chooses a view there. Nothing opens if the view on screen keeps the person.
+// The patient's chart in the Patients view, and on it `then`, a screen of the chart's. Nothing opens if the view on
+// screen keeps the person (an unsaved note).
 async function openPatient(item, then = null) {
   if (!(await showView('patients-view', { current: 'inbox' }))) return;
   // The chart's head offers "Back to inbox" first, as long as the chart is up, the inbox screen's "Back to chart" included.
@@ -101,10 +94,7 @@ async function openPatient(item, then = null) {
   if (then) openChartAction(then.id, then.params);
 }
 
-// The chart's screen each kind opens, with what it takes: a conversation (messages.js), a refill request (the orders'
-// "refill-request"), an order's results (the orders' "orders"), a note (the notes' "notes") and a pre-visit form's
-// answers ("forms"). Each is given `inbox`, the way back here, to offer beside "Back to chart". Where the screen's area
-// isn't in this build, openChartAction finds no action and the chart stays.
+// The chart action each kind opens, with `inbox`, the way back here. An action not in this build leaves the chart.
 const screens = {
   conversation: (source) => ({ id: 'messages', params: { thread: source, inbox: backToInbox } }),
   refill: (source) => ({ id: 'refill-request', params: { request: source, inbox: backToInbox } }),
@@ -144,8 +134,7 @@ function row(item, zone) {
   return tr;
 }
 
-// "Mark done": answered, the list again, so it shows what the server has now; not sent, the list as it was, with the one
-// notice that says so and "Try again", which sends it again.
+// "Mark done": answered, the list again; not sent, the list as it was, with "Try again".
 async function markDone(item, control) {
   const at = [...list.querySelectorAll('button[data-mark-done]')].indexOf(control);
   await busy(control, () => send(item, at));
@@ -186,8 +175,7 @@ function clear() {
   list.replaceChildren();
 }
 
-// The account's roles as the app bar offers its views (views.js), which it has done by the time a view opens, before
-// the views' render: a clinician's Patients, an administrator's Inbox.
+// The account's roles, read from the app bar's links (views.js sets them before a view opens).
 const offered = (view) => !byId('views').querySelector(`a[data-view="${view}"]`).hidden;
 
 export const inboxView = {

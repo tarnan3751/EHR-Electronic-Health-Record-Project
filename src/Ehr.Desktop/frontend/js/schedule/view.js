@@ -1,9 +1,6 @@
-// The Schedule view, for the registry (views.js): a clinician's day, as the web's schedule page shows it
-// (Areas/Clinical/Pages/Schedule/Index.cshtml): whose day, which day, the day's heading with the days before and after,
-// and its appointments, earliest first; and, a screen of its own over it (screens.js), one appointment
-// (appointment.js). The day is the clinic's calendar day and every time is on its clock, as the server writes them:
-// nothing here works one out from this computer's. Nothing is kept here: the day is asked of the server each time it is
-// shown (src-tauri/src/schedule.rs), and each patient it names is a read the server records, so never from a redraw.
+// The Schedule view: a clinician's day, as the web's schedule page (Areas/Clinical/Pages/Schedule/Index.cshtml), and
+// one appointment as a screen over it (appointment.js). Days and times are the server's, on the clinic's clock. Nothing
+// is kept here, and the day is never asked from a redraw: each patient it names is a read the server records.
 
 import { busy, byId, cell, el, empty, failureNotice, focusAnswer, link, loading, table } from '../dom.js';
 import { screens } from '../screens.js';
@@ -24,9 +21,8 @@ const shown = screens(section, (name) => {
   if (name === 'main') load();
 });
 
-// The day asked for: the clinician and the day, both the server's defaults (the signed-in clinician, the clinic's
-// today) until chosen. A choice (a day paged to, the form's) lasts until the view is left or chosen again, which opens
-// the clinic's today again, as the web's Schedule link does.
+// The day asked for: the server's defaults (the signed-in clinician, the clinic's today) until chosen, and again once
+// the view is left or chosen again.
 let asked = { clinician: null, day: null };
 // The day openScheduleDay asks the view to open on, taken by open() in place of today.
 let pending = null;
@@ -132,8 +128,7 @@ function clear() {
   section.querySelector('[data-screen="appointment"]').replaceChildren();
 }
 
-// The focus once a day is drawn: the notice carried to it, which answers what the person did (dom.js answerNotice),
-// or else the day's heading.
+// The focus once a day is drawn: the answer carried to it, else the day's heading.
 const focusDay = () => focusAnswer(place) || place.querySelector('h2')?.focus();
 
 // The Schedule view on `day` for `clinician` (null for the server's defaults), chosen as in the app bar, with `notice`

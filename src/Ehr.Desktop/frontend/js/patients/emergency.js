@@ -1,7 +1,7 @@
 // What the chart offers for a patient off the clinician's panel, and for the panel itself, as the web chart does
 // (Chart.cshtml, Reason.cshtml): the Reason screen that starts break-the-glass access ("Break the glass"), the notice of
 // a chart open under it, and "Add to my patients" / "Remove from my patients". The rules and the words of a refusal are
-// the server's (src-tauri/src/patients.rs). Imports only what comes after it: admin/common.js, dom.js.
+// the server's (src-tauri/src/patients.rs).
 
 import { ask } from '../tauri.js';
 import { asAnswer, busy, button, byId, el, failureNotice, field, focusAnswer, notice, showFields, title } from '../dom.js';
@@ -9,9 +9,7 @@ import { asAnswer, busy, button, byId, el, failureNotice, field, focusAnswer, no
 // How long an access lasts, as the Reason page says it (BreakGlass.Duration).
 const HOURS = 4;
 
-// The chart's "Break the glass. Not one of your patients. Access is audited until …" on the clinic's clock, or none,
-// under the chart's page head, as the web chart has it; the banner carries the "Break-the-glass access until …" tag, so
-// it stays in sight over the screens opened from the chart. Drawn with the chart, so a standing notice, not announced.
+// The chart's "Break the glass." notice under its page head, as the web chart has it, or none: a standing notice.
 export function showEmergencyBanner(until, write) {
   const place = byId('patient-emergency');
   place.hidden = !until;
@@ -20,11 +18,8 @@ export function showEmergencyBanner(until, write) {
     : []));
 }
 
-// The Reason page in `place`: its words, its one field, and "Break the glass". Every answer is acted on, whatever
-// redraws happened meanwhile (chart.js never redraws over it): `then.started` once the access is recorded, which opens
-// the chart; `then.unknown(notice)` when it wasn't confirmed, which asks once whether it exists. The button stays
-// disabled until that is settled, so a second press can't record a second access unprompted. A refusal shows the
-// page's words beside the field.
+// The Reason page in `place`. `then.started` once the access is recorded; `then.unknown(notice)` when it wasn't
+// confirmed. The button stays disabled until that is settled, so a second press can't record a second access.
 export function drawReason(place, patient, then) {
   // The page's title, as the web's Reason page has it: no banner is drawn over it, only whose chart it is.
   const heading = title(1, 'Break the glass');
@@ -66,9 +61,8 @@ export function drawReason(place, patient, then) {
   reason.focus();
 }
 
-// "Add to my patients" (off the panel) or "Remove from my patients", as the chart's buttons: each does something at
-// once, as the web's form does. `changed` is called with the server's answer; `failed` with the answer to show when it
-// didn't happen (it takes the focus), and whether to ask for the chart again (a change that wasn't confirmed).
+// "Add to my patients" or "Remove from my patients". `changed` gets the server's answer; `failed` the answer to show
+// and whether to ask for the chart again (not confirmed).
 export function panelButton(patient, onPanel, changed, failed) {
   const control = button(onPanel ? 'Remove from my patients' : 'Add to my patients', () => busy(control, async () => {
     const answer = await ask('change_panel', { patient: patient.id, add: !onPanel });

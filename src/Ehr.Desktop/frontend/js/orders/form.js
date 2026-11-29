@@ -1,11 +1,7 @@
-// The order form (Orders/New.cshtml): a new order, a change (`replaces`: a signed order is never edited, so the form
-// opens filled with it and "Sign changed order" signs a new one in its place), or a refill request's approval
-// (`refill`: the item fixed, the request beside it). The type is picked by its tab; the item from the type's catalog,
-// suggested as the clinician types; then the type's details. "Sign order" sends it all to the server, which holds it to
-// the page's rules (OrderSigning): its field messages go beside their fields. When it found a duplicate or something
-// against the order, or a note that doesn't stop it, the form asks the server again with the item, and shows what the
-// server found, in its words: the duplicate with its reason field, the warnings with the override reason, or the notes,
-// after which the next "Sign order" signs. Nothing is worked out here.
+// The order form (Orders/New.cshtml): a new order, a change (`replaces`: a signed order is never edited; "Sign changed
+// order" signs a new one in its place), or a refill request's approval (`refill`). The server holds every rule
+// (OrderSigning) and finds duplicates, warnings and notes; the form shows them in its words with the reason fields they
+// need. Nothing is worked out here.
 
 import { answerNotice, busy, el, focusAnswer, link, loading, screenTitle, tag } from '../dom.js';
 import { focusFirst, read, refusal, textField, typeNames, when } from './common.js';
@@ -225,8 +221,7 @@ function notesWord(warnings) {
   return warnings.length === 1 ? 'warning' : 'warnings';
 }
 
-// The order the dictation proposed (Notes/_ProposedFromDictation.cshtml): the clinician's words as heard, marked in what
-// they said around them, with what was heard after them and the review's checks. Nothing in the form is filled in
+// The order the dictation proposed (Notes/_ProposedFromDictation.cshtml), as heard. Nothing in the form is filled in
 // from it.
 function proposedFromDictation(proposed) {
   const section = el('section', { className: 'sc-notice sc-notice--warning' },

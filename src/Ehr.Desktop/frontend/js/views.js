@@ -3,33 +3,24 @@
 // To add a view:
 //   1. In index.html, add its section (`<section id="…" hidden>` with an `<h1 tabindex="-1">`, focused when the view
 //      opens) and its link in the app bar's nav (`<a class="sc-appbar__link" href="#…" data-view="…">`).
-//   2. Write its module (a file, or a folder like charts/ for a view with several parts) exporting its entry:
+//   2. Write its module exporting its entry (all but `id` optional):
 //        id             the section's id, the same as its link's data-view
-//        for            'clinician' or 'admin' when only that role's sign-in is offered it; an account with both
-//                       roles has both (optional: everyone)
-//        render(view, signedIn)  called on every redraw with the Rust side's view (main.rs, `view`) (optional)
-//        open()         called as the view comes into sight: shown by a sign-in or the lock opening after one, chosen
-//                       in the app bar, or chosen again there, which shows its own screen again; never by a redraw
-//                       (optional)
-//        shown()        called as the view comes into sight, as open() is, but not when it is chosen again (optional)
-//        close()        called when the views close, at sign-out, to forget what it showed (optional)
-//        leave()        called whenever the view shown changes, whichever it was, to stop what mustn't run out of
-//                       sight (optional)
-//        mayLeave()     awaited before the view shown changes, or is chosen again; false keeps it (optional)
+//        for            'clinician' or 'admin' when only that role is offered it (an account with both has both)
+//        render(view, signedIn)  called on every redraw with the Rust side's view (main.rs, `view`)
+//        open()         called as the view comes into sight (a sign-in, the app bar) and when it is chosen again,
+//                       to show its main screen; never by a redraw
+//        shown()        called as the view comes into sight, but not when it is chosen again
+//        close()        called at sign-out, to forget what it showed
+//        leave()        called whenever the view shown changes, to stop what mustn't run out of sight
+//        mayLeave()     awaited before the view shown changes, or is chosen again; false keeps it
 //   3. Add one line to `views` below, in the order of the links.
-// The lock covers the views and none of these is called: unlocked, the view and the screen shown are as they were.
+// Under the lock none of these is called: unlocked, the view and the screen shown are as they were.
 //
-// A view with screens of its own, such as an account's desktop sign-ins over the staff list, or an emergency access's
-// review over the audit log or the inbox, holds each in its section as `<div data-screen="…">`, the first named
-// "main", and opens them with screens.js, which gives each a way back to where the person was ("Back to …", focus on
-// the screen's h1) and says how. Chosen in the app bar, such a view shows its main screen again (open(), above).
+// A view with screens of its own holds each in its section as `<div data-screen="…">`, the first "main", and opens
+// them with screens.js.
 //
-// A view's module imports only what's below it (screens.js, state.js, tauri.js, dom.js, and its own folder), never
-// views.js or main.js; it asks for a redraw with refresh() from state.js, and shows another view with showView() from
-// state.js (below: as its app bar link does, optionally keeping its own link marked current).
-//
-// A sign-in opens on the first view its account is offered, the app bar's first link: a clinician's Patients, an
-// administrator's Inbox.
+// A view's module never imports views.js or main.js: it asks for a redraw with refresh() and shows another view with
+// showView(), both from state.js. A sign-in opens on the first view its account is offered.
 
 import { auditView } from './admin/audit.js';
 import { inboxView } from './inbox/view.js';

@@ -35,11 +35,8 @@ export function refresh() {
   return redraw();
 }
 
-// Shows a view from a module that can't import views.js (one below it in main.js's order), as choosing its app bar
-// link does: `id` is the view's (its section's id, "patients-view"). With `current`, the app bar keeps marking that
-// view instead, the one the person came from ("inbox", while a refill request opened from the inbox is on the chart),
-// until they choose a view in the app bar or sign out. Resolves to whether it was shown (the view on screen may keep
-// the person, as an unsaved note does). views.js gives the function.
+// Shows view `id` as its app bar link does, for modules below views.js. With `current`, the app bar keeps marking the
+// view the person came from until they choose one. Resolves to whether it was shown (an unsaved note may keep them).
 let show = async () => false;
 
 export function setShowView(fn) {

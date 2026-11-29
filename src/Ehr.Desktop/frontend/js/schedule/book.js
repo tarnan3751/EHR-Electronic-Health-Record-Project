@@ -1,9 +1,5 @@
-// "Book appointment", an action of a chart in the Patients view (patients/actions.js), as the web's booking page offers
-// it (Areas/Clinical/Pages/Schedule/New.cshtml): with which clinician, when (the clinic's clock), for how long and why.
-// The server opens the form only for a patient on the clinician's panel and holds a booking to the page's rules and
-// words, refusing a time the clinician is already booked for; nothing is kept here. main.js imports this once, which
-// registers the action. What a booking came to is one notice, which takes the focus (dom.js answerNotice); a form sent
-// back with mistakes puts the cursor in the first field to fix instead.
+// "Book appointment", a chart action, as the web's booking page (Areas/Clinical/Pages/Schedule/New.cshtml). The server
+// holds a booking to the page's rules and words; nothing is kept here. What a booking came to is one focused notice.
 
 import { actions, answerNotice, asAnswer, busy, el, failureNotice, focusAnswer, link, loading, refuseFields, showFields, title as heading } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';

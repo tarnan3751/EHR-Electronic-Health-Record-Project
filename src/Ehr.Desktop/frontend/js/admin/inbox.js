@@ -1,7 +1,6 @@
-// The Inbox view, an administrator's, as the web's inbox shows one (Areas/Clinical/Pages/Inbox/Index.cshtml): their
-// items alone, whatever other roles the account holds, needing action or done; patients by ID. An emergency access to
-// review leads to its review, a screen of this view (access.js), and reviewing it is what marks it done; results no
-// clinician could receive say what to ask a clinician. Asked of the server each time it's shown (common.js).
+// An administrator's half of the Inbox view, as the web's inbox (Areas/Clinical/Pages/Inbox/Index.cshtml): their items
+// alone, patients by ID. An emergency access leads to its review (access.js), which marks it done. Asked of the server
+// each time it's shown.
 
 import { byId, cell, dash, el, empty, failureNotice, link, loading, muted, table, tag } from '../dom.js';
 import { screens } from '../screens.js';

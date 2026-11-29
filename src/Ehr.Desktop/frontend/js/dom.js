@@ -30,9 +30,8 @@ export function button(label, onClick, className = 'sc-btn') {
   return element;
 }
 
-// A link that acts on the page, as the app bar's do: what opens a screen is a link, what does something a button
-// (docs/brand: "What does something is a button, what opens a view a link"). With 'sc-btn sc-btn--compact' it is
-// drawn as a compact button ("Add allergy"); inside sc-actions with no class it is the quiet "Cancel".
+// A link that acts on the page: what opens a screen is a link, what does something a button (docs/brand). With
+// 'sc-btn sc-btn--compact' it is drawn as a compact button; inside sc-actions with no class it is the quiet "Cancel".
 export function link(words, onClick, className = '') {
   const element = el('a', { href: '#', textContent: words, className });
   element.addEventListener('click', (event) => {
@@ -56,8 +55,7 @@ export function setText(element, text) {
   return true;
 }
 
-// Replaces `element`'s children only when `key` (the words or values they show) differs from the last time: the same
-// rule as setText, for content with elements in it. Returns whether it drew.
+// setText's rule for content with elements: replaces the children only when `key` differs. Returns whether it drew.
 const drawnKeys = new WeakMap();
 
 export function replaceChanged(element, key, ...children) {
@@ -82,8 +80,7 @@ export function replaceChanged(element, key, ...children) {
 //   - A notice drawn as part of a screen that has just opened, with the focus going to the screen's heading, is
 //     neither: plain notice().
 
-// A notice with no role and no focus: the standing kind ("Read-only.", "Sensitive items shown. Your view is logged."),
-// or one drawn with a screen as it opens.
+// A notice with no role and no focus: the standing kind ("Read-only."), or one drawn with a screen as it opens.
 export function notice(state, text = '', tone = 'warning') {
   return el('p', { className: `sc-notice sc-notice--${tone}` },
     el('span', { className: 'sc-notice__state', textContent: state }), text ? ` ${text}` : '');
@@ -151,17 +148,15 @@ function ownState(state, words) {
   return own && own[1].split(' ').length <= 3 ? [own[1], own[2]] : [state, words ?? ''];
 }
 
-// A notice for words from the Rust side or the server, which may start with their own state; passive (asLive), as the
-// failures have always been. Wrap it in asAnswer() when it answers the person's action.
+// A notice for words from the Rust side or the server, which may start with their own state; passive (asLive). Wrap it
+// in asAnswer() when it answers the person's action.
 export function stated(state, words, tone) {
   const [shownState, sentence] = ownState(state, words);
   return asLive(notice(shownState, sentence, tone), tone);
 }
 
-// Fills a notice that is part of the page (index.html's #sign-in-problem, #sync-problem, …) with `words`, under
-// `state` unless they start with their own, or hides it when there are none. With no `state`, the words are the state
-// ("Offline charts updated Nov 29, 2026 01:06 CST."). Its role, if any, is the page's. Drawn only when something
-// changed, so a live region isn't announced again.
+// Fills a notice that is part of the page (#sync-problem, …) with `words` under `state` (with none, the words are the
+// state), or hides it. Its role is the page's; drawn only when something changed, so it isn't announced again.
 export function fillNotice(place, state, words, tone) {
   if (!words) {
     place.hidden = true;
@@ -208,8 +203,7 @@ export function failureNotice(failed, state, retry) {
 // The way back, "Back to chart": a link that calls `go`.
 export const backLink = (words, go) => link(words, go, 'sc-back');
 
-// The line above a title: each way back (a backLink, or an array of them: two ways back sit together on the left), in
-// its own <p>, then the page's own actions on the right as compact buttons.
+// The line above a title: the way back (or an array of two), then the page's own actions on the right.
 export function pageHead(backs, ...pageActions) {
   const ways = [backs].flat().filter(Boolean).map((back) => el('p', {}, back));
   return el('div', { className: 'sc-pagehead' }, ...ways, ...(pageActions.length ? [actions(...pageActions)] : []));
@@ -232,9 +226,8 @@ export const screenTitle = (words, ...tags) => title(2, words, ...tags);
 
 let fieldCount = 0;
 
-// A field: its label, " (required)" when it is, the control, an optional hint, and the place for its error, both tied
-// to the control by aria-describedby. The error's data-for is the field's name, for showFields, which also sets
-// aria-invalid. Each field gets an id of its own unless `id` is given.
+// A field: its label (with " (required)"), the control, an optional hint and the place for its error (data-for, its
+// name, for showFields), both tied to the control by aria-describedby.
 export function field(label, name, control, { required = false, hint = '', id } = {}) {
   const controlId = id ?? `field-${++fieldCount}`;
   control.id = controlId;
