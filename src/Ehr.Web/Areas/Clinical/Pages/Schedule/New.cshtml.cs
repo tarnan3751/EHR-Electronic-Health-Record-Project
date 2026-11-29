@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.Security.Claims;
-using Ehr.Data.Audit;
-using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
 using Ehr.Domain.Scheduling;
 using Ehr.Web.Areas.Clinical.Pages.Patients;
@@ -15,9 +13,10 @@ namespace Ehr.Web.Areas.Clinical.Pages.Schedule;
 // form's rule: only for a patient on the clinician's panel; anyone else is sent back to the chart before anything is
 // read. The database refuses a time the clinician is already booked for, even when two bookings arrive at once, and
 // the form then says so with what was entered still in it. Off-site the post is forwarded; when it can't be, the
-// cloud app's "Not saved" page shows the reason typed again (UC 2, ShownIfNotSaved).
+// cloud app's "Not saved" page shows the reason typed again (UC 2, ShownIfNotSaved). The gate and the form's rules are the
+// schedule's (AppointmentDesk), which the desktop's booking follows too.
 [ShownIfNotSaved(nameof(Reason))]
-public class NewModel(PhiReader phi, PatientAssignments assignments, Appointments appointments, Ehr.Domain.Time.ClinicTime clinic) : PageModel
+public class NewModel(AppointmentDesk desk, Ehr.Domain.Time.ClinicTime clinic) : PageModel
 {
     [BindProperty(SupportsGet = true)]
     public SearchQuery Search { get; set; } = SearchQuery.None;
@@ -73,49 +72,34 @@ public class NewModel(PhiReader phi, PatientAssignments assignments, Appointment
             return refused;
         }
 
-        var errors = new Dictionary<string, string>();
-        if (Clinician is not { } clinician || Clinicians.All(c => c.Id != clinician))
+        var change = await desk.BookAsync(id, Clinicians, Clinician, Day, Time, Minutes, Reason, HttpContext.RequestAborted);
+        switch (change.Result)
         {
-            errors["Clinician"] = "Clinician is required.";
+            case AppointmentResult.Saved:
+                return Redirect(Url.Page("/Patients/Chart", Search.ChartRouteValues(id)) + "#chart-appointments");
+            case AppointmentResult.Refused:
+                return RedirectToPage("/Patients/Chart", Search.ChartRouteValues(id));
         }
 
-        var start = AppointmentForm.Check(clinic, Day, Time, Minutes, Reason, errors);
-        if (errors.Count == 0)
-        {
-            switch (await appointments.BookAsync(id, Clinician!.Value, start!.Value, Minutes, Reason!, HttpContext.RequestAborted))
-            {
-                case AppointmentResult.Saved:
-                    return Redirect(Url.Page("/Patients/Chart", Search.ChartRouteValues(id)) + "#chart-appointments");
-                case AppointmentResult.Overlap:
-                    errors["Time"] = "This clinician is already booked at that time.";
-                    break;
-                default:
-                    return RedirectToPage("/Patients/Chart", Search.ChartRouteValues(id));
-            }
-        }
-
-        Errors = errors;
-        Response.StatusCode = errors.ContainsKey("Time") && errors["Time"].StartsWith("This clinician", StringComparison.Ordinal)
-            ? StatusCodes.Status409Conflict
-            : StatusCodes.Status422UnprocessableEntity;
+        Errors = change.Errors;
+        Response.StatusCode = change.Result == AppointmentResult.Overlap ? StatusCodes.Status409Conflict : StatusCodes.Status422UnprocessableEntity;
         return Page();
     }
 
-    // The gate, then the one recorded read. Null when the form may be shown.
+    // The gate, then the one recorded read (AppointmentDesk.OpenBookingAsync). Null when the form may be shown.
     async Task<IActionResult?> LoadAsync(Guid id)
     {
-        if (!await assignments.IsOnPanelAsync(id, HttpContext.RequestAborted))
+        var opening = await desk.OpenBookingAsync(id, HttpContext.RequestAborted);
+        switch (opening.Access)
         {
-            return RedirectToPage("/Patients/Chart", Search.ChartRouteValues(id));
+            case AppointmentAccess.Closed or AppointmentAccess.PanelOnly:
+                return RedirectToPage("/Patients/Chart", Search.ChartRouteValues(id));
+            case AppointmentAccess.Missing:
+                return NotFound();
         }
 
-        if (await phi.HeaderAsync(id, AuditParts.Appointments, HttpContext.RequestAborted) is not { } header)
-        {
-            return NotFound();
-        }
-
-        Header = header;
-        Clinicians = await appointments.CliniciansAsync(HttpContext.RequestAborted);
+        Header = opening.Header!;
+        Clinicians = opening.Clinicians;
         return null;
     }
 }

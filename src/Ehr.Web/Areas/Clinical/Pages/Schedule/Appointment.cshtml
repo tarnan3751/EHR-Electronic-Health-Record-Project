@@ -9,14 +9,7 @@
     var patient = Model.Detail.Patient;
     var appointment = Model.Detail.Appointment;
     ViewData["Title"] = "Appointment";
-    var saved = Model.Saved switch
-    {
-        "rescheduled" => "Appointment rescheduled.",
-        "cancelled" => "Appointment cancelled.",
-        "checked-in" => "Checked in.",
-        "no-show" => "Marked as a no-show.",
-        _ => null,
-    };
+    var saved = Model.Saved is { } done ? AppointmentDesk.SavedWords.GetValueOrDefault(done) : null;
 }
 @section Banner {
     <partial name="_PatientBanner" model="new PatientBanner(patient, Model.Detail.Allergies)" />
@@ -30,7 +23,7 @@
 <h1>Appointment</h1>
 @if (Model.Gone)
 {
-    <p class="sc-notice sc-notice--danger" role="alert"><span class="sc-notice__state">Not saved.</span> This appointment changed while the page was open.</p>
+    <p class="sc-notice sc-notice--danger" role="alert"><span class="sc-notice__state">Not saved.</span> @AppointmentDesk.Changed</p>
 }
 else if (saved is not null && Model.Errors.Count == 0)
 {
@@ -89,10 +82,10 @@ else if (saved is not null && Model.Errors.Count == 0)
 }
 else if (appointment.Status == AppointmentStatus.Booked && !OnPrem.IsReachable)
 {
-    <p class="sc-muted">Changing an appointment needs the clinic's server.</p>
+    <p class="sc-muted">@AppointmentDesk.ChangingNeedsTheClinic</p>
 }
 else if (appointment.Status == AppointmentStatus.Booked)
 {
-    <p class="sc-muted">To change this appointment, add this patient to My patients.</p>
+    <p class="sc-muted">@AppointmentDesk.ChangingNeedsThePanel</p>
 }
 </div>
