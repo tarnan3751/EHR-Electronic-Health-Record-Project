@@ -20,6 +20,20 @@ public sealed class BreakGlass(EhrDbContext db, UserContext user, AuditRecorder 
 
     public const int MaximumReasonLength = 500;
 
+    // The Reason page's words for a reason that can't be recorded, which the desktop's patients API answers too.
+    public const string ReasonRequired = "Reason is required.";
+
+    public const string ReasonLength = "Reason must be 10 to 500 characters.";
+
+    // The reason's rules, with the Reason page's words: one is required, and it needs 10 to 500 characters once trimmed,
+    // so spaces around a short reason don't make it long enough. Null when the reason may be recorded.
+    public static string? ReasonProblem(string? reason) => reason?.Trim() switch
+    {
+        null or "" => ReasonRequired,
+        { Length: < MinimumReasonLength or > MaximumReasonLength } => ReasonLength,
+        _ => null,
+    };
+
     // Until when the clinician's emergency access to the patient lasts, or null when they have none now.
     public async Task<DateTimeOffset?> ActiveUntilAsync(Guid patientId, CancellationToken cancellationToken)
     {

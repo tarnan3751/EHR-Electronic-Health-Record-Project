@@ -76,9 +76,9 @@ public sealed class CloudForwardingMiddleware(
                     var entered = shown is null ? [] : await EnteredAsync(context.Request, shown);
                     await context.Response.WriteAsync(NotSavedPage(context.Request.Path, entered), CancellationToken.None);
                 }
-                else if (context.Request.Path.StartsWithSegments(DesktopAdminApi.Path))
+                else if (context.Request.Path.StartsWithSegments(DesktopAdminApi.Path) || context.Request.Path.StartsWithSegments(DesktopPatientsApi.Path))
                 {
-                    // The desktop app's administration reads its refusals as a Refusal, in the same words.
+                    // The desktop app's administration and patients read their refusals as a Refusal, in the same words.
                     await context.Response.WriteAsJsonAsync(new Refusal(NotSaved), CancellationToken.None);
                 }
                 else

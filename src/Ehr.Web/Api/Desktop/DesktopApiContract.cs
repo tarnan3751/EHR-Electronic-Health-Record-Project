@@ -12,8 +12,18 @@ public sealed record SignInRequest(string? Email, string? Password, string? Code
 // and a build with it takes a sign-in without it, from an older server, for a clinician's, the only kind there was.
 public sealed record SignInResponse(string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess, IReadOnlyList<string> Roles);
 
-// Why a sign-in or an unlock was refused, in words for the person.
-public sealed record Refusal(string Problem);
+// Why a sign-in, an unlock or a request was refused, in words for the person. Code: a stable name for the refusal, for
+// the desktop to act on rather than the words, given only where one is said here (RefusalCodes); absent otherwise, so
+// every other refusal is as it was.
+public sealed record Refusal(string Problem, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null);
+
+public static class RefusalCodes
+{
+    // The patients routes: the chart isn't open to this clinician, the patient off their panel with no emergency access
+    // of theirs in force, or the ID nobody's. Emergency access can be started (POST .../emergency-access), unless the
+    // words say it needs the clinic's server.
+    public const string NotOnPanel = "not-on-panel";
+}
 
 // The password the app's lock asks for (step 19a). No email: the account is the token's.
 public sealed record UnlockRequest(string? Password);
@@ -39,7 +49,14 @@ public sealed record CachedChart(
     string? ClinicTimeZone = null,
     // The newest value of each vital sign, as the web chart shows them (step 9), on the patients route's chart only:
     // the offline copy leaves it out, as before.
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CachedVital>? LatestVitals = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CachedVital>? LatestVitals = null,
+    // The patient's family and given names apart, as the web lists them ("Family, Given"); Name is given name first.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FamilyName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? GivenName = null,
+    // With AllergyStatus "none-known" only: when "No known allergies" was recorded, and by whom when its history says
+    // (seeded entries have none), as the web chart shows it: "No known allergies (recorded Mar 4, 2026 by Dr. Hale)".
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? NoKnownAllergiesRecordedAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NoKnownAllergiesRecordedBy = null);
 
 // A vital sign's newest value, formatted and flagged by the server, so the desktop never works out a reference range.
 // Display: the chart's short name ("Blood pressure" for the one reading's two numbers). Shown: the value as the chart
@@ -49,15 +66,38 @@ public sealed record CachedVital(
     string Code, string Display, string Shown, string? Unit, DateTimeOffset TakenAt, IReadOnlyList<string> Flags, string? Direction,
     string? PreviousShown);
 
-// A patient as the desktop's panel and search list them. OnPanel: on the clinician's panel, so its chart opens in the
-// desktop app; a patient off it is listed by a search, and their chart opens only in the web app.
+// A patient as the desktop's panel and search list them. OnPanel: on the clinician's panel, so its chart opens; a patient
+// off it is listed by a search, and their chart opens only under emergency access (POST .../emergency-access).
 public sealed record ListedPatient(Guid Id, string FamilyName, string GivenName, string Mrn, DateOnly BirthDate, bool OnPanel);
 
 // The patients route's panel or search: the patients listed, whether more matched than the limit, and which copy answered.
-public sealed record PatientList(IReadOnlyList<ListedPatient> Patients, bool More, CopyOf Copy);
+// ClinicTimeZone: the clinic's time zone, an IANA name, which the desktop writes times in.
+public sealed record PatientList(
+    IReadOnlyList<ListedPatient> Patients, bool More, CopyOf Copy,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClinicTimeZone = null);
 
-// The patients route's chart, and which copy answered.
-public sealed record ChartAnswer(CachedChart Chart, CopyOf Copy);
+// The patients route's chart, and which copy answered. EmergencyAccess: set when the chart is open only under the
+// clinician's emergency access, absent for a chart on their panel. Such a chart is shown and never kept: the desktop
+// draws it while it is open and writes none of it to its store, so it never enters the offline copy (which the
+// server's offline panel never includes either), and it asks again for each view, so the access's end closes it.
+public sealed record ChartAnswer(
+    CachedChart Chart, CopyOf Copy,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EmergencyAccess? EmergencyAccess = null);
+
+// Emergency access in force to a chart off the clinician's panel, and until when (UTC): the web chart's "Break the
+// glass. Not one of your patients. Access is audited until …", which the desktop writes on the clinic's clock.
+public sealed record EmergencyAccess(DateTimeOffset Until);
+
+// Starting emergency access: the reason, 10 to 500 characters once trimmed (the Reason page's rules).
+public sealed record EmergencyAccessRequest(string? Reason);
+
+// Emergency access started: until when, and the clinic's time zone to write it in. The chart is then open (GET .../chart).
+public sealed record EmergencyAccessStarted(DateTimeOffset Until, string ClinicTimeZone);
+
+// After "Add to my patients" or "Remove from my patients": whether the patient is on the clinician's panel now, and,
+// off it, the emergency access still in force that keeps the chart open, if any (absent otherwise).
+public sealed record PanelChange(
+    bool OnPanel, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EmergencyAccess? EmergencyAccess = null);
 
 // Which copy answered (the audit source names for on-prem and cloud) and that snapshot's watermark, as text
 // (ChangeLog.WatermarkAsync). The watermark only orders answers: the cloud's copy replays the clinic database's own
@@ -81,6 +121,8 @@ public sealed record CachedAllergy(string Display, string? Reaction, string? Cri
 
 public sealed record CachedMedication(string Display, string? Dosage);
 
-public sealed record CachedCondition(string Display, DateOnly? OnsetDate);
+// Code: the diagnosis's code (ICD-10-CM), which the web chart shows after its name, "(J30.2)"; absent when it has none.
+public sealed record CachedCondition(
+    string Display, DateOnly? OnsetDate, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null);
 
 public sealed record CachedVisit(DateTimeOffset PeriodStart, string? Reason, short? SystolicMmHg, short? DiastolicMmHg, short? HeartRatePerMinute);

@@ -13,11 +13,12 @@ using static Ehr.Web.Tests.Browser;
 
 namespace Ehr.Web.Tests;
 
-// The desktop app's patients (Api/Desktop/DesktopPatientsApi.cs): the panel, a search and one chart, read-only, each
-// read recorded as the web pages record the same read; the chart only for a patient on the clinician's panel, refused
-// alike off it and for nobody; only with a clinician's desktop token; answered by the cloud app from its copy, the clinic
-// cut off or not, each answer naming its copy. What the cloud app answers during an outage is in OffSiteOutageTests too;
-// the 12-hour and revoked tokens in TC-UC8-07 and TC-UC8-09; old builds in TC-UC8-10.
+// The desktop app's patients (Api/Desktop/DesktopPatientsApi.cs): the panel, a search and one chart, each read recorded
+// as the web pages record the same read; the chart only when it is open to the clinician, refused alike when it isn't
+// and for nobody; only with a clinician's desktop token; answered by the cloud app from its copy, the clinic cut off or
+// not, each answer naming its copy. Emergency access, the chart under it, and adding and removing a patient are in
+// DesktopEmergencyAccessApiTests. What the cloud app answers during an outage is in OffSiteOutageTests too; the 12-hour
+// and revoked tokens in TC-UC8-07 and TC-UC8-09; old builds in TC-UC8-10.
 public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
 {
     const string Panel = "/api/desktop/patients/panel";
@@ -172,7 +173,8 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal([$"clinical_notes offline {note}"], (await ReadRowsAsync(clinician.Id, patient)).Where(r => r.StartsWith("clinical_notes offline", StringComparison.Ordinal)));
     }
 
-    // One answer for a patient off the panel and for an ID that is nobody's, so the route can't tell who is a patient.
+    // One answer for a patient off the panel and for an ID that is nobody's, so the route can't tell who is a patient: the
+    // chart's refusal, with its code, saying emergency access can be started.
     [Fact]
     public async Task A_chart_off_the_panel_and_a_chart_for_nobody_are_refused_alike_and_record_nothing()
     {
@@ -191,24 +193,12 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
 
         Assert.Equal(HttpStatusCode.Forbidden, answers[0].Item1);
         Assert.Equal(answers[0], answers[1]);
-        Assert.Equal("Not one of your patients. Open their chart in the web app, where emergency access can be started.",
-            JsonSerializer.Deserialize<Refusal>(answers[0].Item2, JsonSerializerOptions.Web)!.Problem);
+        Assert.Equal(new Refusal(
+                "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.",
+                RefusalCodes.NotOnPanel),
+            JsonSerializer.Deserialize<Refusal>(answers[0].Item2, JsonSerializerOptions.Web));
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.ReadSensitive, actorId: clinician.Id));
-    }
-
-    // Emergency access is started and used in the web app; in force, it opens no chart here.
-    [Fact]
-    public async Task Emergency_access_in_force_does_not_open_a_chart_here()
-    {
-        var access = await EmergencyAccessFlows.GrantAsync(apps, "Dr. Desktop Emergency");
-        var token = await apps.DesktopSignInAsync(apps.OnPrem, access.Clinician);
-        var before = await ReadsAsync(access.Clinician.Id, access.Patient);
-
-        using var refused = await SendAsync(apps.OnPrem, HttpMethod.Get, Chart(access.Patient), token);
-
-        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-        Assert.Equal(before, await ReadsAsync(access.Clinician.Id, access.Patient));
     }
 
     // Left out and counted, as the offline copy leaves them out: a sensitive medication and a sensitive signed note.

@@ -148,7 +148,9 @@ and its commands refuse an administrator's sign-in and the lock.
   the clinician types, after a 300 ms pause, up to 20, an answer to an earlier search dropped. The web's rules for what
   can be searched are checked in the app first, with the web's words (`rules.rs`, as `PatientSearchCriteria`), so a
   search that can't run never leaves the computer. A patient off the panel is listed "Restricted", and offers only
-  **Open in browser**, at their chart in the web app, where emergency access is started.
+  **Open in browser**, at their chart in the web app, where emergency access is started. The server's patients API
+  now also starts emergency access, opens a chart under it (shown, never kept) and adds or removes a patient from the
+  panel, with the web's rules ([Desktop API](apis.md#desktop-api)); this view doesn't use those routes yet.
 - **A chart** opens as an inner screen of the view, with **Back to patients** (or **Back to search**): the banner with the
   allergies, then Allergies, Medications, Diagnoses, Vital signs (the newest values as the server formatted and flagged
   them), Clinical notes with their addenda, and Recent visits, in the web chart's words, dates and times on the clinic's
