@@ -1,10 +1,15 @@
-//! What more than one module's tests use: a fake HTTP server on a free local port, and an address where nothing
-//! listens. Built for the tests only (main.rs).
+//! What more than one module's tests use: a fake HTTP server on a free local port, an address where nothing listens,
+//! and a signed-in sync client. Built for the tests only (main.rs).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+use keyring_core::api::CredentialStoreApi;
+use keyring_core::mock;
+
+use crate::sync::Sync;
 
 /// A status for `FakeServer` to close the connection without answering.
 pub const HANG_UP: u16 = 0;
@@ -49,21 +54,7 @@ impl FakeServer {
                 let (status, json, headers) = respond(&request);
                 seen_last_saves.lock().unwrap().push(last_save);
                 seen.lock().unwrap().push(request);
-                if status == HANG_UP {
-                    continue;
-                }
-                let (status, header) = match status {
-                    SIGN_IN_ENDED => (401, "Ehr-Sign-In: ended\r\n"),
-                    REVOKED_STATUS => (401, "Ehr-Sign-In: revoked\r\n"),
-                    _ => (status, ""),
-                };
-                write!(
-                    &stream,
-                    "HTTP/1.1 {status} Fake\r\n{header}{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n\r\n{json}",
-                    json.len()
-                )
-                .unwrap();
+                answer(&stream, status, &json, &headers);
             }
         });
         FakeServer {
@@ -73,6 +64,38 @@ impl FakeServer {
         }
     }
 
+    /// A server that answers each connection on its own thread, so that a sign-in is answered while another request
+    /// waits: the sign-in at once with `sign_in`, and anything else with `held` (a status and its JSON, as `start`'s),
+    /// once it has said so on `heard` and been told to on `go`.
+    pub fn start_concurrent(sign_in: serde_json::Value, held: (u16, String)) -> Concurrent {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (heard_tx, heard) = tokio::sync::mpsc::unbounded_channel();
+        let (go, going) = std::sync::mpsc::channel::<()>();
+        let going = Arc::new(Mutex::new(going));
+        let (sign_in, held) = (sign_in.to_string(), Arc::new(held));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (heard, going) = (heard_tx.clone(), Arc::clone(&going));
+                let (sign_in, held) = (sign_in.clone(), Arc::clone(&held));
+                std::thread::spawn(move || {
+                    let stream = stream.unwrap();
+                    if read_request(&stream)
+                        .0
+                        .starts_with("POST /api/desktop/sign-in")
+                    {
+                        answer(&stream, 200, &sign_in, "");
+                    } else {
+                        heard.send(()).unwrap();
+                        going.lock().unwrap().recv().unwrap();
+                        answer(&stream, held.0, &held.1, "");
+                    }
+                });
+            }
+        });
+        Concurrent { url, heard, go }
+    }
+
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
     }
@@ -80,6 +103,33 @@ impl FakeServer {
     pub fn last_saves(&self) -> Vec<Option<String>> {
         self.last_saves.lock().unwrap().clone()
     }
+}
+
+/// A server from `FakeServer::start_concurrent`: its address, a message on `heard` as each held request arrives, and
+/// `go` to answer it.
+pub struct Concurrent {
+    pub url: String,
+    pub heard: tokio::sync::mpsc::UnboundedReceiver<()>,
+    pub go: std::sync::mpsc::Sender<()>,
+}
+
+/// Writes `status`'s answer with `json` and `headers` (header lines, each ending "\r\n"), or for HANG_UP, nothing.
+fn answer(mut stream: &TcpStream, status: u16, json: &str, headers: &str) {
+    if status == HANG_UP {
+        return;
+    }
+    let (status, header) = match status {
+        SIGN_IN_ENDED => (401, "Ehr-Sign-In: ended\r\n"),
+        REVOKED_STATUS => (401, "Ehr-Sign-In: revoked\r\n"),
+        _ => (status, ""),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status} Fake\r\n{header}{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{json}",
+        json.len()
+    )
+    .unwrap();
 }
 
 /// Reads one request from `stream`, as `FakeServer` does.
@@ -133,4 +183,74 @@ pub fn nothing_there() -> String {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let port = PORTS[NEXT.fetch_add(1, Ordering::Relaxed) % PORTS.len()];
     format!("http://127.0.0.1:{port}")
+}
+
+/// The account the screens' tests sign in as.
+pub const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
+
+/// A sync client for `servers`, signed in as ACCOUNT with `roles`, or signed out.
+pub fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
+    let credentials = mock::Store::new().unwrap();
+    let entry = credentials
+        .build(crate::key::SERVICE, "server-session", None)
+        .unwrap();
+    if let Some(roles) = roles {
+        let session = serde_json::json!({ "token": "the-token", "displayName": "Dr. Example",
+            "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
+            "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
+        entry.set_password(&session.to_string()).unwrap();
+    }
+    Sync::new(
+        servers.iter().map(|server| (*server).to_owned()).collect(),
+        entry,
+        "0.2.0",
+    )
+    .unwrap()
+}
+
+pub fn clinician(servers: &[&str]) -> Sync {
+    signed_in(servers, Some(&["Clinician"]))
+}
+
+pub fn admin(servers: &[&str]) -> Sync {
+    signed_in(servers, Some(&["Admin"]))
+}
+
+/// A lock already opened, as after a sign-in.
+pub fn unlocked_lock() -> ehr_desktop::lock::Lock {
+    use ehr_desktop::lock::{Lock, Moment};
+    let mut lock = Lock::new(
+        crate::times(),
+        Some(std::time::SystemTime::now()),
+        false,
+        Moment::now(),
+    );
+    lock.unlocked(Moment::now());
+    lock
+}
+
+/// An App with these parts, as the app makes one at start, with nothing else kept.
+pub fn test_app(
+    store: Result<Mutex<crate::store::Store>, String>,
+    sync: Result<Sync, String>,
+    lock: ehr_desktop::lock::Lock,
+) -> crate::App {
+    crate::App {
+        store,
+        sync,
+        status: Mutex::new(crate::Status::default()),
+        wake: tokio::sync::Notify::new(),
+        lock: Mutex::new(lock),
+        notice: Mutex::new(None),
+        database: None,
+        deleted: Mutex::new(None),
+        version: "0.2.0".to_owned(),
+        updates: crate::updates::Updates::default(),
+    }
+}
+
+/// An unlocked App with an empty store, signed in to `sync`.
+pub fn unlocked_app(sync: Sync) -> crate::App {
+    let store = crate::store::Store::open(std::path::Path::new(":memory:"), &[7; 32]).unwrap();
+    test_app(Ok(Mutex::new(store)), Ok(sync), unlocked_lock())
 }

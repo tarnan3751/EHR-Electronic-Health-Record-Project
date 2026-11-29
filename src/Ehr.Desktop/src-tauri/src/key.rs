@@ -1,8 +1,7 @@
 //! What the app keeps in the OS credential store (the login Keychain on macOS, Credential Manager on Windows, the
 //! Secret Service on Linux, such as GNOME Keyring): the local database's key, 32 random bytes from the OS made on first
 //! launch, and the session from the last sign-in (sync.rs). Neither goes to disk beside the database. Both are kept
-//! under the app's identifier, as its data folder is (tauri.conf.json): renaming it starts the app empty (the expansion
-//! plan's step 20).
+//! under the app's identifier, as its data folder is (tauri.conf.json): renaming it starts the app empty.
 
 use keyring_core::{Entry, Error};
 
