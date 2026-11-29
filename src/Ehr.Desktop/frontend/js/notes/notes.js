@@ -319,6 +319,9 @@ function signForm(nav, draft, signer) {
     event.preventDefault();
     void busy(signing, async () => {
       const done = await ask('notes_sign', { patient: nav.patient.id, draftId: draft.id, version: draft.version, confirmed: confirmed.checked, sensitive: sensitive.checked });
+      if (done.value || done.failed.kind === 'unknown') {
+        for (const control of form.elements) control.disabled = true;
+      }
       if (done.value) return nav.replace(noteScreen(done.value.noteId, { sensitive: sensitive.checked }), { done: 'Signed.' });
       if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not signed.') });
       place.replaceChildren(failureNotice(done.failed, 'Not signed.') ?? '');

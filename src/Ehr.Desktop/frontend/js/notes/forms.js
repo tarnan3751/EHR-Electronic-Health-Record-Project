@@ -37,6 +37,11 @@ function formCard(nav, { fields, words, button: label, state, send }) {
     event.preventDefault();
     void busy(submit, async () => {
       const done = await send();
+      // Done, or perhaps done: the form is never left filled and enabled to be sent again (an addendum is permanent).
+      if (done.value || done.failed.kind === 'unknown') {
+        for (const control of form.elements) control.disabled = true;
+        form.inert = true;
+      }
       if (done.value) return nav.back({ done: done.value.done, showSensitive: done.value.showSensitive });
       if (done.failed.kind === 'unknown') return nav.back({ warning: failureNotice(done.failed, state) });
       const unplaced = showFields(form, done.failed.fields ?? {});
