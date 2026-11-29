@@ -21,7 +21,14 @@ import { call } from '../tauri.js';
 import { editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
 
-registerChartAction({ id: 'notes', label: 'Notes', panel: 'notes', open: (patient, screen) => navigator(patient, screen).open(listScreen()) });
+// Opened with `{ note }` (openChartAction('notes', { note }), as the inbox opens a signed note), that note's screen at
+// once, its way back the Notes list as usual; otherwise the list.
+registerChartAction({
+  id: 'notes', label: 'Notes', panel: 'notes',
+  open: (patient, screen, params) => (params?.note
+    ? navigator(patient, screen).fromList(noteScreen(params.note), {}, listScreen())
+    : navigator(patient, screen).open(listScreen())),
+});
 
 // The way between the notes screens, inside the chart action's place. Each screen is a function that draws into an
 // element it is given (with this navigator), asking the server first; the place shows "Loading…" meanwhile, and a
@@ -48,7 +55,8 @@ function navigator(patient, screen) {
     },
     // The list again, with `draw` over it when given: once a draft is signed or discarded, the screens that showed it
     // as a draft are gone from the way back.
-    fromList(draw, extra) {
+    fromList(draw, extra, list) {
+      if (list) stack.splice(0, stack.length, list);
       stack.length = 1;
       if (draw) stack.push(draw);
       return show(stack.at(-1), extra);
