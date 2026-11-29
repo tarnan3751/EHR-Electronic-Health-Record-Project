@@ -21,6 +21,7 @@ mod api;
 mod asking;
 mod capture;
 mod chart_editing;
+mod inbox;
 mod key;
 mod orders;
 mod patients;
@@ -1275,6 +1276,12 @@ fn main() {
             chart_editing::chart_no_known_allergies,
             chart_editing::chart_list_history,
             chart_editing::chart_codes,
+            inbox::inbox_items,
+            inbox::inbox_mark_done,
+            inbox::messages_list,
+            inbox::messages_thread,
+            inbox::messages_start,
+            inbox::messages_reply,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");

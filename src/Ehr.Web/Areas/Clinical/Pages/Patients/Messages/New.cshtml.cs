@@ -14,7 +14,7 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients.Messages;
 // A clinician starts a conversation with a patient on their panel (FR-18). The patient is told by email that there is
 // a message, with a link to the portal and nothing about what it says.
 [ShownIfNotSaved(nameof(Subject), nameof(Body))]
-public class NewModel(PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, SecureMessages messages, IOptions<SiteAddresses> addresses)
+public class NewModel(PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, ClinicianMessages clinician, IOptions<SiteAddresses> addresses)
     : MessagePage(assignments, breakGlass)
 {
     [BindProperty]
@@ -36,20 +36,15 @@ public class NewModel(PhiReader phi, PatientAssignments assignments, BreakGlass 
             return refused;
         }
 
-        var errors = SecureMessages.Check(Subject, Body, reply: false);
-        if (errors.Count == 0)
+        var sent = await clinician.StartAsync(patientId, Subject, Body, Links.Build(addresses.Value.PortalBaseUrl, "/portal/messages"), HttpContext.RequestAborted);
+        if (sent.Errors.Count == 0)
         {
-            var (result, thread) = await messages.StartAsync(patientId, MessageSender.Staff, Subject!, Body!, HttpContext.RequestAborted);
-            if (result == SendResult.Sent)
-            {
-                await messages.NotifyPatientAsync(patientId, await phi.UnreadFromStaffAsync(patientId, HttpContext.RequestAborted), Links.Build(addresses.Value.PortalBaseUrl, "/portal/messages"), HttpContext.RequestAborted);
-                return RedirectToPage("Thread", new { patientId, threadId = thread, sent = true });
-            }
-
-            return RedirectToPage("/Patients/Chart", new { id = patientId });
+            return sent.Sent
+                ? RedirectToPage("Thread", new { patientId, threadId = sent.Thread, sent = true })
+                : RedirectToPage("/Patients/Chart", new { id = patientId });
         }
 
-        Errors = errors;
+        Errors = sent.Errors;
         Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
         return Page();
     }
