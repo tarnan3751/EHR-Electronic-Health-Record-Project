@@ -100,15 +100,18 @@
 
     // Quick text: a shortcut typed as a word of its own, then a space or a new line, becomes its phrase. `caret` is just
     // after that space. Shortcuts are stored in lowercase, so .NAD is .nad. Gives where the shortcut is and the phrase to
-    // put there, or nothing. The desktop app's drafts do the same (src/Ehr.Desktop/frontend/js/charts/drafts.js).
+    // put there, its line breaks as a textarea holds them (one character, not "\r\n"), or nothing. The word is found by
+    // stepping back from the caret: a search of everything before it took longer the longer the text ran without a
+    // space. The desktop app's drafts do the same (src/Ehr.Desktop/frontend/js/charts/drafts.js).
     function expansion(text, caret, phrases) {
         if (caret < 2 || !/\s/.test(text[caret - 1])) return null;
         const end = caret - 1;
-        const start = text.slice(0, end).search(/\S+$/);
-        if (start < 0) return null;
+        let start = end;
+        while (start > 0 && !/\s/.test(text[start - 1])) start--;
+        if (start === end) return null;
         const word = text.slice(start, end).toLowerCase();
         const phrase = phrases.find(({ shortcut }) => shortcut === word);
-        return phrase ? { start, end, body: phrase.body } : null;
+        return phrase ? { start, end, body: phrase.body.replace(/\r\n?/g, '\n') } : null;
     }
 
     if (editor) {
@@ -132,7 +135,8 @@
         // in the desktop app's web view. Putting it in calls this listener again, which waits.
         fields.forEach(field => field.addEventListener('input', event => {
             if (expanding || event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
-            if (field.selectionStart !== field.selectionEnd) return;
+            // execCommand types into whatever has the focus, so only into the field it was typed in.
+            if (document.activeElement !== field || field.selectionStart !== field.selectionEnd) return;
             const found = expansion(field.value, field.selectionStart, phrases);
             if (!found) return;
             expanding = true;

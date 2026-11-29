@@ -32,7 +32,8 @@ let expanding = false;
 byId('draft-body').addEventListener('input', (event) => {
   if (expanding || event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
   const box = event.target;
-  if (box.selectionStart !== box.selectionEnd) return;
+  // execCommand types into whatever has the focus, so only into the box it was typed in.
+  if (document.activeElement !== box || box.selectionStart !== box.selectionEnd) return;
   const found = expansion(box.value, box.selectionStart, currentPhrases());
   if (!found) return;
   expanding = true;
