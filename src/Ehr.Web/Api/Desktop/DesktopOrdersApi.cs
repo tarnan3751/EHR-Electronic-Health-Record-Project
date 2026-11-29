@@ -166,7 +166,22 @@ static class DesktopOrdersApi
             }
 
             var known = refill is not null ? OrderType.Medication : type is not null && OrderForms.Fields.ContainsKey(type) ? type : null;
-            var found = known is null || string.IsNullOrWhiteSpace(item) ? null : (await orders.CheckAsync(known, item, new Dictionary<string, string?>(), cancellationToken)).Item;
+            // The item, under the type asked for; for a change, whose type is the replaced order's whatever the address
+            // says, under each type in turn, the type asked for first, so its duplicates and warnings are read with the
+            // form (the one read) whichever type the address names. Checked against the replaced order's type below.
+            OrderCatalogItem? found = null;
+            if (!string.IsNullOrWhiteSpace(item))
+            {
+                string[] types = known is null ? [] : [known];
+                foreach (var each in replaces is null ? types : [.. types, .. OrderType.All.Where(t => t != known)])
+                {
+                    if ((found = (await orders.CheckAsync(each, item, new Dictionary<string, string?>(), cancellationToken)).Item) is not null)
+                    {
+                        break;
+                    }
+                }
+            }
+
             if (await phi.OrderFormAsync(id, found?.Code, replaces, cancellationToken, refill, proposal) is not { } form)
             {
                 return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
@@ -189,8 +204,13 @@ static class DesktopOrdersApi
                 return _ => Conflict("This order is no longer active.", OrderRefusalCodes.Gone);
             }
 
-            // A change keeps the order's type.
+            // A change keeps the order's type, and an item of another type is no item of its form.
             known = form.Replaced?.Type ?? known;
+            if (form.Replaced is not null && found?.Type != known)
+            {
+                found = null;
+            }
+
             var details = form.Replaced is { } replaced ? OrderForms.Values(replaced.Details) : [];
             var catalog = known is null ? [] : await orders.CatalogAsync(known, cancellationToken);
             return copy => Results.Ok(new OrderFormAnswer(
