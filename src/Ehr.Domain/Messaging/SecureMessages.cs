@@ -16,13 +16,15 @@ public sealed class SecureMessages(EhrDbContext db, IEmailSender email)
 
     public const int MaximumBody = MessageConfiguration.MaximumBody;
 
-    // What is wrong with a message before it goes to the database, by field. A reply has no subject.
-    public static Dictionary<string, string> Check(string? subject, string? body, bool reply)
+    // What is wrong with a message before it goes to the database, by field. A reply has no subject. `staff`: a
+    // clinician's, whose missing fields read as staff pages' validation does ("Subject is required."); the portal's
+    // ask the patient for them.
+    public static Dictionary<string, string> Check(string? subject, string? body, bool reply, bool staff = false)
     {
         var errors = new Dictionary<string, string>();
         if (!reply && string.IsNullOrWhiteSpace(subject))
         {
-            errors["Subject"] = "Enter a subject.";
+            errors["Subject"] = staff ? "Subject is required." : "Enter a subject.";
         }
         else if (subject?.Trim().Length > MaximumSubject)
         {
@@ -31,7 +33,7 @@ public sealed class SecureMessages(EhrDbContext db, IEmailSender email)
 
         if (string.IsNullOrWhiteSpace(body))
         {
-            errors["Body"] = "Write your message.";
+            errors["Body"] = !staff ? "Write your message." : reply ? "Reply is required." : "Message is required.";
         }
         else if (body.Trim().Length > MaximumBody)
         {

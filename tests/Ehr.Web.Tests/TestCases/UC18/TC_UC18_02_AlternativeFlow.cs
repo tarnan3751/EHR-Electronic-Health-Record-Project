@@ -28,7 +28,7 @@ namespace Ehr.Web.Tests.TestCases.UC18;
 //   5. As the patient, open "Sharing". As the first clinician, choose "Remove access".
 // Expected result: Step 1: "Access given.", and the table lists the email, the scope, "Hidden" for sensitive items, "By the
 //   clinic" and "In force"; the proxy is sent the same email as in TC-UC18-01. Step 2: the message is sent. Step 3: it
-//   is shown from "Synthetic Guardian (proxy)", not from the patient. Step 4: the page lists the proxy, says "To give or
+//   is shown from "Guardian, Synthetic (proxy)", not from the patient. Step 4: the page lists the proxy, says "To give or
 //   remove access, add this patient to My patients." with no form, and the post is redirected to the chart with
 //   the proxy still in force; opening the page is a recorded read. Step 5: the patient sees "Shared by your clinic."
 //   and can choose "Share sensitive items too"; after the clinician's removal the table says "Removed".
@@ -63,7 +63,7 @@ public class TC_UC18_02_AlternativeFlow(WebApps apps) : IClassFixture<WebApps>
         await ViewAsync(proxy, grant);
         var thread = await MessageTests.StartAsync(proxy.Client, "Synthetic: from a guardian", "Synthetic: asking for my child");
         var conversation = await staff.Client.GetStringAsync($"/patients/{patient.Patient}/messages/{thread}", Cancel);
-        Assert.Contains("<strong>Synthetic Guardian (proxy)</strong>", conversation);
+        Assert.Contains("<strong>Guardian, Synthetic (proxy)</strong>", conversation);
         Assert.DoesNotContain("<strong>Synthetic Minor</strong>", conversation);
         Assert.Contains("<strong>You</strong>", await proxy.Client.GetStringAsync($"/portal/messages/{thread}", Cancel));
         Assert.Contains("<strong>A proxy</strong>", await patient.Client.GetStringAsync($"/portal/messages/{thread}", Cancel));

@@ -187,9 +187,9 @@ public sealed record PatientRefills(
     bool SensitiveShown, bool HasCareTeam);
 
 // A refill request as the clinician's pages show it, already recorded as one read of the patient: the patient and their
-// allergies, for the banner; what was asked (the medication's name and drug code then), when, by whom ("Name" for the
-// patient, "Name (proxy)" for someone they share their record with) and with what note; its state and answer, with who
-// answered; whether it is sensitive; its medication as the chart has it now; and the clinic's catalog item for that
+// allergies, for the banner; what was asked (the medication's name and drug code then), when, by whom ("Family, Given"
+// for the patient; for someone they share their record with, "Family, Given (proxy)", or a proxy-only account's own
+// name with "(proxy)") and with what note; its state and answer, with who answered; whether it is sensitive; its medication as the chart has it now; and the clinic's catalog item for that
 // medication's product (its own code), when there is one: the one item that renews it.
 public sealed record RefillReview(
     Ehr.Data.Patients.Patient Patient, IReadOnlyList<AllergyIntolerance> Allergies, Guid Id, string MedicationDisplay, string AskedCode, string? Note,

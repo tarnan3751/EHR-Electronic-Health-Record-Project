@@ -35,7 +35,7 @@ public sealed class ClinicianMessages(ChartAccess access, PhiReader phi, SecureM
     // with a link to the portal's messages.
     public async Task<MessageSent> StartAsync(Guid patientId, string? subject, string? body, string portalLink, CancellationToken cancellationToken)
     {
-        var errors = SecureMessages.Check(subject, body, reply: false);
+        var errors = SecureMessages.Check(subject, body, reply: false, staff: true);
         if (errors.Count > 0)
         {
             return new MessageSent(null, null, errors);
@@ -55,7 +55,7 @@ public sealed class ClinicianMessages(ChartAccess access, PhiReader phi, SecureM
     // the whole care team (the database does that).
     public async Task<MessageSent> ReplyAsync(Guid patientId, Guid threadId, string? body, string portalLink, CancellationToken cancellationToken)
     {
-        var errors = SecureMessages.Check(subject: null, body, reply: true);
+        var errors = SecureMessages.Check(subject: null, body, reply: true, staff: true);
         if (errors.Count > 0)
         {
             return new MessageSent(null, null, errors);

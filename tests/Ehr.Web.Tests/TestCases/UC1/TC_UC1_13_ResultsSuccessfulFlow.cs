@@ -43,7 +43,7 @@ public class TC_UC1_13_ResultsSuccessfulFlow(WebApps apps) : IClassFixture<WebAp
         Assert.Contains("No results yet.", chart);
         var empty = await session.Client.GetStringAsync(Path(patient, order), Cancel);
         Assert.Contains("No results yet.", empty);
-        Assert.Contains("title=\"Hemoglobin [Mass/volume] in Blood\">Hemoglobin <span>(g/dL; reference 12 to 17.5)</span>", empty);
+        Assert.Contains("title=\"Hemoglobin [Mass/volume] in Blood\">Hemoglobin <span>(g/dL; reference range 12 to 17.5)</span>", empty);
 
         using var filed = await FileAsync(apps, session.Client, patient, order, (Platelets, "250"), (Hemoglobin, "9.1"));
         var page = await ReadAsync(filed);
