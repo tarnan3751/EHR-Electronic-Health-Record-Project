@@ -198,6 +198,14 @@ impl Store {
         )?)
     }
 
+    pub fn panel_patient(
+        &self,
+        owner: Uuid,
+        patient: Uuid,
+    ) -> Result<Option<charts::PanelPatient>> {
+        Ok(charts::panel_patient(&self.connection, owner, patient)?)
+    }
+
     pub fn clinic_zone(&self, owner: Uuid) -> Result<Option<String>> {
         Ok(charts::clinic_zone(&self.connection, owner)?)
     }

@@ -603,16 +603,18 @@ pub struct AddendumView {
 pub fn chart(sync: &Sync, store: &Store, patient: Uuid) -> Result<ChartView, String> {
     sync.with_clinician(None, |owner| {
         let kept = store.stored_chart(owner, patient)?;
-        let (listed, _) = store.panel_list(owner)?;
-        let listed = listed.iter().find(|p| p.id == patient);
-        let zone = kept
+        let listed = store.panel_patient(owner, patient)?;
+        let zone = match kept
             .as_ref()
             .and_then(|kept| kept.chart.clinic_time_zone.clone())
-            .or(store.clinic_zone(owner)?);
+        {
+            Some(zone) => Some(zone),
+            None => store.clinic_zone(owner)?,
+        };
         Ok(match kept {
             Some(kept) => ChartView {
                 notice: as_of(kept.fetched_at, "info", "Checking…"),
-                chart: Some(shown(&kept.chart, listed)),
+                chart: Some(shown(&kept.chart, listed.as_ref())),
                 zone,
             },
             None => ChartView {

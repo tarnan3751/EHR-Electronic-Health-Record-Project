@@ -531,6 +531,41 @@ pub struct PanelState {
     pub more: bool,
 }
 
+const PANEL_PATIENT: &str =
+    "SELECT patient_id, family_name, given_name, mrn, birth_date FROM panel_patients";
+
+fn panel_patient_row(row: &rusqlite::Row) -> Result<PanelPatient> {
+    let id: String = row.get(0)?;
+    Ok(PanelPatient {
+        id: id.parse().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
+        family_name: row.get(1)?,
+        given_name: row.get(2)?,
+        mrn: row.get(3)?,
+        birth_date: row.get(4)?,
+    })
+}
+
+/// One patient on the clinician's panel list, if listed.
+pub fn panel_patient(
+    connection: &Connection,
+    owner: Uuid,
+    patient: Uuid,
+) -> Result<Option<PanelPatient>> {
+    connection
+        .query_row(
+            &format!("{PANEL_PATIENT} WHERE clinician_id = ?1 AND patient_id = ?2"),
+            params![owner.to_string(), patient.to_string()],
+            panel_patient_row,
+        )
+        .optional()
+}
+
 /// The panel list kept for this clinician, in name order, and its state; none until one was kept.
 pub fn panel_list(
     connection: &Connection,
@@ -538,26 +573,10 @@ pub fn panel_list(
 ) -> Result<(Vec<PanelPatient>, Option<PanelState>)> {
     let owner = owner.to_string();
     let patients = connection
-        .prepare(
-            "SELECT patient_id, family_name, given_name, mrn, birth_date FROM panel_patients
-             WHERE clinician_id = ?1 ORDER BY family_name, given_name, patient_id",
-        )?
-        .query_map([&owner], |row| {
-            let id: String = row.get(0)?;
-            Ok(PanelPatient {
-                id: id.parse().map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        Box::new(error),
-                    )
-                })?,
-                family_name: row.get(1)?,
-                given_name: row.get(2)?,
-                mrn: row.get(3)?,
-                birth_date: row.get(4)?,
-            })
-        })?
+        .prepare(&format!(
+            "{PANEL_PATIENT} WHERE clinician_id = ?1 ORDER BY family_name, given_name, patient_id"
+        ))?
+        .query_map([&owner], panel_patient_row)?
         .collect::<Result<Vec<_>>>()?;
     let state = connection
         .query_row(
