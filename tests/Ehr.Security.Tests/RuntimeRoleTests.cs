@@ -175,6 +175,21 @@ public class RuntimeRoleTests(MigratedDatabase database) : IClassFixture<Migrate
         Assert.All(roles, role => Assert.False(role.Elevated, $"{role.Name} has an elevated attribute"));
     }
 
+    // The desktop API names each answer's WAL position (Ehr.Data's WalPosition.OfThisCopySql), as the runtime roles read
+    // it: the functions it calls are PUBLIC, as PostgreSQL ships them, and nothing in db/policies revokes them.
+    [Fact]
+    public async Task Runtime_roles_may_read_this_copys_wal_position()
+    {
+        foreach (var (role, password) in new[] { ("ehr_app", MigratedDatabase.AppPassword), ("ehr_read", MigratedDatabase.ReadPassword) })
+        {
+            await using var connection = new NpgsqlConnection(database.ConnectionStringFor(role, password));
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            await using var command = new NpgsqlCommand(Ehr.Data.WalPosition.OfThisCopySql, connection);
+            var position = (string)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+            Assert.True(NpgsqlTypes.NpgsqlLogSequenceNumber.TryParse(position, out _), $"{role}: {position}");
+        }
+    }
+
     [Fact]
     public async Task Migration_owner_cannot_bypass_security()
     {
