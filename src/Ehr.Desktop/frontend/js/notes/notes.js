@@ -367,7 +367,7 @@ export function sectionsOf(sections) {
   for (const section of sections) {
     part.append(el('h3', { textContent: section.title }), section.text?.trim()
       ? el('p', { className: 'sc-note__text', textContent: section.text })
-      : el('p', {}, tag('Left empty')));
+      : el('p', { className: 'sc-note__text' }, tag('Left empty')));
   }
   return part;
 }

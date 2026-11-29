@@ -25,7 +25,11 @@ async function open(patient, screen) {
     const shown = failureNotice(failed, 'Not shown.', async () => {
       await open(patient, screen);
     });
-    if (shown) screen.element.replaceChildren(screen.backLink(), title(), shown);
+    if (shown) {
+      // Drawn again, the heading that had the focus is gone: the new one takes it.
+      screen.element.replaceChildren(screen.backLink(), title(), shown);
+      screen.element.querySelector('h2').focus();
+    }
     return;
   }
   draw(patient, screen, form);
