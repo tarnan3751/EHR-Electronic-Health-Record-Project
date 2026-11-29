@@ -95,8 +95,8 @@ lock is against someone at an unattended computer, not encryption.
 
 ## An administrator in the desktop app
 
-Administrators sign in to the desktop app too (`docs/UC11.md`). An administrator's sign-in has no offline charts: the app
-offers them, and their link in the app bar, only to an account whose sign-in names the Clinician role, one with both
+Administrators sign in to the desktop app too (`docs/UC11.md`). An administrator's sign-in has no Patients view and no
+offline charts: the app offers them, and their links in the app bar, only to an account whose sign-in names the Clinician role, one with both
 roles included, or names no roles, as a sign-in from a server older than this doesn't; an administrator's opens on
 **Quick text**. The lock is the same as a clinician's: it locks after 15 idle minutes, at the sign-in's 12-hour end and
 at every launch, opens with the password, checked by the servers or, with none, against the hash on this computer, and
@@ -134,10 +134,42 @@ copy older than it would have, so the offline charts now say how old they are: "
 recorded with each download, by this computer's clock, in the encrypted store (`charts.rs`); charts downloaded by an
 earlier build say "Offline charts updated: date unknown.", until they are downloaded again.
 
-The server also answers the clinician's panel, a search and one chart on their panel through read-only GETs, which
-the cloud app answers from its copy with the clinic's server cut off, each answer naming its copy and a watermark, for a
-desktop that keeps what they answer for when no server answers (see "Desktop API" in [docs/apis.md](apis.md#desktop-api));
-the app doesn't use them yet, and the offline charts are still downloaded as above.
+## The Patients view
+
+A clinician's sign-in opens on **Patients**, first in the app bar as on the web: the app's own screens for the web's
+patients page and chart, read-only, over the server's patients API (see "Desktop API" in
+[docs/apis.md](apis.md#desktop-api)), which the cloud app answers from its copy with the clinic's server cut off. The
+server decides who may read what and records every read; the app keeps what it answered in the encrypted store and shows
+that when no server answers (`src-tauri/src/patients.rs`, `frontend/js/patients/`). An administrator isn't offered it,
+and its commands refuse an administrator's sign-in and the lock.
+
+- **My patients** is drawn at once from what is kept, then asked of the server when the view opens or **Refresh** is
+  pressed. The search takes a name, a date of birth and an MRN, as the web's does: submitted it lists up to 50, and as
+  the clinician types, after a 300 ms pause, up to 20, an answer to an earlier search dropped. The web's rules for what
+  can be searched are checked in the app first, with the web's words (`rules.rs`, as `PatientSearchCriteria`), so a
+  search that can't run never leaves the computer. A patient off the panel is listed "Restricted", and offers only
+  **Open in browser**, at their chart in the web app, where emergency access is started.
+- **A chart** opens as an inner screen of the view, with **Back to patients** (or **Back to search**): the banner with the
+  allergies, then Allergies, Medications, Diagnoses, Vital signs (the newest values as the server formatted and flagged
+  them), Clinical notes with their addenda, and Recent visits, in the web chart's words, dates and times on the clinic's
+  clock. Sensitive items are left out by the server, and the chart says how many, with **Open in browser**. Drafts and
+  recordings stay in **Offline charts**.
+- **When no server answers**, the kept copy is shown, labeled: "Offline. Saved copy from …"; with a server it is drawn at
+  once, "Saved copy from …. Checking…", then "Up to date.". A chart never opened says "Not on this computer. Connect to
+  open this chart." Offline, a search filters the kept panel list, "Showing your saved patients only."
+- **Which answer is kept:** one from the clinic's own copy (`onprem`), even after a restore; one from the cloud's copy
+  only when its watermark is at least the kept one's, so a copy that lags never replaces a newer one, and the app says
+  the kept one is newer. A chart the server refuses (no longer on the panel) is removed, its unsent drafts kept, and the
+  server's words are shown. A refreshed panel removes the charts kept from opening them whose patient it no longer lists,
+  but not a downloaded chart or one with drafts or recordings not yet sent.
+- **What is kept:** the panel list, whole, and each chart opened. Search results never are, so a patient off the panel
+  never enters the store. A chart opened here is kept apart from the downloaded ones (`downloaded = 0` in `charts.rs`):
+  **Download my charts** alone decides the Offline charts view's list and what the draft sync sends the server, 25 at
+  most. What is kept is filed with the token the request was made with, so a sign-out and another clinician's sign-in
+  while it was on its way can't file one clinician's chart under another. The remote wipe deletes the whole database, so
+  it covers these too.
+- **Read only when asked:** opening the view, opening a chart, a search, or **Refresh**. Never by the background sync
+  round, since the server records each patient read: an app left open reads no patient.
 
 ## When the 30 days pass offline (the plan's step 20)
 

@@ -2,6 +2,13 @@
 //! database as their drafts, and when they were downloaded, which the app shows
 //! beside them: only "Download my charts" refreshes them (the expansion plan's
 //! step 19a).
+//!
+//! The Patients view (the app's patients.rs) keeps here too what the patients
+//! API answered: the clinician's panel list, whole, and each chart the person
+//! opened, beside the downloaded ones and marked apart (`downloaded = 0`). The
+//! downloaded set alone is the Offline charts view's panel and the draft sync's
+//! scope (`panel`, `contains`, `replace_panel`), so opening charts never widens
+//! what the draft sync sends the server, which takes 25 at most.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,6 +23,13 @@ const SCHEMA: &str = "
         name TEXT NOT NULL,
         mrn TEXT NOT NULL,
         chart TEXT NOT NULL,
+        -- When this copy was fetched, in milliseconds since 1970 by this computer's clock; for a chart the patients
+        -- API answered, the copy that answered (onprem or cloud) and its watermark; and whether it is one of
+        -- \"Download my charts\" (1), or kept because the person opened it in the Patients view (0).
+        fetched_at INTEGER,
+        watermark TEXT,
+        site TEXT,
+        downloaded INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (clinician_id, patient_id)
     );
     -- When each clinician's panel was last downloaded, in milliseconds since 1970 by this computer's clock, and the
@@ -25,7 +39,34 @@ const SCHEMA: &str = "
         downloaded_at INTEGER NOT NULL,
         clinic_time_zone TEXT
     );
+    -- The clinician's panel as the patients API last listed it, replaced whole with each answer kept; and when, from
+    -- which copy, and whether more patients are on it than were listed.
+    CREATE TABLE IF NOT EXISTS panel_patients (
+        clinician_id TEXT NOT NULL,
+        patient_id TEXT NOT NULL,
+        family_name TEXT NOT NULL,
+        given_name TEXT NOT NULL,
+        mrn TEXT NOT NULL,
+        birth_date TEXT NOT NULL,
+        PRIMARY KEY (clinician_id, patient_id)
+    );
+    CREATE TABLE IF NOT EXISTS panel_state (
+        clinician_id TEXT PRIMARY KEY,
+        fetched_at INTEGER NOT NULL,
+        watermark TEXT NOT NULL,
+        site TEXT NOT NULL,
+        more INTEGER NOT NULL
+    );
 ";
+
+/// The columns the Patients view added to offline_charts, for a store made before them: its charts were all
+/// downloaded, so they get `downloaded = 1`.
+const ADDED: [(&str, &str); 4] = [
+    ("fetched_at", "fetched_at INTEGER"),
+    ("watermark", "watermark TEXT"),
+    ("site", "site TEXT"),
+    ("downloaded", "downloaded INTEGER NOT NULL DEFAULT 1"),
+];
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +97,27 @@ pub struct Chart {
     /// shown in UTC as before.
     #[serde(default)]
     pub clinic_time_zone: Option<String>,
+    /// The newest value of each vital sign, as the server formatted and flagged
+    /// it: sent with the patients API's chart only. None in a downloaded copy,
+    /// and in one stored before it was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_vitals: Option<Vec<Vital>>,
+}
+
+/// A vital sign's newest value as the web chart shows it (CachedVital in
+/// DesktopApiContract.cs): the server worked out its flags and direction.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Vital {
+    pub code: String,
+    pub display: String,
+    pub shown: String,
+    pub unit: Option<String>,
+    pub taken_at: String,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    pub direction: Option<String>,
+    pub previous_shown: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -142,32 +204,67 @@ pub struct ChartSummary {
 }
 
 pub fn initialize(connection: &Connection) -> Result<()> {
-    connection.execute_batch(SCHEMA)
+    connection.execute_batch(SCHEMA)?;
+    // A store made before the Patients view has offline_charts without its columns: they are added in place.
+    for (column, definition) in ADDED {
+        let has: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('offline_charts') WHERE name = ?1)",
+            [column],
+            |row| row.get(0),
+        )?;
+        if !has {
+            connection.execute_batch(&format!(
+                "ALTER TABLE offline_charts ADD COLUMN {definition}"
+            ))?;
+        }
+    }
+    Ok(())
 }
 
-/// Update only this clinician's panel. Removing a chart hides it offline but
-/// preserves the clinician's unsent drafts.
-pub fn replace_panel(connection: &mut Connection, owner: Uuid, panel: &[Chart]) -> Result<()> {
-    let tx = connection.transaction()?;
-    let owner = owner.to_string();
-    tx.execute(
-        "DELETE FROM offline_charts WHERE clinician_id = ?1",
-        [&owner],
-    )?;
-    for chart in panel {
-        let json = serde_json::to_string(chart)
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        tx.execute(
-            "INSERT INTO offline_charts (clinician_id, patient_id, name, mrn, chart)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![owner, chart.id.to_string(), chart.name, chart.mrn, json],
-        )?;
-    }
-    let now = SystemTime::now()
+/// Now, in milliseconds since 1970 by this computer's clock.
+pub fn now_millis() -> i64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {
             i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-        });
+        })
+}
+
+fn to_json(chart: &Chart) -> Result<String> {
+    serde_json::to_string(chart)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
+/// Update only this clinician's downloaded panel. Removing a chart hides it offline but
+/// preserves the clinician's unsent drafts. A chart kept from the Patients view joins the
+/// downloaded set when the download lists it; the others stay as they were.
+pub fn replace_panel(connection: &mut Connection, owner: Uuid, panel: &[Chart]) -> Result<()> {
+    let tx = connection.transaction()?;
+    let owner = owner.to_string();
+    let now = now_millis();
+    tx.execute(
+        "DELETE FROM offline_charts WHERE clinician_id = ?1 AND downloaded = 1",
+        [&owner],
+    )?;
+    for chart in panel {
+        // The download is the clinic's server's answer (the cloud app forwards it), with no watermark: it replaces a
+        // chart kept from the Patients view, and the next answer from either copy is kept over it.
+        tx.execute(
+            "INSERT INTO offline_charts (clinician_id, patient_id, name, mrn, chart, fetched_at, downloaded)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
+             ON CONFLICT (clinician_id, patient_id) DO UPDATE SET name = excluded.name, mrn = excluded.mrn,
+                 chart = excluded.chart, fetched_at = excluded.fetched_at, watermark = NULL, site = NULL,
+                 downloaded = 1",
+            params![
+                owner,
+                chart.id.to_string(),
+                chart.name,
+                chart.mrn,
+                to_json(chart)?,
+                now
+            ],
+        )?;
+    }
     let zone = panel
         .iter()
         .find_map(|chart| chart.clinic_time_zone.clone());
@@ -196,10 +293,11 @@ pub fn updated(connection: &Connection, owner: Uuid) -> Result<Option<Updated>> 
         .optional()
 }
 
+/// The downloaded set: the Offline charts view's panel, and the draft sync's scope.
 pub fn panel(connection: &Connection, owner: Uuid) -> Result<Vec<ChartSummary>> {
     let mut statement = connection.prepare(
         "SELECT patient_id, name, mrn FROM offline_charts
-         WHERE clinician_id = ?1 ORDER BY name, patient_id",
+         WHERE clinician_id = ?1 AND downloaded = 1 ORDER BY name, patient_id",
     )?;
     let rows = statement.query_map([owner.to_string()], |row| {
         Ok(ChartSummary {
@@ -211,9 +309,10 @@ pub fn panel(connection: &Connection, owner: Uuid) -> Result<Vec<ChartSummary>> 
     rows.collect()
 }
 
+/// Whether the chart is in the downloaded set, where drafts and recordings are written.
 pub fn contains(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<bool> {
     connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM offline_charts WHERE clinician_id = ?1 AND patient_id = ?2)",
+        "SELECT EXISTS(SELECT 1 FROM offline_charts WHERE clinician_id = ?1 AND patient_id = ?2 AND downloaded = 1)",
         params![owner.to_string(), patient.to_string()],
         |row| row.get(0),
     )
@@ -236,6 +335,215 @@ pub fn get(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<Option
             },
         )
         .optional()
+}
+
+/// A chart kept on this computer, with when it was fetched and, for one the patients API answered, which copy
+/// answered and its watermark.
+pub struct Stored {
+    pub chart: Chart,
+    pub fetched_at: Option<i64>,
+    pub watermark: Option<String>,
+    pub site: Option<String>,
+    pub downloaded: bool,
+}
+
+/// A chart kept on this computer, downloaded or opened.
+pub fn stored(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<Option<Stored>> {
+    connection
+        .query_row(
+            "SELECT chart, fetched_at, watermark, site, downloaded FROM offline_charts
+             WHERE clinician_id = ?1 AND patient_id = ?2",
+            params![owner.to_string(), patient.to_string()],
+            |row| {
+                let json: String = row.get(0)?;
+                let chart = serde_json::from_str(&json).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?;
+                Ok(Stored {
+                    chart,
+                    fetched_at: row.get(1)?,
+                    watermark: row.get(2)?,
+                    site: row.get(3)?,
+                    downloaded: row.get(4)?,
+                })
+            },
+        )
+        .optional()
+}
+
+/// Keeps a chart the patients API answered, fetched at `fetched_at` from the copy `site` at `watermark`: a new one
+/// outside the downloaded set, one already kept replaced where it is.
+pub fn keep_chart(
+    connection: &Connection,
+    owner: Uuid,
+    chart: &Chart,
+    fetched_at: i64,
+    watermark: &str,
+    site: &str,
+) -> Result<()> {
+    connection.execute(
+        "INSERT INTO offline_charts (clinician_id, patient_id, name, mrn, chart, fetched_at, watermark, site, downloaded)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+         ON CONFLICT (clinician_id, patient_id) DO UPDATE SET name = excluded.name, mrn = excluded.mrn,
+             chart = excluded.chart, fetched_at = excluded.fetched_at, watermark = excluded.watermark,
+             site = excluded.site",
+        params![
+            owner.to_string(),
+            chart.id.to_string(),
+            chart.name,
+            chart.mrn,
+            to_json(chart)?,
+            fetched_at,
+            watermark,
+            site
+        ],
+    )?;
+    Ok(())
+}
+
+/// Removes a kept chart, downloaded or not. Its unsent drafts and recordings stay, as replace_panel keeps them.
+pub fn remove_chart(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<()> {
+    connection.execute(
+        "DELETE FROM offline_charts WHERE clinician_id = ?1 AND patient_id = ?2",
+        params![owner.to_string(), patient.to_string()],
+    )?;
+    Ok(())
+}
+
+/// The clinic's time zone, as the newest chart kept for this clinician named it; none when none did.
+pub fn clinic_zone(connection: &Connection, owner: Uuid) -> Result<Option<String>> {
+    connection
+        .query_row(
+            "SELECT json_extract(chart, '$.clinicTimeZone') AS zone FROM offline_charts
+             WHERE clinician_id = ?1 AND zone IS NOT NULL ORDER BY fetched_at DESC LIMIT 1",
+            [owner.to_string()],
+            |row| row.get(0),
+        )
+        .optional()
+}
+
+/// A patient on the clinician's panel, as the patients API listed them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelPatient {
+    pub id: Uuid,
+    pub family_name: String,
+    pub given_name: String,
+    pub mrn: String,
+    pub birth_date: String,
+}
+
+/// When the panel list was fetched, from which copy at which watermark, and whether more are on the panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelState {
+    pub fetched_at: i64,
+    pub watermark: String,
+    pub site: String,
+    pub more: bool,
+}
+
+/// The panel list kept for this clinician, in name order, and its state; none until one was kept.
+pub fn panel_list(
+    connection: &Connection,
+    owner: Uuid,
+) -> Result<(Vec<PanelPatient>, Option<PanelState>)> {
+    let owner = owner.to_string();
+    let patients = connection
+        .prepare(
+            "SELECT patient_id, family_name, given_name, mrn, birth_date FROM panel_patients
+             WHERE clinician_id = ?1 ORDER BY family_name, given_name, patient_id",
+        )?
+        .query_map([&owner], |row| {
+            let id: String = row.get(0)?;
+            Ok(PanelPatient {
+                id: id.parse().map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
+                family_name: row.get(1)?,
+                given_name: row.get(2)?,
+                mrn: row.get(3)?,
+                birth_date: row.get(4)?,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    let state = connection
+        .query_row(
+            "SELECT fetched_at, watermark, site, more FROM panel_state WHERE clinician_id = ?1",
+            [&owner],
+            |row| {
+                Ok(PanelState {
+                    fetched_at: row.get(0)?,
+                    watermark: row.get(1)?,
+                    site: row.get(2)?,
+                    more: row.get(3)?,
+                })
+            },
+        )
+        .optional()?;
+    Ok((patients, state))
+}
+
+/// Replaces this clinician's panel list whole, and prunes the charts kept from the Patients view whose patient it no
+/// longer lists: never a downloaded one (the download decides those), nor one with drafts or recordings not yet sent.
+pub fn replace_panel_list(
+    connection: &mut Connection,
+    owner: Uuid,
+    patients: &[PanelPatient],
+    state: &PanelState,
+) -> Result<()> {
+    let tx = connection.transaction()?;
+    let owner = owner.to_string();
+    tx.execute(
+        "DELETE FROM panel_patients WHERE clinician_id = ?1",
+        [&owner],
+    )?;
+    for patient in patients {
+        tx.execute(
+            "INSERT INTO panel_patients (clinician_id, patient_id, family_name, given_name, mrn, birth_date)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                owner,
+                patient.id.to_string(),
+                patient.family_name,
+                patient.given_name,
+                patient.mrn,
+                patient.birth_date
+            ],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO panel_state (clinician_id, fetched_at, watermark, site, more) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (clinician_id) DO UPDATE SET fetched_at = excluded.fetched_at,
+             watermark = excluded.watermark, site = excluded.site, more = excluded.more",
+        params![
+            owner,
+            state.fetched_at,
+            state.watermark,
+            state.site,
+            state.more
+        ],
+    )?;
+    // A draft not yet sent is any but one the server has (synced, or withheld as sensitive), and a recording is kept
+    // until it is transcribed (draft_sync.rs, recordings.rs): their charts stay.
+    tx.execute(
+        "DELETE FROM offline_charts
+         WHERE clinician_id = ?1 AND downloaded = 0
+           AND patient_id NOT IN (SELECT patient_id FROM panel_patients WHERE clinician_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM clinical_drafts d LEFT JOIN clinical_draft_sync s ON s.id = d.id
+                           WHERE d.clinician_id = ?1 AND d.patient_id = offline_charts.patient_id
+                             AND coalesce(s.state, 'pending') NOT IN ('synced', 'withheld'))
+           AND NOT EXISTS (SELECT 1 FROM clinical_recordings r
+                           WHERE r.owner = ?1 AND r.patient = offline_charts.patient_id)",
+        [&owner],
+    )?;
+    tx.commit()
 }
 
 #[cfg(test)]
@@ -271,6 +579,49 @@ mod tests {
         let second = updated(&db, owner).unwrap().unwrap();
         assert!(second.at > first.at);
         assert_eq!(second.clinic_time_zone, None);
+    }
+
+    /// A store made before the Patients view gains its columns and tables in place, its charts kept and taken for
+    /// downloaded ones, so the draft sync's scope is what it was; starting again changes nothing more.
+    #[test]
+    fn an_existing_store_gains_the_new_columns_and_tables() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE offline_charts (clinician_id TEXT NOT NULL, patient_id TEXT NOT NULL, name TEXT NOT NULL,
+                 mrn TEXT NOT NULL, chart TEXT NOT NULL, PRIMARY KEY (clinician_id, patient_id));
+             CREATE TABLE offline_chart_downloads (clinician_id TEXT PRIMARY KEY, downloaded_at INTEGER NOT NULL,
+                 clinic_time_zone TEXT);",
+        )
+        .unwrap();
+        let owner = Uuid::now_v7();
+        let chart = r#"{"id":"018f0000-0000-7000-8000-000000000001","name":"Synthetic Patient","mrn":"SYN1",
+            "birthDate":"1980-01-01","gender":"unknown","allergies":[],"medications":[],"conditions":[],"visits":[]}"#;
+        db.execute(
+            "INSERT INTO offline_charts VALUES (?1, '018f0000-0000-7000-8000-000000000001', 'Synthetic Patient', 'SYN1', ?2)",
+            params![owner.to_string(), chart],
+        )
+        .unwrap();
+
+        initialize(&db).unwrap();
+        initialize(&db).unwrap();
+
+        let columns: Vec<String> = db
+            .prepare("SELECT name FROM pragma_table_info('offline_charts')")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_>>()
+            .unwrap();
+        for column in ["fetched_at", "watermark", "site", "downloaded"] {
+            assert!(columns.iter().any(|name| name == column), "{column}");
+        }
+        assert_eq!(panel(&db, owner).unwrap().len(), 1, "taken for downloaded");
+        let patient = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
+        assert!(contains(&db, owner, patient).unwrap());
+        let kept = stored(&db, owner, patient).unwrap().unwrap();
+        assert!(kept.downloaded);
+        assert_eq!((kept.fetched_at, kept.watermark), (None, None));
+        assert_eq!(panel_list(&db, owner).unwrap(), (vec![], None));
     }
 
     /// The expansion plan's step 10: a chart copy carries signed notes and their addenda, and a copy stored before
