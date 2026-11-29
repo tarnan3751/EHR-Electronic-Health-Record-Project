@@ -46,10 +46,7 @@ public sealed record VitalTrend(
 // the reference range's band (absent without a range), the line through the points, and each point, oldest first, a
 // diamond when Outside (flagged), a circle otherwise.
 public sealed record TrendChart(int Width, int Height, TrendBand? Band, string Line, IReadOnlyList<TrendMark> Points);
-
-public sealed record TrendBand(string Y, string Height);
-
-public sealed record TrendMark(string X, string Y, bool Outside);
+// TrendBand and TrendMark are the results trends' (DesktopOrdersContract.cs), the same shapes.
 
 // Flag: "outside the range", "needs follow-up", or null.
 public sealed record TrendValue(DateTimeOffset TakenAt, string Shown, string? Flag);
