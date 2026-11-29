@@ -148,6 +148,79 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.False(await InboxTests.IsDoneAsync(apps, mine));
     }
 
+    // "Mark done" only for an item this list offers it for: an administrator's kind, the account's own though it is, is
+    // the administration's to mark, and is refused as an item done already is, nothing changed.
+    [Fact]
+    public async Task Marking_an_administrators_item_done_here_is_refused_and_changes_nothing()
+    {
+        var dual = await apps.CreateStaffAsync("Dr. Desk Dual Mark", StaffRoles.Clinician, StaffRoles.Admin);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Dualmark");
+        var review = await InboxTests.AddAsync(apps, dual.Id, "Synthetic: an access to review", patient, InboxItemKind.EmergencyAccessReview);
+        var unrouted = await InboxTests.AddAsync(apps, dual.Id, "Synthetic: results with no clinician", patient, InboxItemKind.UnroutedResult);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, dual);
+
+        foreach (var item in new[] { review, unrouted })
+        {
+            using var refused = await PostAsync(apps.OnPrem, $"{Inbox}/{item}/done", token, null);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Equal("Nothing to mark. That item may already be done.", await ProblemAsync(refused));
+            Assert.False(await InboxTests.IsDoneAsync(apps, item));
+            Assert.Empty(await WritesAsync(dual.Id, item));
+        }
+    }
+
+    // A conversation asked for under another patient's ID is not found, on reading and on replying, and nothing is read,
+    // recorded or sent.
+    [Fact]
+    public async Task A_conversation_under_another_patients_id_is_not_found_and_nothing_is_recorded()
+    {
+        var (clinician, patient, _, portal) = await CareAsync(apps, "Dr. Desk Mixed");
+        var thread = await StartAsync(portal.Client, "Synthetic: patient A's", "Synthetic: A writes.");
+        var other = await apps.InsertPatientAsync("Synthetic", "Otherdesk");
+        await apps.AssignAsync(clinician, other);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var since = DateTimeOffset.UtcNow;
+
+        using (var read = await SendAsync(apps.OnPrem, HttpMethod.Get, Thread(other, thread), token, null))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
+        }
+
+        using (var reply = await PostAsync(apps.OnPrem, Reply(other, thread), token, new { body = "Synthetic: to the wrong patient." }))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, reply.StatusCode);
+        }
+
+        foreach (var who in new[] { patient, other })
+        {
+            Assert.Empty(await ReadsSinceAsync(clinician.Id, who, since));
+            Assert.Empty(await WritesSinceAsync(clinician.Id, who, since));
+        }
+
+        Assert.Equal(["patient unread"], await RowsAsync(apps, patient, "sender_kind || CASE WHEN read_at IS NULL THEN ' unread' ELSE ' read' END"));
+        Assert.Empty(await RowsAsync(apps, other, "id::text"));
+    }
+
+    // Off-site the cloud app answers a conversation from its copy, where nothing can be written: the patient's messages
+    // are left unread, as the web conversation page leaves them there, and the answer is the copy's.
+    [Fact]
+    public async Task Off_site_a_conversation_is_read_without_marking_it_read()
+    {
+        var (clinician, patient, _, portal) = await CareAsync(apps, "Dr. Desk Cloud Read");
+        var thread = await StartAsync(portal.Client, "Synthetic: read off-site", "Synthetic: from home.");
+        var token = await apps.DesktopSignInAsync(apps.Cloud, clinician);
+
+        var conversation = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.Cloud, Thread(patient, thread), token);
+
+        Assert.Equal((AuditSources.Cloud, true), (conversation.Copy.Site, conversation.MayReply));
+        Assert.Single(conversation.Messages);
+        Assert.Equal(["patient unread"], await RowsAsync(apps, patient, "sender_kind || CASE WHEN read_at IS NULL THEN ' unread' ELSE ' read' END"));
+        // As the web page off-site.
+        var cloudPage = await SignInAsync(apps.Cloud, clinician);
+        Assert.Contains("Synthetic: from home.", await cloudPage.Client.GetStringAsync($"/patients/{patient}/messages/{thread}", Cancel));
+        Assert.Equal(["patient unread"], await RowsAsync(apps, patient, "sender_kind || CASE WHEN read_at IS NULL THEN ' unread' ELSE ' read' END"));
+    }
+
     // Where each kind opens and whether it is marked done in the inbox: the page's rules, which the API gives as they are.
     [Fact]
     public void Each_kind_opens_where_the_page_links_it()

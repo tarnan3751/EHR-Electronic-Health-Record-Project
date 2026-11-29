@@ -973,6 +973,14 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     public Task<InboxPage> ClinicianInboxAsync(bool done, int limit, CancellationToken cancellationToken) =>
         ReadInboxAsync(done, limit, administrator: false, cancellationToken, clinician: true);
 
+    // One item still needing action in the signed-in staff member's own inbox, by its ID, for the desktop's "Mark done" to
+    // check against the inbox's rules: its kind and source, never its patient's name, so nothing is recorded. Null when it
+    // isn't theirs or is done already.
+    public async Task<InboxEntry?> OpenInboxItemAsync(Guid id, CancellationToken cancellationToken) =>
+        await db.InboxItems.AsNoTracking().Where(i => i.Id == id && i.RecipientId == user.UserId && i.DoneAt == null)
+            .Select(i => new InboxEntry(i.Id, i.Kind, i.Summary, i.CreatedAt, i.DoneAt, i.PatientId, null, null, i.SourceTable, i.SourceId, false))
+            .SingleOrDefaultAsync(cancellationToken);
+
     async Task<InboxPage> ReadInboxAsync(bool done, int limit, bool administrator, CancellationToken cancellationToken, bool clinician = false)
     {
         // Two plain conditions, not one compared with a parameter: each matches its own partial index whatever the plan.
