@@ -113,8 +113,9 @@ function navigator(patient, screen) {
     await draw(holder, extra, nav);
     if (!screen.isOpen() || mine !== requests || stack.at(-1) !== draw) return;
     screen.element.replaceChildren(holder);
-    // The answer to what was just done ("Addendum signed.", "Not confirmed. …") takes the focus; otherwise the title.
-    if (!focusAnswer(holder)) holder.querySelector('h2')?.focus();
+    // The answer to what was just done ("Addendum signed.", "Not confirmed. …") takes the focus; otherwise the control
+    // the screen was redrawn from (`extra.focus`), or the title.
+    if (!focusAnswer(holder)) ((extra.focus && holder.querySelector(extra.focus)) || holder.querySelector('h2'))?.focus();
   }
 
   return nav;
@@ -155,7 +156,7 @@ function listScreen({ sensitive = false } = {}) {
       return unread(holder, answer.failed, nav);
     }
     const list = answer.value;
-    const again = (shown) => nav.replace(listScreen({ sensitive: shown }));
+    const again = (shown) => nav.replace(listScreen({ sensitive: shown }), { focus: '[data-toggle="sensitive"]' });
     // Where "New note" answers when it couldn't start a draft: under the title.
     const place = el('div');
     const start = list.onPanel ? button('New note', () => newNote(nav, place, start), 'sc-btn sc-btn--compact') : null;
@@ -222,7 +223,7 @@ function noteScreen(noteId, { sensitive = false } = {}) {
     const at = (moment) => clinicTime(moment, view.clinicTimeZone);
     const note = view.note;
     const offered = view.onPanel && view.canWrite;
-    const shownAgain = (shown) => nav.replace(noteScreen(noteId, { sensitive: shown }));
+    const shownAgain = (shown) => nav.replace(noteScreen(noteId, { sensitive: shown }), { focus: '[data-toggle="sensitive"]' });
     // A standing state is the tag beside the title; "Signed." is said only as the answer right after signing.
     holder.append(screenTitle('Clinical note', tag('Signed · read-only', 'success'), ...(note.sensitive ? [tag('Sensitive', 'warning')] : [])));
     holder.append(...extraNotices(extra));
