@@ -258,13 +258,9 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
     public async Task<bool> DraftWaitsForTheClinicAsync(Guid draft, bool atTheClinic, CancellationToken cancel)
     {
         if (atTheClinic) return false;
-        foreach (var review in await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel))
-        {
-            if (review.Mode == AiReviewModes.Ambient
-                && WaitsForTheClinic(review, await phi.AmbientTranscriptKeptAsync(review.Id, cancel), atTheClinic)) return true;
-        }
-
-        return false;
+        // Its recorded visits' transcripts asked about in one query, not one a visit.
+        List<Guid> visits = [.. (await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel)).Where(r => r.Mode == AiReviewModes.Ambient).Select(r => r.Id)];
+        return visits.Count > 0 && await phi.AnyAmbientTranscriptKeptAsync(visits, cancel);
     }
 
     // Discards the author's own unsigned draft with whatever dictation it still has open ("Discard draft"). A dictation

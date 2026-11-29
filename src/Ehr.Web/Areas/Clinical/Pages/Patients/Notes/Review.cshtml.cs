@@ -8,7 +8,6 @@ using Ehr.Domain.Phi;
 using Ehr.Web.Api.Dictation;
 using Ehr.Web.Forwarding;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace Ehr.Web.Areas.Clinical.Pages.Patients.Notes;
 
@@ -118,21 +117,19 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, BreakGla
 
     public Task<IActionResult> OnPostDecideAsync(Guid patientId, Guid draftId, Guid reviewId) =>
         ChangeAsync(patientId, draftId, reviewId, () => DecideAtTheClinic
-            ? Task.FromResult(ReviewResult.Invalid(FinishAtTheClinic))
+            ? Task.FromResult(ReviewResult.Invalid(NoteReviews.FinishAtTheClinic))
             : reviews.DecideAsync(reviewId, ProposalId, Version, DecisionKey, Decision ?? "", EditedValue, HttpContext.RequestAborted), complete: false);
 
     // Step 16: a patient who withdraws their consent after the visit. At the clinic, as every decision on a kept transcript.
     public Task<IActionResult> OnPostRejectAllAsync(Guid patientId, Guid draftId, Guid reviewId) =>
         ChangeAsync(patientId, draftId, reviewId, () => DecideAtTheClinic
-            ? Task.FromResult(ReviewResult.Invalid(FinishAtTheClinic))
+            ? Task.FromResult(ReviewResult.Invalid(NoteReviews.FinishAtTheClinic))
             : reviews.RejectAllAndFinishAsync(reviewId, Version, HttpContext.RequestAborted), complete: true);
-
-    const string FinishAtTheClinic = NoteReviews.FinishAtTheClinic;
 
     // Finishing a visit's review deletes its transcript: at the clinic too, while it is kept.
     public Task<IActionResult> OnPostCompleteAsync(Guid patientId, Guid draftId, Guid reviewId) =>
         ChangeAsync(patientId, draftId, reviewId, () => DecideAtTheClinic
-            ? Task.FromResult(ReviewResult.Invalid(FinishAtTheClinic))
+            ? Task.FromResult(ReviewResult.Invalid(NoteReviews.FinishAtTheClinic))
             : reviews.CompleteAsync(reviewId, Version, Append, HttpContext.RequestAborted), complete: true);
 
     public Task<IActionResult> OnPostDiscardAsync(Guid patientId, Guid draftId, Guid reviewId) =>

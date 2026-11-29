@@ -78,10 +78,10 @@ public sealed record ProposedShown(
 public sealed record DuplicateShown(string Display, DateTimeOffset SignedAt);
 
 // A safety warning (step 8) in the form's words: its heading, its severity's name, the one line of advice, the source's
-// detail and "Source: …" line, and whether it stops the order until a reason is given. Kind and SourceCode are the
-// page's data-safety attributes; LookUp, DDInter's checker when the source is DDInter.
+// detail and "Source: …" line, and whether it stops the order until a reason is given. Kind is the page's data-safety
+// attribute; LookUp, DDInter's checker when the source is DDInter.
 public sealed record WarningShown(
-    string Kind, string SourceCode, string Heading, string Severity, string Advice, string? Detail, string Source, bool NeedsReason,
+    string Kind, string Heading, string Severity, string Advice, string? Detail, string Source, bool NeedsReason,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookUp = null);
 
 // What the database knows against the item: the duplicates and the warnings, allergies first, then interactions from

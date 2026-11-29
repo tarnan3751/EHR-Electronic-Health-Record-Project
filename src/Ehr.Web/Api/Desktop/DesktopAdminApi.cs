@@ -12,8 +12,8 @@ using Ehr.Domain.Phi;
 using Ehr.Web.Accounts;
 using Ehr.Web.Areas.Clinical.Pages.Admin;
 using Ehr.Web.Forwarding;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 using InboxModel = Ehr.Web.Areas.Clinical.Pages.Inbox.IndexModel;
 
 namespace Ehr.Web.Api.Desktop;
@@ -121,7 +121,7 @@ public static class DesktopAdminApi
         if (!invitation.Result.Succeeded)
         {
             // The page shows Identity's reasons, such as an email already taken, above its form.
-            return Results.Json(new Refusal(string.Join(" ", invitation.Result.Errors.Select(e => e.Description))), statusCode: StatusCodes.Status409Conflict);
+            return Refusing(StatusCodes.Status409Conflict, string.Join(" ", invitation.Result.Errors.Select(e => e.Description)));
         }
 
         return Results.Ok(new SetupLink(invitation.User!.Id, Links.StaffSetup(links.Value, invitation.User.Id, invitation.Token!)));
@@ -148,7 +148,7 @@ public static class DesktopAdminApi
             var reissued = await accounts.ReissueAsync(member, cancellationToken);
             return reissued.Result.Succeeded
                 ? Results.Ok(new SetupLink(member.Id, Links.StaffSetup(links.Value, member.Id, reissued.Token!)))
-                : Results.Json(new Refusal(reissued.Result.Errors.First().Description), statusCode: StatusCodes.Status409Conflict);
+                : Refusing(StatusCodes.Status409Conflict, reissued.Result.Errors.First().Description);
         });
 
     static Task<IResult> ResetAuthenticatorAsync(Guid id, StaffAccounts accounts, UserContext user, CancellationToken cancellationToken) =>
@@ -160,7 +160,7 @@ public static class DesktopAdminApi
     static async Task<IResult> ActOnAsync(Guid id, StaffAccounts accounts, UserContext user, Func<StaffUser, Task<IResult>> action) =>
         await accounts.FindOtherAsync(id, Administrator(user)) is { } member
             ? await action(member)
-            : Results.Json(new Refusal(StaffAccounts.NotYoursToChange), statusCode: StatusCodes.Status403Forbidden);
+            : Refusing(StatusCodes.Status403Forbidden, StaffAccounts.NotYoursToChange);
 
     // The desktop sign-ins page's words (Admin/DesktopSignIns.cshtml), which DesktopAdminApiTests holds to the page.
     const string WhatIsLost = "Each computer deletes its SwiftChart data the next time it connects. Unsent drafts and recordings are lost.";
@@ -242,11 +242,11 @@ public static class DesktopAdminApi
         {
             ReviewOutcome.Reviewed => Results.Ok(Describe((await reviews.ReadAsync(id, cancellationToken))!, user, onPrem)),
             ReviewOutcome.NotFound => Results.NotFound(),
-            ReviewOutcome.OwnAccess => Results.Json(new Refusal(EmergencyAccessReviews.Problem(outcome)), statusCode: StatusCodes.Status403Forbidden),
+            ReviewOutcome.OwnAccess => Refusing(StatusCodes.Status403Forbidden, EmergencyAccessReviews.Problem(outcome)),
             ReviewOutcome.AlreadyReviewed or ReviewOutcome.NotEnded =>
-                Results.Json(new Refusal(EmergencyAccessReviews.Problem(outcome)), statusCode: StatusCodes.Status409Conflict),
-            ReviewOutcome.NoteLength => Results.ValidationProblem(new Dictionary<string, string[]> { ["note"] = [EmergencyAccessReviews.Problem(outcome)] }),
-            _ => Results.ValidationProblem(new Dictionary<string, string[]> { ["outcome"] = [EmergencyAccessReviews.Problem(outcome)] }),
+                Refusing(StatusCodes.Status409Conflict, EmergencyAccessReviews.Problem(outcome)),
+            ReviewOutcome.NoteLength => FieldProblem("note", EmergencyAccessReviews.Problem(outcome)),
+            _ => FieldProblem("outcome", EmergencyAccessReviews.Problem(outcome)),
         };
     }
 

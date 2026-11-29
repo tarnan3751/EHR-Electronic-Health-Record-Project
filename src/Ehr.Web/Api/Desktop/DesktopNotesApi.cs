@@ -1,5 +1,4 @@
 using System.Data;
-using System.Globalization;
 using System.Text.Json;
 using Ehr.Data;
 using Ehr.Data.Audit;
@@ -16,50 +15,17 @@ using Ehr.Web.Areas.Clinical.Pages.Patients.Notes;
 using Ehr.Web.Forwarding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 
 namespace Ehr.Web.Api.Desktop;
 
 // The desktop app's notes: what the web's note pages offer a clinician for one patient (Areas/Clinical/Pages/Patients/
-// Notes), so the desktop draws its own screens from the same rules, audit records and words. The JSON is in
-// DesktopNotesContract.cs. Every rule is a domain service's, the one the page calls: signing, addenda and sensitivity
-// (ClinicalNotes), discarding a draft with whatever dictation it has open (NoteReviews), visit summaries
-// (VisitSummaries). Nothing of it is kept on the desktop. A note is typed in the desktop's own draft editor, whose drafts
-// reach the server through the draft sync (DraftSyncApi.cs); these routes act on drafts the server already has.
-//
-// Every route is for one patient and asks the chart's gate first (ChartAccess.GateAsync), before reading or recording
-// anything: a chart not open to the clinician, or an ID that is nobody's, gets the patients API's 403 refusal
-// (DesktopPatientsApi.NotOpen). Under emergency access the chart is open, so the notes can be read, as the web chart lists
-// them and its note page shows them; every write needs the patient on the clinician's panel, as on the pages, and off it
-// gets a 403 Refusal in the page's words, recording nothing more.
-//
-// Notes, GET /api/desktop/patients/{id}/notes?sensitive=true|false: the chart's notes panel. The clinician's own drafts
-// (PhiReader.NoteDraftsAsync, for a patient on their panel) and the signed notes (PhiReader.SignedNotesAsync), recorded
-// as the web chart records that panel.
-//
-// Note, GET .../notes/{noteId}?sensitive=: the View page: the note, its addenda and visit summaries, sensitive addenda
-// and summaries of a note that isn't sensitive only when asked for, recorded as the page records them (the patient's
-// header and the note's read with the visit note's part, a view of sensitive items when one is shown).
-//
-// Draft, GET .../notes/drafts/{draftId}: the Confirm signature and Discard draft pages: the draft as last saved, at its
-// version, and what stands in the way of signing or discarding it, in their words. A draft already signed is a 409
-// Refusal naming no note; a draft that isn't the clinician's, or is gone, is a 404.
-//
-// Writes, each a page's post, in one transaction:
-// - POST .../notes/drafts/{draftId}/sign {version, confirmed, sensitive}: ClinicalNotes.SignAsync. Answers the note's ID.
-// - POST .../notes/drafts/{draftId}/discard {version}: NoteReviews.DiscardDraftAsync at the version shown, with the
-//   Discard page's reads first; off-site, never while a recorded visit's transcript is kept (UC 23).
-// - POST .../notes/{noteId}/addenda {text, sensitive}: ClinicalNotes.AddAddendumAsync.
-// - POST .../notes/{noteId}/sensitivity {mark, reason, addendum?, summary?}: ClinicalNotes.ChangeSensitivityAsync.
-// - POST .../notes/{noteId}/summaries {talkedAbout, found, nextSteps, sensitive}: VisitSummaries.ReleaseAndNotifyAsync.
-// - POST .../notes/{noteId}/summaries/{summaryId}/withdraw {reason}: VisitSummaries.WithdrawAndNotifyAsync.
-// What to fix is a 400 ValidationProblem by field (text, reason, talkedAbout, found, nextSteps; confirmed for signing's
-// problems); every other refusal a Refusal with the page's status (403, 404, 409; 503 off the clinic's server) and words.
-// Once done, each change answers what the page then says (NoteChanged), signing the new note's ID.
-//
-// Reads are GETs in one repeatable-read snapshot, naming the copy (CopyOf); off-site, the cloud app answers them from its
-// copy and forwards the POSTs to the clinic's server, a 503 Refusal while it can't reach it (Forwarding/). Nothing is
-// cached. Under the patients group (DesktopPatientsApi), so a clinician's token only, refused to a build older than the
-// minimum.
+// Notes), by the rules DesktopApi says every route shares. The JSON is in DesktopNotesContract.cs. Nothing of it is kept
+// on the desktop: a note is typed in the desktop's own draft editor, whose drafts reach the server through the draft
+// sync (DraftSyncApi.cs), and these routes act on drafts the server already has. Under emergency access the notes can be
+// read, as the web chart lists them; every write needs the panel. A draft already signed is a 409 naming no note; a
+// draft that isn't the clinician's, or is gone, is a 404. Discarding a draft is never done off-site while a recorded
+// visit's transcript is kept (UC 23). Once done, each change answers what the page then says (NoteChanged).
 static class DesktopNotesApi
 {
     public static RouteGroupBuilder MapDesktopNotes(this RouteGroupBuilder patients)
@@ -91,7 +57,7 @@ static class DesktopNotesApi
     static Task<IResult> NotesAsync(
         Guid id, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open)
@@ -112,10 +78,10 @@ static class DesktopNotesApi
     static Task<IResult> NoteAsync(
         Guid id, Guid noteId, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, UserContext user, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
-            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.VisitNote, cancellationToken) is null)
+            if (!gate.Open || !await phi.HeaderReadAsync(id, AuditParts.VisitNote, cancellationToken))
             {
                 return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
@@ -129,14 +95,14 @@ static class DesktopNotesApi
             var reviews = (await phi.AiReviewsAsync(note.DraftId, AuditParts.VisitNote, cancellationToken))
                 .Where(r => r.State == AiReviewStates.Completed).Select(r => r.Id).ToList();
             var waiting = await phi.WaitingChartProposalsAsync(reviews, AuditParts.VisitNote, cancellationToken);
-            var signer = await db.StaffUsers.Where(u => u.Id == note.SignerId).Select(u => u.DisplayName).SingleAsync(cancellationToken);
-            // Who marked what sensitive after signing, by name, as the page names them.
+            // The signer, and who marked what sensitive after signing, by name, as the page names them: one query.
             var markerIds = addenda.Shown.Where(a => a.SensitiveReason is not null).Select(a => a.SensitiveMarkedBy)
                 .Concat(summaries.Shown.Where(s => s.SensitiveReason is not null).Select(s => s.SensitiveMarkedBy))
-                .Append(note.SensitiveReason is null ? null : note.SensitiveMarkedBy).OfType<Guid>().Distinct().ToList();
-            var markers = markerIds.Count == 0
-                ? []
-                : await db.StaffUsers.Where(u => markerIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, cancellationToken);
+                .Append(note.SensitiveReason is null ? null : note.SensitiveMarkedBy).OfType<Guid>().ToList();
+            var named = markerIds.Append(note.SignerId).Distinct().ToList();
+            var names = await db.StaffUsers.Where(u => named.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, cancellationToken);
+            var signer = names[note.SignerId];
+            var markers = names.Where(n => markerIds.Contains(n.Key)).ToDictionary();
             string Change(bool isSensitive, Guid? markedBy) =>
                 !isSensitive ? "Unmarked as sensitive" : markedBy is { } who && markers.TryGetValue(who, out var name) ? $"Marked sensitive by {name}" : "Marked sensitive";
             SensitivityChange? Changed(string? reason, DateTimeOffset? at, Func<string> words) =>
@@ -168,10 +134,10 @@ static class DesktopNotesApi
     static Task<IResult> DraftAsync(
         Guid id, Guid draftId, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, NoteReviews reviews,
         NoteWriteAuthority authority, AuditSource site, ClinicTime clinic, OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
-            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            if (!gate.Open || !await phi.HeaderReadAsync(id, AuditParts.NoteDraft, cancellationToken))
             {
                 return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
@@ -226,10 +192,10 @@ static class DesktopNotesApi
     static Task<IResult> EditorAsync(
         Guid id, Guid draftId, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
-            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            if (!gate.Open || !await phi.HeaderReadAsync(id, AuditParts.NoteDraft, cancellationToken))
             {
                 return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
@@ -284,7 +250,7 @@ static class DesktopNotesApi
     static Task<IResult> VitalsAsync(
         Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (await access.GateAsync(id, cancellationToken) is not { Open: true })
             {
@@ -302,9 +268,9 @@ static class DesktopNotesApi
 
     // The Review page's reads (ReadReviewAsync), as a GET: a recorded visit's transcript read at the clinic only.
     static Task<IResult> ReviewAsync(
-        Guid id, Guid draftId, Guid reviewId, HttpContext context, EhrDbContext db, ChartAccess access, AuditSource site,
+        Guid id, Guid draftId, Guid reviewId, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (await access.GateAsync(id, cancellationToken) is not { Open: true })
             {
@@ -399,7 +365,7 @@ static class DesktopNotesApi
         return phi.TogetherAsync<(ReviewAnswer?, IResult?)>(async () =>
         {
             var missing = Refused(StatusCodes.Status404NotFound, ReviewResult.Missing.Errors);
-            if (await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            if (!await phi.HeaderReadAsync(id, AuditParts.NoteDraft, cancellationToken))
             {
                 return (null, missing);
             }
@@ -508,7 +474,7 @@ static class DesktopNotesApi
         NoteWriteAuthority authority, OnPremStatus onPrem, CancellationToken cancellationToken) =>
         InTransactionAsync(db, async () =>
         {
-            if (await access.GateAsync(id, cancellationToken) is not { Open: true } || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            if (await access.GateAsync(id, cancellationToken) is not { Open: true } || !await phi.HeaderReadAsync(id, AuditParts.NoteDraft, cancellationToken))
             {
                 return DesktopPatientsApi.NotOpen(onPrem);
             }
@@ -555,7 +521,7 @@ static class DesktopNotesApi
 
             if (request.Mark is not { } mark)
             {
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["mark"] = ["Say whether to mark or unmark it."] });
+                return FieldProblem("mark", "Say whether to mark or unmark it.");
             }
 
             var result = await notes.ChangeSensitivityAsync(target, mark, request.Reason, cancellationToken);
@@ -611,7 +577,7 @@ static class DesktopNotesApi
         InTransactionAsync(db, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
-            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.VisitNote, cancellationToken) is null)
+            if (!gate.Open || !await phi.HeaderReadAsync(id, AuditParts.VisitNote, cancellationToken))
             {
                 return DesktopPatientsApi.NotOpen(onPrem);
             }
@@ -663,5 +629,5 @@ static class DesktopNotesApi
             ? Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [.. errors] })
             : Refused(status, errors);
 
-    static IResult Refused(int status, IReadOnlyList<string> errors) => Results.Json(new Refusal(string.Join(" ", errors)), statusCode: status);
+    static IResult Refused(int status, IReadOnlyList<string> errors) => Refusing(status, string.Join(" ", errors));
 }
