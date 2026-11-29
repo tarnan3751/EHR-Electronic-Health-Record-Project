@@ -322,9 +322,7 @@ mod tests {
 
     use super::*;
     use crate::asking::NOT_CLINICIAN;
-    use crate::test_support::{
-        FakeServer, HANG_UP, REVOKED_STATUS, clinician, nothing_there, signed_in,
-    };
+    use crate::test_support::{FakeServer, clinician, signed_in};
 
     const PATIENT: &str = "018f0000-0000-7000-8000-0000000000d1";
     const ORDER: &str = "018f0000-0000-7000-8000-0000000000e1";
@@ -468,13 +466,12 @@ mod tests {
         assert!(!from_page.safety_seen && from_page.refill.is_none());
     }
 
-    /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in
-    /// takes over: nothing reaches the network.
+    /// This screen's requests go through asking.rs as Role::Clinician: an administrator's session is refused, with
+    /// nothing sent.
     #[tokio::test]
     async fn only_a_clinicians_session_is_sent() {
         let server = FakeServer::start(|_| (200, "{}".to_owned()));
         let admin = signed_in(&[&server.url], Some(&["Admin"]));
-        let older = signed_in(&[&server.url], None);
         let (patient, order_id, request) = ids();
         let refused = Failed::Refused {
             words: NOT_CLINICIAN.to_owned(),
@@ -493,151 +490,6 @@ mod tests {
             decline(&admin, patient, request, "Why").await.unwrap_err(),
             refused
         );
-        assert_eq!(
-            results(&older, patient, order_id).await.unwrap_err(),
-            Failed::Stopped {
-                words: "Sign in to load the results.".to_owned()
-            }
-        );
         assert!(server.requests().is_empty(), "nothing sent");
-    }
-
-    /// Each failure kind reaches the page as its own kind: no server, an unconfirmed write in the server's words, a
-    /// refusal with the form's field messages by field or a Refusal's words, the sign-in's end, and anything else.
-    #[tokio::test]
-    async fn each_failure_reaches_the_page_as_its_kind() {
-        let (patient, order_id, request) = ids();
-        let address = nothing_there();
-        let Failed::Unreachable { words } =
-            list(&clinician(&[&address]), patient).await.unwrap_err()
-        else {
-            panic!("reached");
-        };
-        assert_eq!(words, "Offline.");
-
-        let not_saved = FakeServer::start(|_| {
-            (
-                503,
-                json!({ "problem": "Not saved. The clinic's server can't be reached." })
-                    .to_string(),
-            )
-        });
-        assert_eq!(
-            sign(&clinician(&[&not_saved.url]), patient, &order())
-                .await
-                .unwrap_err(),
-            Failed::Unknown {
-                words: "Not saved. The clinic's server can't be reached.".to_owned()
-            }
-        );
-
-        let refuses = FakeServer::start(|request| {
-            if request.0.ends_with("/orders") && request.0.starts_with("POST") {
-                (
-                    400,
-                    json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "dose": ["Dose is required."], "safetyReason": ["Override reason is required."] } })
-                    .to_string(),
-                )
-            } else if request.0.contains("/discontinue") {
-                (
-                    409,
-                    json!({ "problem": "Not saved. This order is no longer active.", "code": "order-gone" }).to_string(),
-                )
-            } else if request.0.contains("/refills/") {
-                (
-                    403,
-                    json!({ "problem": "To place an order, add this patient to My patients.", "code": "orders-need-panel" })
-                        .to_string(),
-                )
-            } else {
-                (429, "{}".to_owned())
-            }
-        });
-        let sync = clinician(&[&refuses.url]);
-        assert_eq!(
-            sign(&sync, patient, &order()).await.unwrap_err(),
-            Failed::Refused {
-                words: "Dose is required. Override reason is required.".to_owned(),
-                fields: BTreeMap::from([
-                    ("dose".to_owned(), vec!["Dose is required.".to_owned()]),
-                    (
-                        "safetyReason".to_owned(),
-                        vec!["Override reason is required.".to_owned()]
-                    ),
-                ]),
-            }
-        );
-        assert_eq!(
-            discontinue(&sync, patient, order_id, "Synthetic")
-                .await
-                .unwrap_err(),
-            Failed::Refused {
-                words: "Not saved. This order is no longer active.".to_owned(),
-                fields: BTreeMap::new(),
-            }
-        );
-        assert_eq!(
-            refill(&sync, patient, request).await.unwrap_err(),
-            Failed::Refused {
-                words: "To place an order, add this patient to My patients.".to_owned(),
-                fields: BTreeMap::new(),
-            }
-        );
-        assert_eq!(
-            results(&sync, patient, order_id).await.unwrap_err(),
-            Failed::Problem {
-                words: "Try again.".to_owned()
-            }
-        );
-
-        let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
-        let sync = clinician(&[&revoked.url]);
-        assert!(matches!(
-            list(&sync, patient).await.unwrap_err(),
-            Failed::Stopped { .. }
-        ));
-        assert_eq!(
-            sync.take_ending(),
-            Some(crate::sync::Ending::Revoked),
-            "handed on"
-        );
-    }
-
-    /// A write that isn't confirmed is sent once: not again to the same server nor to the next. A read passes over a
-    /// server that can't answer to the next.
-    #[tokio::test]
-    async fn a_write_that_isnt_confirmed_is_not_sent_again() {
-        let (patient, order_id, request) = ids();
-        let next = FakeServer::start(|_| (200, "{}".to_owned()));
-        for status in [503, HANG_UP] {
-            let first = FakeServer::start(move |_| (status, "{}".to_owned()));
-            let sync = clinician(&[&first.url, &next.url]);
-            let values = BTreeMap::from([("718-7".to_owned(), "10".to_owned())]);
-
-            for write in [
-                sign(&sync, patient, &order()).await,
-                discontinue(&sync, patient, order_id, "Synthetic").await,
-                file_results(&sync, patient, order_id, &values, "2026-11-29T09:30").await,
-                acknowledge(&sync, patient, order_id, "1-1").await,
-                decline(&sync, patient, request, "Synthetic").await,
-            ] {
-                assert!(
-                    matches!(write, Err(Failed::Unknown { .. })),
-                    "{status}: {write:?}"
-                );
-            }
-            assert_eq!(first.requests().len(), 5, "{status}: each once");
-        }
-        assert!(next.requests().is_empty(), "never to the next server");
-
-        let down = FakeServer::start(|_| (503, "{}".to_owned()));
-        let sync = clinician(&[&down.url, &next.url]);
-        assert_eq!(list(&sync, patient).await.unwrap(), json!({}));
-        assert_eq!(
-            next.requests().len(),
-            1,
-            "a read goes on to the next server"
-        );
     }
 }

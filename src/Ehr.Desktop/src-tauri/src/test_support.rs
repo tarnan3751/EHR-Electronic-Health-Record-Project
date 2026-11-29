@@ -170,3 +170,42 @@ pub fn clinician(servers: &[&str]) -> Sync {
 pub fn admin(servers: &[&str]) -> Sync {
     signed_in(servers, Some(&["Admin"]))
 }
+
+/// A lock already opened, as after a sign-in.
+pub fn unlocked_lock() -> ehr_desktop::lock::Lock {
+    use ehr_desktop::lock::{Lock, Moment};
+    let mut lock = Lock::new(
+        crate::times(),
+        Some(std::time::SystemTime::now()),
+        false,
+        Moment::now(),
+    );
+    lock.unlocked(Moment::now());
+    lock
+}
+
+/// An App with these parts, as the app makes one at start, with nothing else kept.
+pub fn test_app(
+    store: Result<Mutex<crate::store::Store>, String>,
+    sync: Result<Sync, String>,
+    lock: ehr_desktop::lock::Lock,
+) -> crate::App {
+    crate::App {
+        store,
+        sync,
+        status: Mutex::new(crate::Status::default()),
+        wake: tokio::sync::Notify::new(),
+        lock: Mutex::new(lock),
+        notice: Mutex::new(None),
+        database: None,
+        deleted: Mutex::new(None),
+        version: "0.2.0".to_owned(),
+        updates: crate::updates::Updates::default(),
+    }
+}
+
+/// An unlocked App with an empty store, signed in to `sync`.
+pub fn unlocked_app(sync: Sync) -> crate::App {
+    let store = crate::store::Store::open(std::path::Path::new(":memory:"), &[7; 32]).unwrap();
+    test_app(Ok(Mutex::new(store)), Ok(sync), unlocked_lock())
+}

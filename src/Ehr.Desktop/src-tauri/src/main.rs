@@ -1479,6 +1479,7 @@ mod tests {
     use keyring_core::mock;
 
     use super::*;
+    use crate::test_support::{test_app, unlocked_lock};
 
     const CLINICIAN: &str = "018f0000-0000-7000-8000-0000000000c1";
     const SIGNED_IN_WITH: &str = "https://ehr.example.com:8443";
@@ -1666,18 +1667,7 @@ mod tests {
         );
         let (lock, notice) = starting_lock(&store, &sync);
         assert_eq!(notice, None);
-        let app = App {
-            store,
-            sync,
-            status: Mutex::new(Status::default()),
-            wake: Notify::new(),
-            lock: Mutex::new(lock),
-            notice: Mutex::new(None),
-            database: None,
-            deleted: Mutex::new(None),
-            version: "0.2.0".to_owned(),
-            updates: updates::Updates::default(),
-        };
+        let app = test_app(store, sync, lock);
 
         let locked = app.lock_view();
         let wrong = open_here(&app, "not the password".to_owned()).await;
@@ -1702,18 +1692,7 @@ mod tests {
         let (store, sync) =
             kept_session_with_roles(vec![SIGNED_IN_WITH.to_owned()], 4_102_444_800, false, roles);
         let (lock, _) = starting_lock(&store, &sync);
-        App {
-            store,
-            sync,
-            status: Mutex::new(Status::default()),
-            wake: Notify::new(),
-            lock: Mutex::new(lock),
-            notice: Mutex::new(None),
-            database: None,
-            deleted: Mutex::new(None),
-            version: "0.2.0".to_owned(),
-            updates: updates::Updates::default(),
-        }
+        test_app(store, sync, lock)
     }
 
     /// Every Patients command checks the lock first: while it's up, nothing is read from the store or asked of a
@@ -1763,20 +1742,8 @@ mod tests {
             false,
             Some(&["Clinician"]),
         );
-        let mut lock = Lock::new(times(), Some(SystemTime::now()), false, Moment::now());
-        lock.unlocked(Moment::now());
-        App {
-            store,
-            sync,
-            status: Mutex::new(Status::default()),
-            wake: Notify::new(),
-            lock: Mutex::new(lock),
-            notice: Mutex::new(None),
-            database: None,
-            deleted: Mutex::new(None),
-            version: "0.2.0".to_owned(),
-            updates: updates::Updates::default(),
-        }
+        let lock = unlocked_lock();
+        test_app(store, sync, lock)
     }
 
     /// A chart under emergency access, as the patients API answers it.
@@ -1935,20 +1902,8 @@ mod tests {
                 false,
                 Some(&["Clinician"]),
             );
-            let mut lock = Lock::new(times(), Some(SystemTime::now()), false, Moment::now());
-            lock.unlocked(Moment::now());
-            let app = App {
-                store,
-                sync,
-                status: Mutex::new(Status::default()),
-                wake: Notify::new(),
-                lock: Mutex::new(lock),
-                notice: Mutex::new(None),
-                database: None,
-                deleted: Mutex::new(None),
-                version: "0.2.0".to_owned(),
-                updates: updates::Updates::default(),
-            };
+            let lock = unlocked_lock();
+            let app = test_app(store, sync, lock);
 
             let (searched, ()) =
                 tokio::join!(search_patients_in(&app, "Synth", "", "", false), async {
@@ -2006,18 +1961,7 @@ mod tests {
                 roles,
             );
             let (lock, _) = starting_lock(&store, &sync);
-            let app = App {
-                store,
-                sync,
-                status: Mutex::new(Status::default()),
-                wake: Notify::new(),
-                lock: Mutex::new(lock),
-                notice: Mutex::new(None),
-                database: None,
-                deleted: Mutex::new(None),
-                version: "0.2.0".to_owned(),
-                updates: updates::Updates::default(),
-            };
+            let app = test_app(store, sync, lock);
             let view = app.lock_view();
             assert!(view.clinician, "{roles:?}");
             assert_eq!(view.admin, admin, "{roles:?}");

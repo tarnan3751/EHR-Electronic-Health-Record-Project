@@ -437,10 +437,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::asking::{NOT_CLINICIAN, SIGNED_OUT, answered};
-    use crate::test_support::{
-        ACCOUNT, FakeServer, HANG_UP, REVOKED_STATUS, clinician, nothing_there, signed_in,
-    };
+    use crate::asking::NOT_CLINICIAN;
+    use crate::test_support::{ACCOUNT, FakeServer, clinician, signed_in};
 
     const PATIENT: &str = "018f0000-0000-7000-8000-0000000000c1";
     const APPOINTMENT: &str = "018f0000-0000-7000-8000-0000000000e1";
@@ -614,13 +612,12 @@ mod tests {
         }
     }
 
-    /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in
-    /// takes over: nothing reaches the network. An account with both roles is a clinician's.
+    /// This screen's requests go through asking.rs as Role::Clinician: an administrator's session is refused, with
+    /// nothing sent.
     #[tokio::test]
     async fn only_a_clinicians_session_is_sent() {
         let server = FakeServer::start(the_api);
         let admin = signed_in(&[&server.url], Some(&["Admin"]));
-        let older = signed_in(&[&server.url], None);
         let refused = Failed::Refused {
             words: NOT_CLINICIAN.to_owned(),
             fields: BTreeMap::new(),
@@ -634,163 +631,7 @@ mod tests {
             refused
         );
         assert_eq!(booking_form(&admin, patient()).await.unwrap_err(), refused);
-        assert_eq!(
-            day(&older, None, None).await.unwrap_err(),
-            Failed::Stopped {
-                words: "Sign in to load the schedule.".to_owned()
-            }
-        );
         assert!(server.requests().is_empty(), "nothing sent");
-
-        let both = signed_in(&[&server.url], Some(&["Admin", "Clinician"]));
-        assert_eq!(day(&both, None, None).await.unwrap().appointments.len(), 1);
-    }
-
-    /// Each failure kind reaches the page as its own kind: no server, an unconfirmed write, a refusal in the server's
-    /// words with a form's field messages by field (a 400, and the 409 of a time already booked), the chart's refusal,
-    /// a stale version's, the sign-in's end, and anything else.
-    #[tokio::test]
-    async fn each_failure_reaches_the_page_as_its_kind() {
-        let address = nothing_there();
-        let Failed::Unreachable { words } =
-            day(&clinician(&[&address]), None, None).await.unwrap_err()
-        else {
-            panic!("reached");
-        };
-        assert_eq!(words, "Offline.");
-
-        let not_saved = FakeServer::start(|_| {
-            (
-                503,
-                json!({ "problem": "Not saved. The clinic's server can't be reached." })
-                    .to_string(),
-            )
-        });
-        assert_eq!(
-            no_show(
-                &clinician(&[&not_saved.url]),
-                patient(),
-                appointment_id(),
-                1
-            )
-            .await
-            .unwrap_err(),
-            Failed::Unknown {
-                words: "Not saved. The clinic's server can't be reached.".to_owned()
-            }
-        );
-
-        let refuses = FakeServer::start(|request| {
-            if request.0.ends_with("/reschedule") {
-                (
-                    400,
-                    json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "day": ["Day and time must be in the future."],
-                            "reason": ["Reason is required."] } })
-                    .to_string(),
-                )
-            } else if request.0.starts_with("POST") && request.0.ends_with("/appointments") {
-                (
-                    409,
-                    json!({ "title": "One or more validation errors occurred.", "status": 409,
-                        "errors": { "time": ["This clinician is already booked at that time."] } })
-                    .to_string(),
-                )
-            } else if request.0.ends_with("/no-show") {
-                (
-                    409,
-                    json!({ "problem": "This appointment changed while the page was open.",
-                        "code": "appointment-changed" })
-                    .to_string(),
-                )
-            } else if request.0.ends_with("/new") {
-                (
-                    403,
-                    json!({ "problem": "Not one of your patients. Breaking the glass needs the clinic's server.",
-                        "code": "not-on-panel" })
-                    .to_string(),
-                )
-            } else {
-                (429, "{}".to_owned())
-            }
-        });
-        let sync = clinician(&[&refuses.url]);
-        let change = Reschedule {
-            version: 1,
-            day: "2020-01-01",
-            time: "09:00",
-            minutes: Some(20),
-            reason: " ",
-        };
-        assert_eq!(
-            reschedule(&sync, patient(), appointment_id(), change)
-                .await
-                .unwrap_err(),
-            Failed::Refused {
-                words: "Day and time must be in the future. Reason is required.".to_owned(),
-                fields: BTreeMap::from([
-                    (
-                        "day".to_owned(),
-                        vec!["Day and time must be in the future.".to_owned()]
-                    ),
-                    ("reason".to_owned(), vec!["Reason is required.".to_owned()]),
-                ]),
-            }
-        );
-        let booking = Booking {
-            clinician: None,
-            day: "2026-12-03",
-            time: "08:15",
-            minutes: None,
-            reason: "Synthetic: new",
-        };
-        assert_eq!(
-            book(&sync, patient(), booking).await.unwrap_err(),
-            Failed::Refused {
-                words: "This clinician is already booked at that time.".to_owned(),
-                fields: BTreeMap::from([(
-                    "time".to_owned(),
-                    vec!["This clinician is already booked at that time.".to_owned()]
-                )]),
-            }
-        );
-        assert_eq!(
-            no_show(&sync, patient(), appointment_id(), 1)
-                .await
-                .unwrap_err(),
-            Failed::Refused {
-                words: "This appointment changed while the page was open.".to_owned(),
-                fields: BTreeMap::new(),
-            }
-        );
-        assert_eq!(
-            booking_form(&sync, patient()).await.unwrap_err(),
-            Failed::Refused {
-                words: "Not one of your patients. Breaking the glass needs the clinic's server."
-                    .to_owned(),
-                fields: BTreeMap::new(),
-            }
-        );
-        assert_eq!(
-            appointment(&sync, patient(), appointment_id())
-                .await
-                .unwrap_err(),
-            Failed::Problem {
-                words: "Try again.".to_owned()
-            }
-        );
-
-        let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
-        let sync = clinician(&[&revoked.url]);
-        assert!(matches!(
-            day(&sync, None, None).await.unwrap_err(),
-            Failed::Stopped { .. }
-        ));
-        assert_eq!(
-            sync.take_ending(),
-            Some(crate::sync::Ending::Revoked),
-            "handed on"
-        );
     }
 
     /// A read passes over a server that answers 5xx to the next, as every read does; the cloud app's 503 while it
@@ -810,129 +651,5 @@ mod tests {
             appointment_id()
         );
         assert_eq!((down.requests().len(), next.requests().len()), (1, 1));
-    }
-
-    /// An answer that arrives after the window locked, or after the clinician signed out, gives the page nothing, for
-    /// a read and for a write alike (the write was made: there is only nothing to draw). Answered while nothing
-    /// changed, it does.
-    #[tokio::test]
-    async fn an_answer_after_the_lock_or_a_sign_out_gives_the_page_nothing() {
-        use std::sync::Mutex;
-
-        use ehr_desktop::lock::{Lock, Moment};
-        use tokio::sync::Notify;
-
-        for write in [false, true] {
-            for meanwhile in ["nothing", "the lock", "a sign-out"] {
-                let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-                let (go, going) = std::sync::mpsc::channel::<()>();
-                let going = Mutex::new(going);
-                let server = FakeServer::start(move |request| {
-                    heard.send(()).unwrap();
-                    going.lock().unwrap().recv().unwrap();
-                    the_api(request)
-                });
-                let mut lock = Lock::new(
-                    crate::times(),
-                    Some(std::time::SystemTime::now()),
-                    false,
-                    Moment::now(),
-                );
-                lock.unlocked(Moment::now());
-                let store =
-                    crate::store::Store::open(std::path::Path::new(":memory:"), &[7; 32]).unwrap();
-                let app = App {
-                    store: Ok(Mutex::new(store)),
-                    sync: Ok(clinician(&[&server.url])),
-                    status: Mutex::new(crate::Status::default()),
-                    wake: Notify::new(),
-                    lock: Mutex::new(lock),
-                    notice: Mutex::new(None),
-                    database: None,
-                    deleted: Mutex::new(None),
-                    version: "0.2.0".to_owned(),
-                    updates: crate::updates::Updates::default(),
-                };
-                let meanwhile_happens = async {
-                    hearing.recv().await.unwrap();
-                    match meanwhile {
-                        "the lock" => app.lock().lock_now(Moment::now()),
-                        "a sign-out" => app.sync().unwrap().forget_kept().unwrap(),
-                        _ => {}
-                    }
-                    go.send(()).unwrap();
-                };
-
-                let answer = if write {
-                    let (done, ()) = tokio::join!(
-                        answered(&app, |sync| check_in(sync, patient(), appointment_id(), 3)),
-                        meanwhile_happens
-                    );
-                    done.map(|done| done.message)
-                } else {
-                    let (shown, ()) = tokio::join!(
-                        answered(&app, |sync| day(sync, None, None)),
-                        meanwhile_happens
-                    );
-                    shown.map(|day| day.heading)
-                };
-
-                assert_eq!(server.requests().len(), 1, "{write} {meanwhile}: asked");
-                match meanwhile {
-                    "nothing" => assert!(answer.is_ok(), "{write}: {answer:?}"),
-                    "the lock" => assert_eq!(
-                        answer,
-                        Err(Failed::Stopped {
-                            words: "Locked.".to_owned()
-                        }),
-                        "{write}"
-                    ),
-                    _ => assert_eq!(
-                        answer,
-                        Err(Failed::Stopped {
-                            words: SIGNED_OUT.to_owned()
-                        }),
-                        "{write}"
-                    ),
-                }
-            }
-        }
-    }
-
-    /// A write that isn't confirmed is sent once: not again to the same server nor to the next.
-    #[tokio::test]
-    async fn a_write_that_isnt_confirmed_is_not_sent_again() {
-        let next = FakeServer::start(the_api);
-        for status in [503, HANG_UP] {
-            let first = FakeServer::start(move |_| (status, "{}".to_owned()));
-            let sync = clinician(&[&first.url, &next.url]);
-            let (patient, id) = (patient(), appointment_id());
-            let change = Reschedule {
-                version: 1,
-                day: "2026-12-02",
-                time: "10:00",
-                minutes: Some(20),
-                reason: "Synthetic",
-            };
-            let booking = Booking {
-                clinician: None,
-                day: "2026-12-03",
-                time: "08:15",
-                minutes: Some(20),
-                reason: "Synthetic",
-            };
-
-            for write in [
-                check_in(&sync, patient, id, 1).await.map(|_| ()),
-                no_show(&sync, patient, id, 1).await.map(|_| ()),
-                reschedule(&sync, patient, id, change).await.map(|_| ()),
-                cancel(&sync, patient, id, 1, "Synthetic").await.map(|_| ()),
-                book(&sync, patient, booking).await.map(|_| ()),
-            ] {
-                assert!(matches!(write, Err(Failed::Unknown { .. })), "{status}");
-            }
-            assert_eq!(first.requests().len(), 5, "{status}: each once");
-        }
-        assert!(next.requests().is_empty(), "never to the next server");
     }
 }

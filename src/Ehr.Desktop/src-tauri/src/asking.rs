@@ -197,3 +197,294 @@ macro_rules! asked {
     }};
 }
 pub(crate) use asked;
+
+/// The behavior every screen's commands share, tried on the helpers themselves: each screen's module tests its own
+/// requests and that its commands use these with its role.
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use ehr_desktop::lock::Moment;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::sync::Ending;
+    use crate::test_support::{
+        FakeServer, HANG_UP, REVOKED_STATUS, SIGN_IN_ENDED, nothing_there, signed_in, unlocked_app,
+    };
+
+    const PATH: &str = "/api/desktop/it";
+
+    /// How a request is made: a read, a write with a body or without, or a recording's bytes.
+    #[derive(Clone, Copy, Debug)]
+    enum Kind {
+        Get,
+        Post,
+        PostEmpty,
+        Bytes,
+    }
+
+    const KINDS: [Kind; 4] = [Kind::Get, Kind::Post, Kind::PostEmpty, Kind::Bytes];
+    const WRITES: [Kind; 3] = [Kind::Post, Kind::PostEmpty, Kind::Bytes];
+
+    async fn ask(sync: &Sync, role: Role, kind: Kind) -> Result<Value, Failed> {
+        match kind {
+            Kind::Get => get(sync, role, "load it", PATH).await,
+            Kind::Post => post(sync, role, "save it", PATH, Some(&json!({ "a": 1 }))).await,
+            Kind::PostEmpty => {
+                post(sync, role, "save it", PATH, crate::sync::request::NO_BODY).await
+            }
+            Kind::Bytes => post_bytes(sync, role, "send it", PATH, "audio/webm", b"bytes").await,
+        }
+    }
+
+    /// Only a session with the request's role is sent: anyone else is refused here, in the role's words, and signed
+    /// out the sign-in takes over; nothing reaches the network. An account with both roles has both.
+    #[tokio::test]
+    async fn only_a_session_with_the_role_is_sent() {
+        let refused = |words: &str| {
+            Err(Failed::Refused {
+                words: words.to_owned(),
+                fields: BTreeMap::new(),
+            })
+        };
+        let both: &[&str] = &["Admin", "Clinician"];
+        let cases: [(Role, &[&str], Result<(), Failed>); 9] = [
+            (Role::Clinician, &["Clinician"], Ok(())),
+            (Role::Clinician, &["Admin"], refused(NOT_CLINICIAN)),
+            (Role::Clinician, both, Ok(())),
+            (Role::Admin, &["Admin"], Ok(())),
+            (Role::Admin, &["Clinician"], refused(NOT_ADMIN)),
+            (Role::Admin, both, Ok(())),
+            (Role::Staff, &["Clinician"], Ok(())),
+            (Role::Staff, &["Admin"], Ok(())),
+            (Role::Staff, &[], refused(NOT_STAFF)),
+        ];
+        for (role, roles, expected) in cases {
+            for kind in KINDS {
+                let server = FakeServer::start(|_| (200, "{}".to_owned()));
+                let sync = signed_in(&[&server.url], Some(roles));
+                let sent = ask(&sync, role, kind).await.map(|_| ());
+                assert_eq!(sent, expected, "{role:?} {roles:?} {kind:?}");
+                assert_eq!(
+                    server.requests().len(),
+                    usize::from(expected.is_ok()),
+                    "{role:?} {roles:?} {kind:?}"
+                );
+
+                let older = signed_in(&[&server.url], None);
+                let doing = match kind {
+                    Kind::Get => "load it",
+                    Kind::Bytes => "send it",
+                    Kind::Post | Kind::PostEmpty => "save it",
+                };
+                let sent = server.requests().len();
+                assert_eq!(
+                    ask(&older, role, kind).await,
+                    Err(Failed::Stopped {
+                        words: format!("Sign in to {doing}.")
+                    }),
+                    "signed out: {role:?} {kind:?}"
+                );
+                assert_eq!(server.requests().len(), sent, "signed out: nothing sent");
+            }
+        }
+    }
+
+    /// Each failure reaches the page as its own kind: no server, an unconfirmed write in the server's words, a refusal
+    /// with the form's field messages by field or a Refusal's words, the sign-in's end handed on, and anything else.
+    #[tokio::test]
+    async fn each_failure_reaches_the_page_as_its_kind() {
+        for kind in KINDS {
+            let offline = ask(
+                &signed_in(&[&nothing_there()], Some(&["Clinician"])),
+                Role::Clinician,
+                kind,
+            )
+            .await;
+            assert_eq!(
+                offline,
+                Err(Failed::Unreachable {
+                    words: "Offline.".to_owned()
+                }),
+                "{kind:?}"
+            );
+
+            for (status, json, expected) in [
+                (
+                    400,
+                    json!({ "title": "One or more validation errors occurred.", "status": 400,
+                        "errors": { "dose": ["Dose is required."], "safetyReason": ["Override reason is required."] } }),
+                    Failed::Refused {
+                        words: "Dose is required. Override reason is required.".to_owned(),
+                        fields: BTreeMap::from([
+                            ("dose".to_owned(), vec!["Dose is required.".to_owned()]),
+                            (
+                                "safetyReason".to_owned(),
+                                vec!["Override reason is required.".to_owned()],
+                            ),
+                        ]),
+                    },
+                ),
+                (
+                    409,
+                    json!({ "problem": "Not saved. This order is no longer active.", "code": "order-gone" }),
+                    Failed::Refused {
+                        words: "Not saved. This order is no longer active.".to_owned(),
+                        fields: BTreeMap::new(),
+                    },
+                ),
+                (
+                    403,
+                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" }),
+                    Failed::Refused {
+                        words: "Not one of your patients.".to_owned(),
+                        fields: BTreeMap::new(),
+                    },
+                ),
+                (
+                    404,
+                    json!({ "problem": "This draft isn't available." }),
+                    Failed::Refused {
+                        words: "This draft isn't available.".to_owned(),
+                        fields: BTreeMap::new(),
+                    },
+                ),
+                (
+                    429,
+                    json!({}),
+                    Failed::Problem {
+                        words: "Try again.".to_owned(),
+                    },
+                ),
+            ] {
+                let server = FakeServer::start(move |_| (status, json.to_string()));
+                let sync = signed_in(&[&server.url], Some(&["Clinician"]));
+                assert_eq!(
+                    ask(&sync, Role::Clinician, kind).await,
+                    Err(expected),
+                    "{status} {kind:?}"
+                );
+            }
+
+            for (status, ending) in [
+                (REVOKED_STATUS, Ending::Revoked),
+                (SIGN_IN_ENDED, Ending::SignIn),
+            ] {
+                let server = FakeServer::start(move |_| (status, "{}".to_owned()));
+                let sync = signed_in(&[&server.url], Some(&["Clinician"]));
+                assert!(
+                    matches!(
+                        ask(&sync, Role::Clinician, kind).await,
+                        Err(Failed::Stopped { .. })
+                    ),
+                    "{status} {kind:?}"
+                );
+                assert_eq!(
+                    sync.take_ending(),
+                    Some(ending),
+                    "{status} {kind:?}: handed on"
+                );
+            }
+        }
+
+        for kind in WRITES {
+            let not_saved = FakeServer::start(|_| {
+                (
+                    503,
+                    json!({ "problem": "Not saved. The clinic's server can't be reached." })
+                        .to_string(),
+                )
+            });
+            let sync = signed_in(&[&not_saved.url], Some(&["Clinician"]));
+            assert_eq!(
+                ask(&sync, Role::Clinician, kind).await,
+                Err(Failed::Unknown {
+                    words: "Not saved. The clinic's server can't be reached.".to_owned()
+                }),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// A write that isn't confirmed is sent once: not again to the same server nor to the next. A read passes over a
+    /// server that can't answer to the next.
+    #[tokio::test]
+    async fn a_write_that_isnt_confirmed_is_not_sent_again() {
+        let next = FakeServer::start(|_| (200, "{}".to_owned()));
+        for status in [503, HANG_UP] {
+            let first = FakeServer::start(move |_| (status, "{}".to_owned()));
+            let sync = signed_in(&[&first.url, &next.url], Some(&["Clinician"]));
+            for kind in WRITES {
+                let write = ask(&sync, Role::Clinician, kind).await;
+                assert!(
+                    matches!(write, Err(Failed::Unknown { .. })),
+                    "{status} {kind:?}: {write:?}"
+                );
+            }
+            assert_eq!(first.requests().len(), WRITES.len(), "{status}: each once");
+        }
+        assert!(next.requests().is_empty(), "never to the next server");
+
+        let down = FakeServer::start(|_| (503, "{}".to_owned()));
+        let sync = signed_in(&[&down.url, &next.url], Some(&["Clinician"]));
+        assert_eq!(ask(&sync, Role::Clinician, Kind::Get).await, Ok(json!({})));
+        assert_eq!(
+            (down.requests().len(), next.requests().len()),
+            (1, 1),
+            "a read goes on to the next server"
+        );
+    }
+
+    /// An answer that arrives after the window locked, or after the person signed out, gives the page nothing, for a
+    /// read and a write alike (the write was made: there is only nothing to draw). Answered while nothing changed, it
+    /// does. Under the lock, nothing is asked.
+    #[tokio::test]
+    async fn an_answer_after_the_lock_or_a_sign_out_gives_the_page_nothing() {
+        for kind in KINDS {
+            for meanwhile in ["nothing", "the lock", "a sign-out"] {
+                let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
+                let (go, going) = std::sync::mpsc::channel::<()>();
+                let going = Mutex::new(going);
+                let server = FakeServer::start(move |_| {
+                    heard.send(()).unwrap();
+                    going.lock().unwrap().recv().unwrap();
+                    (200, "{}".to_owned())
+                });
+                let app = unlocked_app(signed_in(&[&server.url], Some(&["Clinician"])));
+                let meanwhile_happens = async {
+                    hearing.recv().await.unwrap();
+                    match meanwhile {
+                        "the lock" => app.lock().lock_now(Moment::now()),
+                        "a sign-out" => app.sync().unwrap().forget_kept().unwrap(),
+                        _ => {}
+                    }
+                    go.send(()).unwrap();
+                };
+                let (answer, ()) = tokio::join!(
+                    answered(&app, |sync| ask(sync, Role::Clinician, kind)),
+                    meanwhile_happens
+                );
+
+                assert_eq!(server.requests().len(), 1, "{kind:?} {meanwhile}: asked");
+                let expected = match meanwhile {
+                    "nothing" => Ok(json!({})),
+                    "the lock" => Err(Failed::Stopped {
+                        words: "Locked.".to_owned(),
+                    }),
+                    _ => Err(Failed::Stopped {
+                        words: SIGNED_OUT.to_owned(),
+                    }),
+                };
+                assert_eq!(answer, expected, "{kind:?} {meanwhile}");
+
+                // Still locked, the next is never asked.
+                if meanwhile == "the lock" {
+                    let unsent = answered(&app, |sync| ask(sync, Role::Clinician, kind)).await;
+                    assert_eq!(unsent, expected, "{kind:?}: refused under the lock");
+                    assert_eq!(server.requests().len(), 1, "{kind:?}: nothing more sent");
+                }
+            }
+        }
+    }
+}

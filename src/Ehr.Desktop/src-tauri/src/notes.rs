@@ -1193,9 +1193,7 @@ mod tests {
 
     use super::*;
     use crate::asking::NOT_CLINICIAN;
-    use crate::test_support::{
-        ACCOUNT, FakeServer, HANG_UP, REVOKED_STATUS, clinician, nothing_there, signed_in,
-    };
+    use crate::test_support::{ACCOUNT, FakeServer, HANG_UP, clinician, signed_in};
 
     const PATIENT: &str = "018f0000-0000-7000-8000-0000000000d1";
     const NOTE: &str = "018f0000-0000-7000-8000-0000000000e1";
@@ -1777,13 +1775,12 @@ mod tests {
         );
     }
 
-    /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in
-    /// takes over: nothing reaches the network.
+    /// This screen's requests go through asking.rs as Role::Clinician: an administrator's session is refused, with
+    /// nothing sent.
     #[tokio::test]
     async fn only_a_clinicians_session_is_sent() {
         let server = FakeServer::start(the_api);
         let admin = signed_in(&[&server.url], Some(&["Admin"]));
-        let signed_out = signed_in(&[&server.url], None);
         let refused = Failed::Refused {
             words: NOT_CLINICIAN.to_owned(),
             fields: BTreeMap::new(),
@@ -1799,162 +1796,6 @@ mod tests {
                 .unwrap_err(),
             refused
         );
-        assert_eq!(
-            note(&signed_out, uuid(PATIENT), uuid(NOTE), false)
-                .await
-                .unwrap_err(),
-            Failed::Stopped {
-                words: "Sign in to load the note.".to_owned()
-            }
-        );
         assert!(server.requests().is_empty(), "nothing sent");
-    }
-
-    /// Each failure kind reaches the page as its own kind: no server, an unconfirmed write (a 5xx or a hang-up, never
-    /// sent again), the chart's refusal and a refusal in the page's words, a form's field messages by field, the
-    /// sign-in's end, and anything else.
-    #[tokio::test]
-    async fn each_failure_reaches_the_page_as_its_kind() {
-        let (patient, note_id, draft_id) = (uuid(PATIENT), uuid(NOTE), uuid(DRAFT));
-        let address = nothing_there();
-        let Failed::Unreachable { words } = list(&clinician(&[&address]), patient, false)
-            .await
-            .unwrap_err()
-        else {
-            panic!("reached");
-        };
-        assert_eq!(words, "Offline.");
-
-        let not_saved = FakeServer::start(|_| {
-            (
-                503,
-                json!({ "problem": "Not saved. The clinic's server can't be reached." })
-                    .to_string(),
-            )
-        });
-        assert_eq!(
-            sign(
-                &clinician(&[&not_saved.url]),
-                patient,
-                draft_id,
-                2,
-                true,
-                false
-            )
-            .await
-            .unwrap_err(),
-            Failed::Unknown {
-                words: "Not saved. The clinic's server can't be reached.".to_owned()
-            }
-        );
-        assert_eq!(not_saved.requests().len(), 1, "sent once");
-        let hangs_up = FakeServer::start(|_| (HANG_UP, String::new()));
-        let Failed::Unknown { .. } = discard(&clinician(&[&hangs_up.url]), patient, draft_id, 2)
-            .await
-            .unwrap_err()
-        else {
-            panic!("confirmed");
-        };
-        assert_eq!(hangs_up.requests().len(), 1, "sent once");
-
-        let refuses = FakeServer::start(|request| {
-            if request.0.ends_with("/addenda") {
-                (
-                    400,
-                    json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "text": ["Addendum is required."] } })
-                    .to_string(),
-                )
-            } else if request.0.ends_with("/sensitivity") {
-                (
-                    409,
-                    json!({ "problem": "Already marked sensitive." }).to_string(),
-                )
-            } else if request.0.ends_with("/summaries") {
-                (
-                    403,
-                    json!({ "problem": "To write a visit summary, add this patient to My patients." })
-                        .to_string(),
-                )
-            } else if request.0.contains("/drafts/") {
-                (
-                    404,
-                    json!({ "problem": "This draft isn't available. Check that the patient is in My patients and the draft is yours." })
-                        .to_string(),
-                )
-            } else if request.0.starts_with("GET") && request.0.contains(&format!("/notes/{NOTE}"))
-            {
-                (429, "{}".to_owned())
-            } else {
-                (
-                    403,
-                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
-                        .to_string(),
-                )
-            }
-        });
-        let sync = clinician(&[&refuses.url]);
-        let refused = |words: &str| Failed::Refused {
-            words: words.to_owned(),
-            fields: BTreeMap::new(),
-        };
-        assert_eq!(
-            add_addendum(&sync, patient, note_id, " ", false)
-                .await
-                .unwrap_err(),
-            Failed::Refused {
-                words: "Addendum is required.".to_owned(),
-                fields: BTreeMap::from([(
-                    "text".to_owned(),
-                    vec!["Addendum is required.".to_owned()]
-                )]),
-            }
-        );
-        assert_eq!(
-            change_sensitivity(&sync, patient, note_id, true, "Why.", None, None)
-                .await
-                .unwrap_err(),
-            refused("Already marked sensitive.")
-        );
-        assert_eq!(
-            release_summary(&sync, patient, note_id, ("a", "b", "c"), false)
-                .await
-                .unwrap_err(),
-            refused("To write a visit summary, add this patient to My patients.")
-        );
-        assert_eq!(
-            draft(&sync, patient, draft_id).await.unwrap_err(),
-            refused(
-                "This draft isn't available. Check that the patient is in My patients and the draft is yours."
-            )
-        );
-        assert_eq!(
-            list(&sync, patient, false).await.unwrap_err(),
-            refused("Not one of your patients.")
-        );
-        assert_eq!(
-            withdraw_summary(&sync, patient, note_id, uuid(OTHER), "Why.")
-                .await
-                .unwrap_err(),
-            refused("Not one of your patients.")
-        );
-        assert_eq!(
-            note(&sync, patient, note_id, false).await.unwrap_err(),
-            Failed::Problem {
-                words: "Try again.".to_owned()
-            }
-        );
-
-        let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
-        let sync = clinician(&[&revoked.url]);
-        assert!(matches!(
-            list(&sync, patient, false).await.unwrap_err(),
-            Failed::Stopped { .. }
-        ));
-        assert_eq!(
-            sync.take_ending(),
-            Some(crate::sync::Ending::Revoked),
-            "handed on"
-        );
     }
 }
