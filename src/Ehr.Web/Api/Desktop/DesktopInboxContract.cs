@@ -29,6 +29,9 @@ public sealed record ClinicianInboxItem(
 public sealed record InboxOpens(
     string Target, Guid PatientId, Guid Source, string Words, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Fragment);
 
+// "Mark done" done: the item marked.
+public sealed record InboxItemDone(Guid Id);
+
 // A patient's conversations, as the chart's Messages section lists them: the latest few, latest first. MayWrite: the
 // chart offers "New message" (the patient on the clinician's panel and the clinic's server reachable). The patient by
 // name ("Family, Given") and MRN, for the screen's heading.

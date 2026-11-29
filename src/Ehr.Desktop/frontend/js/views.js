@@ -28,7 +28,7 @@
 // views.js or main.js; it asks for a redraw with refresh() from state.js.
 
 import { auditView } from './admin/audit.js';
-import { inboxView } from './admin/inbox.js';
+import { inboxView } from './inbox/view.js';
 import { staffView } from './admin/staff.js';
 import { chartsView } from './charts/view.js';
 import { byId } from './dom.js';
