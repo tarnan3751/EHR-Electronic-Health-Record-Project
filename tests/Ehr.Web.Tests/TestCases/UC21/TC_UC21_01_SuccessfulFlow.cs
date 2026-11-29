@@ -64,7 +64,7 @@ public class TC_UC21_01_SuccessfulFlow(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(reads + 1, await apps.AuditEventsAsync(AuditActions.Read, clinician.Id, patient.Patient));
         Assert.Contains($"Asked for {Lisinopril}", words);
         Assert.Contains($"On the chart now {Lisinopril}, 1 tablet by mouth daily · Active", words);
-        Assert.Contains("Synthetic Renewal", words);
+        Assert.Contains("Renewal, Synthetic, ", words);
         Assert.Contains("Synthetic: I have three days left.", words);
         Assert.Contains($"href=\"{ApprovePath(patient.Patient, request).Replace("&", "&amp;", StringComparison.Ordinal)}\"", review);
 

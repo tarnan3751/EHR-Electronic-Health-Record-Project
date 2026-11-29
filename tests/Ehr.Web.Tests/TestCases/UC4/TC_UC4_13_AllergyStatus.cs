@@ -47,7 +47,7 @@ public class TC_UC4_13_AllergyStatus(WebApps apps) : IClassFixture<WebApps>
         var desktop = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         async Task<string> OfflineAsync()
         {
-            using var response = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", desktop);
+            using var response = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", desktop);
             return await response.Content.ReadAsStringAsync(Cancel);
         }
 

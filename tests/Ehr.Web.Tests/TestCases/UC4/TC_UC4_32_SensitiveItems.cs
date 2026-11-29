@@ -88,7 +88,7 @@ public class TC_UC4_32_SensitiveItems(WebApps apps) : IClassFixture<WebApps>
         Assert.Contains("Always sensitive for this code.", Words(form));
         Assert.Equal(views + 3, await SensitiveViewsAsync());
 
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", await apps.DesktopSignInAsync(apps.OnPrem, clinician));
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", await apps.DesktopSignInAsync(apps.OnPrem, clinician));
         var copy = await offline.Content.ReadAsStringAsync(Cancel);
         Assert.Contains("Essential (primary) hypertension", copy);
         Assert.DoesNotContain("anxiety", copy, StringComparison.OrdinalIgnoreCase);

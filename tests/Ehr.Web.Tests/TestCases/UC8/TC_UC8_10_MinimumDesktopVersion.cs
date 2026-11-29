@@ -5,7 +5,6 @@ using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Testing;
 using Ehr.Web.Api.Desktop;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.Browser;

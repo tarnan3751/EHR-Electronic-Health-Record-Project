@@ -16,6 +16,21 @@ public static class ChangeLog
                 .SingleAsync(cancellationToken),
             CultureInfo.InvariantCulture);
 
+    // The watermark, and in the same statement how far this copy's WAL has got (WalPosition.OfThisCopyAsync): on the
+    // clinic's server, read in the snapshot's transaction once the snapshot is taken (setting the user context is its
+    // first statement), so the position is at or past every commit the snapshot holds, one round trip fewer than reading
+    // it after the reads.
+    public static async Task<(ulong Watermark, string? Position)> WatermarkAndPositionAsync(EhrDbContext db, CancellationToken cancellationToken)
+    {
+        // The columns are named as the model names a property (snake case).
+        var row = await db.Database.SqlQueryRaw<WatermarkRow>(
+                $"SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS watermark, {WalPosition.OfThisCopy} AS wal_position")
+            .SingleAsync(cancellationToken);
+        return (ulong.Parse(row.Watermark, CultureInfo.InvariantCulture), row.WalPosition);
+    }
+
+    sealed record WatermarkRow(string Watermark, string? WalPosition);
+
     // The quick texts that transactions with IDs from `from` up to (not including) `to` inserted or updated, as
     // they are now.
     public static IQueryable<QuickText> QuickTextsChanged(EhrDbContext db, ulong from, ulong to) =>

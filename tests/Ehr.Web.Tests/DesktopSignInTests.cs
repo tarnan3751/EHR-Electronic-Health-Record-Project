@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.PasskeyFlows;
 
 namespace Ehr.Web.Tests;
@@ -514,21 +515,4 @@ public class DesktopSignInTests(WebApps apps) : IClassFixture<WebApps>
         using var pull = await GetAsync(apps.Cloud, Sync, token);
         Assert.Equal(HttpStatusCode.OK, pull.StatusCode);
     }
-
-    static Task<HttpResponseMessage> GetAsync(WebApplicationFactory<Program> app, string path, string token)
-    {
-        var client = CreateClient(app);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client.GetAsync(path, Cancel);
-    }
-
-    internal static Task<HttpResponseMessage> PostAsync(WebApplicationFactory<Program> app, string path, string token)
-    {
-        var client = CreateClient(app);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client.PostAsync(path, null, Cancel);
-    }
-
-    static async Task<string> ProblemAsync(HttpResponseMessage response) =>
-        (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem;
 }

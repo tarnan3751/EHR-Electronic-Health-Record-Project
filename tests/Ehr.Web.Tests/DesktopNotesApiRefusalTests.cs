@@ -1,17 +1,15 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
-using Ehr.Testing;
 using Ehr.Web.Api.Desktop;
 using Ehr.Web.Areas.Clinical.Pages.Patients.Notes;
 using Ehr.Web.CloudAudit;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.NoteAddendumTests;
 
 namespace Ehr.Web.Tests;
@@ -20,7 +18,8 @@ namespace Ehr.Web.Tests;
 // moment, another clinician's draft, another patient's note or draft under this patient's path, emergency access,
 // off-site and with the clinic's server cut off, a recorded visit's draft, a draft whose dictation waits, a retried
 // signature, and sensitivity the pages refuse. Each as the pages answer it, with their words. All data is synthetic.
-public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Notes)]
+public class DesktopNotesApiRefusalTests(WebApps apps)
 {
     static string Notes(Guid patient) => $"/api/desktop/patients/{patient}/notes";
 
@@ -33,10 +32,8 @@ public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
     // A clinician with a patient on their panel, signed in on the web and on the desktop.
     async Task<(StaffAccount Clinician, Session Session, string Token, Guid Patient)> OnPanelAsync(string name, string family)
     {
-        var clinician = await apps.CreateStaffAsync(name, StaffRoles.Clinician);
-        var patient = await apps.InsertPatientAsync("Synthetic", family);
-        await apps.AssignAsync(clinician, patient);
-        return (clinician, await SignInAsync(apps.OnPrem, clinician), await apps.DesktopSignInAsync(apps.OnPrem, clinician), patient);
+        var (clinician, patient, token) = await apps.DesktopPanelPatientAsync(name, family);
+        return (clinician, await SignInAsync(apps.OnPrem, clinician), token, patient);
     }
 
     // A draft saved and reviewed as the editor does it, ready to sign at version 2.
@@ -109,7 +106,7 @@ public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
         await AssertRefusedAsync(await SendAsync(apps.OnPrem, HttpMethod.Get, Draft(patient, draft), token, null), HttpStatusCode.NotFound, Missing);
         await AssertRefusedAsync(await PostAsync(apps.OnPrem, Draft(patient, draft) + "/sign", token, new { version = 2, confirmed = true }), HttpStatusCode.NotFound, Missing);
         await AssertRefusedAsync(await PostAsync(apps.OnPrem, Draft(patient, draft) + "/discard", token, new { version = 2 }), HttpStatusCode.NotFound, Missing);
-        Assert.Empty((await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(patient), token)).Drafts);
+        Assert.Empty((await DesktopHttp.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(patient), token)).Drafts);
         Assert.Equal(["f|f"], await apps.QueryAsync(
             "SELECT concat_ws('|', d.discarded_at IS NOT NULL, EXISTS (SELECT 1 FROM ehr.clinical_notes n WHERE n.draft_id = d.id)) FROM ehr.clinical_drafts d WHERE d.id = @d",
             ("d", draft)));
@@ -188,9 +185,9 @@ public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
         var draft = await ReviewedDraftAsync(session.Client, patient);
         var forwarded = apps.Forwarded.Count;
 
-        var list = await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.Cloud, Notes(patient), token);
-        var view = await DesktopPatientsApiTests.ReadAsync<NoteAnswer>(apps.Cloud, Note(patient, note), token);
-        var shown = await DesktopPatientsApiTests.ReadAsync<DraftAnswer>(apps.Cloud, Draft(patient, draft), token);
+        var list = await DesktopHttp.ReadAsync<NotesAnswer>(apps.Cloud, Notes(patient), token);
+        var view = await DesktopHttp.ReadAsync<NoteAnswer>(apps.Cloud, Note(patient, note), token);
+        var shown = await DesktopHttp.ReadAsync<DraftAnswer>(apps.Cloud, Draft(patient, draft), token);
         await apps.ShipCloudAuditAsync();
         Assert.Equal([AuditSources.Cloud, AuditSources.Cloud, AuditSources.Cloud], new[] { list.Copy.Site, view.Copy.Site, shown.Copy.Site });
         Assert.DoesNotContain(apps.Forwarded.Skip(forwarded), request => request.Contains("/notes", StringComparison.Ordinal));
@@ -222,8 +219,8 @@ public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
         var patient = d.Listening.Patient;
         var token = await apps.DesktopTokenAsync();
 
-        var away = await DesktopPatientsApiTests.ReadAsync<DraftAnswer>(apps.Cloud, Draft(patient, d.Draft), token);
-        var here = await DesktopPatientsApiTests.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(patient, d.Draft), token);
+        var away = await DesktopHttp.ReadAsync<DraftAnswer>(apps.Cloud, Draft(patient, d.Draft), token);
+        var here = await DesktopHttp.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(patient, d.Draft), token);
         Assert.Equal((true, false), (away.DiscardAtTheClinic, here.DiscardAtTheClinic));
 
         await AssertFieldAsync(await PostAsync(apps.Cloud, Draft(patient, d.Draft) + "/discard", token, new { version = here.Version }), "draft", "Discard this draft at the clinic.");
@@ -240,7 +237,7 @@ public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
         var dictated = await DictationProposalTests.DictateAsync(apps);
         var token = await apps.DesktopTokenAsync();
 
-        var draft = await DesktopPatientsApiTests.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(dictated.Patient, dictated.Draft), token);
+        var draft = await DesktopHttp.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(dictated.Patient, dictated.Draft), token);
         Assert.NotEmpty(draft.SigningProblems);
 
         using var refused = await PostAsync(apps.OnPrem, Draft(dictated.Patient, dictated.Draft) + "/sign", token, new { version = draft.Version, confirmed = true });
@@ -263,7 +260,7 @@ public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
             HttpStatusCode.Conflict, "This note is already signed, as sensitive.");
 
         var before = await apps.AuditEventsAsync(AuditActions.ReadSensitive, actorId: clinician.Id, patientId: patient);
-        var view = await DesktopPatientsApiTests.ReadAsync<NoteAnswer>(apps.OnPrem, Note(patient, note), token);
+        var view = await DesktopHttp.ReadAsync<NoteAnswer>(apps.OnPrem, Note(patient, note), token);
         Assert.True(view.Note.Sensitive);
         Assert.Equal(before + 1, await apps.AuditEventsAsync(AuditActions.ReadSensitive, actorId: clinician.Id, patientId: patient));
     }
@@ -292,36 +289,4 @@ public class DesktopNotesApiRefusalTests(WebApps apps) : IClassFixture<WebApps>
     Task<List<string>> WritesAsync(Guid actor) => apps.QueryAsync(
         "SELECT action || ' ' || coalesce(table_name, '-') FROM ehr.audit_events WHERE actor_id = @a AND NOT action = ANY(@reads) ORDER BY 1",
         ("a", actor), ("reads", AuditActions.Reads));
-
-    static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string problem)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == status, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            Assert.Equal(problem, (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem);
-        }
-    }
-
-    static async Task AssertFieldAsync(HttpResponseMessage response, string field, string problem)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            var errors = (await response.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors");
-            Assert.Equal([problem], errors.GetProperty(field).EnumerateArray().Select(e => e.GetString()));
-        }
-    }
-
-    static Task<HttpResponseMessage> PostAsync(WebApplicationFactory<Program> app, string path, string token, object? body) =>
-        SendAsync(app, HttpMethod.Post, path, token, body);
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
 }

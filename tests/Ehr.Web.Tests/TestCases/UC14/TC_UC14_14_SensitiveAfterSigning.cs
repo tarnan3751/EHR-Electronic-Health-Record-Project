@@ -101,7 +101,7 @@ public class TC_UC14_14_SensitiveAfterSigning(WebApps apps) : IClassFixture<WebA
             SELECT bool_and(e.occurred_at < n.sensitive_changed_at)::text FROM ehr.audit_events e JOIN ehr.clinical_notes n ON n.id = e.row_id
             WHERE e.patient_id = @patient AND e.action = 'read' AND e.table_name = 'clinical_notes' AND e.actor_id = '{second.Id}' HAVING count(*) = 1
             """, patient));
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var copy = await offline.Content.ReadAsStringAsync(Cancel);
         Assert.DoesNotContain("cough for two days", copy);
         Assert.Contains("\"sensitiveNotKept\":1", copy);

@@ -1,4 +1,3 @@
-using Ehr.Data.Patients;
 using Ehr.Domain.Forms;
 using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;

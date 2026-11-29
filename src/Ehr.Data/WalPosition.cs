@@ -20,8 +20,9 @@ public static class WalPosition
     // while it has replayed nothing). The CASE, not coalesce: pg_current_wal_insert_lsn() raises on a standby, and
     // pg_last_wal_replay_lsn() still answers, stale, on a standby promoted to primary. It touches no table. Every role
     // may call these functions (PUBLIC, as PostgreSQL ships them; Ehr.Security.Tests checks it for the app's roles).
-    public const string OfThisCopySql =
-        "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_insert_lsn() END)::text AS \"Value\"";
+    public const string OfThisCopy = "(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_insert_lsn() END)::text";
+
+    public const string OfThisCopySql = $"SELECT {OfThisCopy} AS \"Value\"";
 
     public static Task<string?> OfThisCopyAsync(EhrDbContext db, CancellationToken cancellationToken) =>
         db.Database.SqlQueryRaw<string?>(OfThisCopySql).SingleAsync(cancellationToken);
