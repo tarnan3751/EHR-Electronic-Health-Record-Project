@@ -89,7 +89,7 @@ else
                 {
                     <tr class="@(e.Action == AuditActions.BreakGlass && !(e.RowId is { } reviewed && Model.Reviews.ContainsKey(reviewed)) ? "sc-table__flagged" : null)">
                         <td class="sc-table__mono">@e.OccurredAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
-                        <td>@(e.ActorId is { } actor ? Model.Log.Actors.GetValueOrDefault(actor, actor.ToString()) : e.Source == AuditSources.Lab ? "Lab" : "System")</td>
+                        <td>@Model.Log.ActorOf(e)</td>
                         @* An emergency access: "Review" until reviewed, then "Reviewed" and, when so, "Not appropriate"; either way the
                            way to its review (step 18). *@
                         <td>@AuditModel.ActionName(e.Action)@if (e.Action == AuditActions.BreakGlass && e.RowId is { } access)

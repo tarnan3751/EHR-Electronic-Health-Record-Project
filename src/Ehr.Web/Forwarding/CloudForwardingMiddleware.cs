@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using Ehr.Data;
 using Ehr.Web.Api.Audit;
+using Ehr.Web.Api.Desktop;
 using Ehr.Web.Api.Dictation;
 using Ehr.Web.Api.Lab;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -75,9 +76,14 @@ public sealed class CloudForwardingMiddleware(
                     var entered = shown is null ? [] : await EnteredAsync(context.Request, shown);
                     await context.Response.WriteAsync(NotSavedPage(context.Request.Path, entered), CancellationToken.None);
                 }
+                else if (context.Request.Path.StartsWithSegments(DesktopAdminApi.Path))
+                {
+                    // The desktop app's administration reads its refusals as a Refusal, in the same words.
+                    await context.Response.WriteAsJsonAsync(new Refusal(NotSaved), CancellationToken.None);
+                }
                 else
                 {
-                    await context.Response.WriteAsync("Not saved. The clinic's server can't be reached.", CancellationToken.None);
+                    await context.Response.WriteAsync(NotSaved, CancellationToken.None);
                 }
             }
 
@@ -128,6 +134,9 @@ public sealed class CloudForwardingMiddleware(
 
         return error;
     }
+
+    // What an API that can't be forwarded is answered.
+    const string NotSaved = "Not saved. The clinic's server can't be reached.";
 
     // The largest form body kept in memory to show again: several times a note at its longest (three sections of 16,000
     // characters, form-encoded).

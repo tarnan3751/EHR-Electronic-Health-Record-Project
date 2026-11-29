@@ -1,4 +1,4 @@
-# FHIR API and lab interface
+# FHIR API, lab interface and desktop administration
 
 ## FHIR API
 
@@ -35,6 +35,28 @@ A lab's system is handed the lab orders waiting for results and files their resu
 - **Key:** the migration job stores the SHA-256 of `EHR_LAB_KEY`, which must be the on-prem app's `Ehr:Lab:Key`; without it no hash is stored and nothing gets in. To change it, change both, run the migration job again and restart the on-prem app; calls in between are refused and a lab tries again.
 - **The results page** of an order still waiting says "Lab connected:" when a key is stored; entering results by hand stays, for when the lab can't send them.
 - **Orders signed, nothing handed over:** the hand-over stops short of the oldest transaction still running on the database server that has written something, so one session left open in a transaction holds back every lab order signed after its first write, with no error anywhere, until it ends; then the lab is handed them all. A session of the apps' roles, `ehr_app` or `ehr_read`, left idle in a transaction is ended after a minute (`idle_in_transaction_session_timeout`, `db/policies/00-roles.sql`), its transaction rolled back, so it holds the hand-over back for a minute at most; one of another role (the superuser's, `ehr_owner`'s), or a long statement still running, holds it back until it ends. On the primary, `select pid, usename, application_name, state, xact_start from pg_stat_activity where backend_xid is not null order by age(backend_xid) desc` shows it first.
+
+## Desktop API: administration
+
+What the web's admin pages offer an administrator, as JSON, for the desktop app to draw as its own screens (`src/Ehr.Web/Api/Desktop/DesktopAdminApi.cs`, its JSON in `DesktopAdminContract.cs`). No desktop screen uses it yet. Every route takes an administrator's desktop session token, `Authorization: Bearer <token>` from `/api/desktop/sign-in` (the `DesktopAdmin` policy, on the whole group): a clinician's token gets a 403; no token, a bad one, a staff cookie (an administrator's included) or a portal cookie a 401, never a redirect; a token whose sign-in ended or was revoked a 401 saying so (`Ehr-Sign-In`); a build older than `Ehr:Desktop:MinimumVersion` a 426.
+
+| Request | What it does, as its page does |
+|---|---|
+| `GET /api/desktop/admin/staff` | The staff page's list: each account's name, email, roles, the page's status, whether it is disabled or locked out, set up, has an authenticator, and is the caller's own |
+| `POST /api/desktop/admin/staff` | A new account, `{"email", "displayName", "clinician", "admin"}`: its one-time setup link, shown once |
+| `POST /api/desktop/admin/staff/{id}/disable`, `/enable` | Disable or enable another account |
+| `POST /api/desktop/admin/staff/{id}/setup-link` | A new setup link for another account, for a forgotten password; its old password stops working |
+| `POST /api/desktop/admin/staff/{id}/reset-authenticator` | Another account enrolls its authenticator again; its passkeys are removed |
+| `GET /api/desktop/admin/staff/{id}/desktop-sign-ins` | How many of the account's desktop sign-ins haven't ended, and what revoking them loses |
+| `POST /api/desktop/admin/staff/{id}/desktop-sign-ins/revoke` | Revoke them all, the remote wipe; the caller's own account too |
+| `GET /api/desktop/admin/audit` | A page of the audit log, with the audit page's filters (`action`, `part`, `actor`, `patient`, `from`, `to`, `flagged`, `review`) and `before` for the older page; patients by ID, never a value of patient data; each emergency access with its review's outcome |
+| `GET /api/desktop/admin/emergency-access/{id}` | An emergency access to review, as its page shows it |
+| `POST /api/desktop/admin/emergency-access/{id}/review` | Its review, `{"outcome", "note"}`: once, once the access has ended, by an administrator who isn't its clinician |
+| `GET /api/desktop/admin/inbox` | The administrator's inbox as the Inbox page builds it (`done=true` for what was done) |
+
+- **The same rules and words.** Each route calls the service its page calls, with its rules: an administrator acts on no account of their own, a review is held to the page's and the database's rules. A form that breaks a rule is a 400 with the page's words by field (`errors`); a rule that refuses is a 403 or 409 with them (`{"problem"}`); an unknown account or access a 404, but for the staff actions, which say "That account is not one you can change here." as the page does.
+- **Recorded the same.** Each write leaves the audit rows its page's does, by the same administrator, so the audit log reads the same whichever client acted.
+- **Off-site.** The cloud app answers the reads from its copy and forwards the writes to the on-prem app. While it can't reach it, a write is a 503 with `{"problem": "Not saved. The clinic's server can't be reached."}`, and the desktop sign-ins and emergency access reads say why their action can't be done yet (`notNow`), as those pages do.
 
 ## Simulated lab
 

@@ -17,6 +17,8 @@ namespace Ehr.Web.Api.Desktop;
 // The whole group takes the Desktop policy: a clinician's or an administrator's token. The desktop's patient data, the
 // offline charts, drafts and recordings, takes DesktopClinician too: an administrator's token gets a 403 there, as an
 // administrator's cookie is refused at the web's patient pages, and row-level security shows them no patient anyway.
+// The administration under /api/desktop/admin takes DesktopAdmin instead: an administrator's token, what the web's admin
+// pages offer (DesktopAdminApi.cs).
 //
 // Sign-in, POST /api/desktop/sign-in: email, password, the authenticator code and the device's name. 200 with the
 // token, the session's 30-day end, until which the app may open its offline copy (OfflineAccess), the account's display
@@ -50,6 +52,8 @@ public static class DesktopApi
         data.MapPost("/offline-panel", OfflinePanelAsync);
         data.MapDraftSync();
         data.MapOfflineDictation();
+        // What the web's admin pages offer, an administrator's only (DesktopAdminApi).
+        desktop.MapDesktopAdmin();
         return endpoints;
     }
 
