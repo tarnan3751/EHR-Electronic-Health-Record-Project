@@ -82,13 +82,15 @@ function openPatient(item, then = null) {
   if (then) openChartAction(then.id, then.params);
 }
 
-// The chart's screen each kind opens, with what it takes: a conversation (messages.js) and a refill request (the orders'
-// "refill-request"). Where the screen's area isn't in this build, openChartAction finds no action and the chart stays.
-// "results", "note" and "form-answers" open the chart alone: no area's action takes an order's, a note's or a form's
-// answers' ID yet.
+// The chart's screen each kind opens, with what it takes: a conversation (messages.js), a refill request (the orders'
+// "refill-request"), an order's results (the orders' "orders"), a note (the notes' "notes") and a pre-visit form's
+// answers ("forms"). Where the screen's area isn't in this build, openChartAction finds no action and the chart stays.
 const screens = {
   conversation: (source) => ({ id: 'messages', params: { thread: source, fromInbox: true } }),
   refill: (source) => ({ id: 'refill-request', params: { request: source } }),
+  results: (source) => ({ id: 'orders', params: { results: source } }),
+  note: (source) => ({ id: 'notes', params: { note: source } }),
+  'form-answers': (source) => ({ id: 'forms', params: { response: source } }),
 };
 
 function opens(item) {
