@@ -8,14 +8,14 @@
 //! Signing in and out are here too. The session a sign-in returns is kept in the credential store (key.rs), so it
 //! outlasts the app. Every sync request carries its token: signed out, a round sends nothing, and a server that
 //! refuses the token (401) ends the session here too, unless it says the sign-in's 12 hours are over ("Ehr-Sign-In:
-//! ended", the expansion plan's step 19a): then the session and its offline copy are kept, and nothing more is sent
+//! ended"): then the session and its offline copy are kept, and nothing more is sent
 //! until a full sign-in. An ended session opens nothing, but its token is kept, not forgotten, until the person signs
-//! out here or signs in again (step 20's final review): a round then only presents it, every 5 minutes (main.rs), and
+//! out here or signs in again: a round then only presents it, every 5 minutes (main.rs), and
 //! applies nothing, so that an administrator who revokes it afterwards, after disabling the account, say, still
 //! reaches this computer. Either way main.rs hears of it (take_ending) and locks the window. A 401 that says an
-//! administrator revoked the sign-in ("Ehr-Sign-In: revoked", step 20) keeps the session too, and main.rs deletes
+//! administrator revoked the sign-in ("Ehr-Sign-In: revoked") keeps the session too, and main.rs deletes
 //! everything the app keeps here, the session last (wipe.rs): nothing else ever leads there. Every request says the
-//! app's version (Ehr-Desktop-Version); a server that refuses it as too old (426, step 20's minimum version) is a
+//! app's version (Ehr-Desktop-Version); a server that refuses it as too old (426) is a
 //! problem like any other here, said in its words, and main.rs checks for the update at once. So is the lock's check of
 //! the password at the server (unlock), and the lock's full sign-in (sign_in_answer), which say when no server could
 //! answer, so the lock can check the password on this computer instead.
@@ -40,7 +40,7 @@ pub mod request;
 /// The servers this build was made for, in the order they're tried, separated by commas: EHR_BUILD_SERVERS as it was
 /// when the app was compiled, or without it the local server stack's, the on-prem app on the clinic network, then the
 /// cloud app over the internet. A release build uses these and nothing else, so it can't be started pointing at someone
-/// else's server (the expansion plan's step 20); a development build takes EHR_SYNC_SERVERS in their place. HTTPS only
+/// else's server; a development build takes EHR_SYNC_SERVERS in their place. HTTPS only
 /// in a release build. A sign-in is tied to the servers it was made with (main.rs): started with others, the app
 /// forgets it before anything is sent.
 const BUILT_IN_SERVERS: &str = match option_env!("EHR_BUILD_SERVERS") {
@@ -187,7 +187,7 @@ impl Sync {
                 .map_err(|_| format!("{version} isn't a version"))?,
         );
         // Only the servers named answer: a redirect to another host is an answer from that host, which could carry the
-        // remote wipe's marker (step 20's final review), so none is followed.
+        // remote wipe's marker, so none is followed.
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .default_headers(headers)
@@ -287,8 +287,6 @@ impl Sync {
         self.session().as_ref().is_some_and(Session::is_admin)
     }
 
-    /// Whether the session kept now is still the one `token` is from, and not ended: an answer to a request made with
-    /// it belongs to the person signed in now.
     /// The chart held under emergency access, and the open wanted (patients.rs).
     pub(crate) fn emergency(&self) -> MutexGuard<'_, crate::patients::Emergency> {
         self.emergency
@@ -296,6 +294,8 @@ impl Sync {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the session kept now is still the one `token` is from, and not ended: an answer to a request made with
+    /// it belongs to the person signed in now.
     pub fn still_signed_in_with(&self, token: &str) -> bool {
         self.session()
             .as_ref()
@@ -965,8 +965,7 @@ impl Sync {
 
     /// What a 401 that refused `token` leads to, the one way for every request that hears one: the remote wipe's marker
     /// is told to main.rs, the session kept until everything else here is deleted (main.rs, wipe.rs); the 12-hour
-    /// marker keeps the session for a full sign-in; anything else ends it, its token kept for a revocation to reach
-    /// (step 20's final review).
+    /// marker keeps the session for a full sign-in; anything else ends it, its token kept for a revocation to reach.
     ///
     /// The 12-hour marker, like a plain 401, says nothing of a sign-in that has replaced `token` since it was sent: a
     /// request still on its way when the same person signed in again would otherwise lock the fresh sign-in. The
@@ -1431,8 +1430,8 @@ pub(crate) mod tests {
         assert_eq!(store::lock(&store).pending(10).unwrap().len(), 1);
     }
 
-    /// The server answers 401 when the session has expired or ended, or the account is locked out. Since step 20's final
-    /// review the session is ended here, not forgotten: it opens nothing, and its token is kept for a later revocation to
+    /// The server answers 401 when the session has expired or ended, or the account is locked out. The session is ended
+    /// here, not forgotten: it opens nothing, and its token is kept for a later revocation to
     /// reach; the next round only presents it, and applies nothing.
     #[tokio::test]
     async fn a_refused_session_is_ended_and_its_token_kept() {
@@ -1586,7 +1585,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Step 20's final review, the defect: an account disabled, or its password or authenticator changed, before an
+    /// An account disabled, or its password or authenticator changed, before an
     /// administrator revokes it. The token is refused plainly first: the session ends here and opens nothing, and its
     /// token is kept. The administrator then revokes it, and the next round, presenting the token, hears so, and the
     /// wipe follows (main.rs). Nothing is ever forgotten in between.
@@ -1622,7 +1621,7 @@ pub(crate) mod tests {
         assert!(saved(&credentials).is_some(), "kept until the wipe ends");
     }
 
-    /// Step 20's final review: an ended session is forgotten when the person signs out here, or replaced by a new full
+    /// An ended session is forgotten when the person signs out here, or replaced by a new full
     /// sign-in; a sign-out the server answers with the remote wipe's marker is told to main.rs, which wipes, the session
     /// kept until then.
     #[tokio::test]
@@ -1677,7 +1676,7 @@ pub(crate) mod tests {
         assert_eq!(failing.requests().len(), 1);
     }
 
-    /// Step 20's final review: a redirect is an answer from another host, and is never followed, so the remote wipe's
+    /// A redirect is an answer from another host, and is never followed, so the remote wipe's
     /// marker can come only from the servers named.
     #[tokio::test]
     async fn a_redirect_to_another_host_is_never_followed() {
@@ -2033,7 +2032,7 @@ pub(crate) mod tests {
         ));
     }
 
-    /// The final review of step 19a: a server named over plain HTTP is refused in a release build, which is how
+    /// A server named over plain HTTP is refused in a release build, which is how
     /// from_environment reads the list there, so nothing on this computer can stand in for a server unauthenticated.
     #[test]
     fn a_release_build_takes_https_servers_only() {
@@ -2060,7 +2059,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// The expansion plan's step 20: a release build uses the servers it was built for whatever EHR_SYNC_SERVERS says, so
+    /// A release build uses the servers it was built for whatever EHR_SYNC_SERVERS says, so
     /// nobody can start it pointing at a server of theirs; a development build takes the variable when it's set.
     #[test]
     fn a_release_build_uses_only_its_built_in_servers() {

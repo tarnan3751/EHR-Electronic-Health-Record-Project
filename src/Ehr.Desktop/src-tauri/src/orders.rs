@@ -1,13 +1,7 @@
-//! The clinician's orders, results and refill requests (frontend/js/orders/): one command per request of the server's
-//! orders API (src/Ehr.Web/Api/Desktop/DesktopOrdersApi.cs, its JSON in DesktopOrdersContract.cs, camelCase on the
-//! wire), each asked for by the person on a screen, never by the background round (sync.rs). The server decides
-//! everything: who may open the chart and order, every check of an order, the duplicates and safety warnings and their
-//! words, the results' flags and ranges, and what is recorded. The commands only check the lock and that the session is
-//! a clinician's, before they ask and again when the answer arrives (asking.rs).
-//!
-//! Nothing of this is stored on this computer: each screen asks the server whenever it's shown, so with no server a
-//! screen says it needs one. A write is sent once (Sync::post) and never again from here; when it isn't confirmed, the
-//! screen reloads so the person sees whether it was applied. The answers go to the page as the server gave them.
+//! Orders, results and refill requests (frontend/js/orders/): one command per request of DesktopOrdersApi.cs (its JSON
+//! in DesktopOrdersContract.cs), each made as asking.rs says. The server decides every check, warning, flag and range,
+//! and the answers go to the page as it gave them. Nothing is kept on this computer: with no server, a screen says it
+//! needs one.
 
 use std::collections::BTreeMap;
 
@@ -75,9 +69,6 @@ struct Seen<'a> {
 struct Message<'a> {
     message: &'a str,
 }
-
-// The requests, on the sync client: each refused without a request for a session that isn't a clinician's, and
-// answered only to the session that asked (asking.rs).
 
 async fn get(sync: &Sync, doing: &str, path: &str) -> Result<Value, Failed> {
     asking::get(sync, Role::Clinician, doing, path).await
@@ -186,9 +177,6 @@ async fn decline(
     let path = patient_path(patient, &format!("/refills/{request}/decline"));
     post(sync, "decline the request", &path, &Message { message }).await
 }
-
-// The commands. Each checks the lock before its request and again when the answer arrives, and afterwards hands a
-// sign-in the server ended to the lock, and an update the server asked for to the update check (asking.rs).
 
 #[tauri::command]
 pub async fn orders_list(

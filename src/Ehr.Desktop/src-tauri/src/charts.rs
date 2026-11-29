@@ -1,7 +1,6 @@
 //! Chart snapshots downloaded for one clinician, stored in the same encrypted
 //! database as their drafts, and when they were downloaded, which the app shows
-//! beside them: only "Download my charts" refreshes them (the expansion plan's
-//! step 19a).
+//! beside them: only "Download my charts" refreshes them.
 //!
 //! The Patients view (the app's patients.rs) keeps here too what the patients
 //! API answered: the clinician's panel list, whole, and each chart the person
@@ -182,12 +181,11 @@ pub struct Vital {
 pub struct SignedNote {
     pub signed_at: String,
     pub signer: String,
-    /// The note's History as signed or, for a note signed in four sections
-    /// (the expansion plan's step 14), its Subjective and Objective, each
-    /// under its heading: what a build that knows only History shows.
+    /// The note's History as signed or, for a note signed in four sections,
+    /// its Subjective and Objective, each under its heading: what a build that knows only History shows.
     pub history: String,
     /// A note signed in four sections: shown in place of History. Absent
-    /// from notes signed before then, and from copies made before step 14.
+    /// from notes signed before then, and from copies made before four-section notes.
     #[serde(default)]
     pub subjective: Option<String>,
     #[serde(default)]
@@ -681,7 +679,7 @@ pub fn replace_panel_list(
 mod tests {
     use super::*;
 
-    /// The expansion plan's step 19a: downloading a panel records when, with the clinic's time zone its charts came
+    /// Downloading a panel records when, with the clinic's time zone its charts came
     /// with, for that clinician only, and a later download moves it on.
     #[test]
     fn a_download_records_when_it_was_made() {
@@ -902,7 +900,7 @@ mod tests {
         }
     }
 
-    /// The expansion plan's step 10: a chart copy carries signed notes and their addenda, and a copy stored before
+    /// A chart copy carries signed notes and their addenda, and a copy stored before
     /// they were sent (no `notes` at all) still reads, as a chart with none.
     #[test]
     fn a_chart_copy_reads_with_signed_notes_and_without_them() {
@@ -924,7 +922,7 @@ mod tests {
         assert_eq!(again.notes[0].subjective, None);
     }
 
-    /// The expansion plan's step 14: a note signed in four sections carries
+    /// A note signed in four sections carries
     /// Subjective and Objective, which survive storing; and a build from
     /// before them, which knows only History, still reads the copy, with the
     /// two sections under History.
@@ -939,7 +937,7 @@ mod tests {
         assert_eq!(again.notes[0].subjective.as_deref(), Some("S"));
         assert_eq!(again.notes[0].objective.as_deref(), Some("O"));
 
-        // SignedNote as it stood before step 14.
+        // SignedNote as it stood before four-section notes.
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct EarlierNote {

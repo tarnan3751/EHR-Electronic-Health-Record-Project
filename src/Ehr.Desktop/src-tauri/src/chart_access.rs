@@ -1,14 +1,7 @@
-//! The chart's "Patient portal" screens (frontend/js/chart-access/): a patient's pre-visit forms and one form's answers,
-//! the people who can see the record, and the portal enrollment code. One command per request of the server's chart
-//! access routes (src/Ehr.Web/Api/Desktop/DesktopChartAccessApi.cs, its JSON in DesktopChartAccessContract.cs, camelCase
-//! on the wire), each asked for by the person on a screen, never by the background round (sync.rs). The server decides
-//! who may read and change what, behind the chart's gate, and records it; each command checks the lock and that the
-//! session is a clinician's before it asks, and again once the answer is in, only so that the page gets a clean answer.
-//!
-//! Nothing of these screens is stored on this computer: not the forms, their answers, the proxies nor a code. Each
-//! screen asks the server whenever it's shown, so there is no offline version of them: with no server, a screen says
-//! it needs one. A write is sent at most once (Sync::post); one not confirmed is never sent again from here, and the
-//! screen reloads so the person sees whether it was applied.
+//! The chart's "Patient portal" screens (frontend/js/chart-access/): pre-visit forms and their answers, who can see the
+//! record, and the portal enrollment code. One command per request of DesktopChartAccessApi.cs (its JSON in
+//! DesktopChartAccessContract.cs), each made as asking.rs says. Nothing of these is kept on this computer: with no
+//! server, a screen says it needs one.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -229,9 +222,6 @@ pub struct EnrollmentCode {
     pub valid_days: i64,
 }
 
-// The requests, on the sync client, through the native screens' shared helpers (asking.rs): each refused without a
-// request for a session that isn't a clinician's.
-
 async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
     asking::get(sync, Role::Clinician, doing, &format!("{PATIENTS}{path}")).await
 }
@@ -306,9 +296,6 @@ async fn enrollment_code(sync: &Sync, patient: Uuid) -> Result<EnrollmentCode, F
     let path = format!("/{patient}/enrollment-code");
     post(sync, "issue an enrollment code", &path, NO_BODY).await
 }
-
-// The commands: each through asked! (asking.rs), which checks the lock before and after the request, and afterwards
-// hands a sign-in the server ended to the lock, and an update the server asked for to the update check.
 
 #[tauri::command]
 pub async fn chart_forms(

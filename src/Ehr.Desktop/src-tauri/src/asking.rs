@@ -1,17 +1,8 @@
-//! What the native screens' commands share (admin.rs, and each clinician screen's module): how a request a person
-//! asked for on a screen is made and how it can fail, so every screen treats the lock, the sign-in and a write the same
-//! way. The server decides what the person may do, and records it; the checks here only keep the page from being
-//! handed what it shouldn't draw.
-//!
-//! - Only a session with the screen's role is sent (`Role`): signed out, the sign-in takes over; anyone else is refused
-//!   here, without a request.
-//! - A read is `get`; a write is `post`, sent at most once (Sync::post) and never again from here. When a write isn't
-//!   confirmed (`Failed::Unknown`), the screen reloads, so the person sees whether it was applied.
-//! - An answer reaches the page only if the window is still unlocked when it arrives (`answered`) and the session is
-//!   still the one that asked (`for_the_same_session`): after the lock, a sign-out or another sign-in, nothing does.
-//!   For a write, the write happened; there is only nothing to draw.
-//! - A command runs its request through `asked!`, which afterwards hands a sign-in the server ended to the lock and
-//!   an update the server asked for to the update check (App::after_request).
+//! How a native screen's command makes the request a person asked for, shared by admin.rs and each clinician screen's
+//! module: only for a session with the screen's role (`has`), a write sent at most once (Sync::post), and an answer
+//! given to the page only while the window is unlocked (`answered`) and the session is the one that asked
+//! (`for_the_same_session`). The server decides what the person may do, and records it; these checks only keep the
+//! page from being handed what it shouldn't draw.
 
 use std::collections::BTreeMap;
 use std::future::Future;

@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(waiting(&db, owner).unwrap(), 0);
     }
 
-    /// The expansion plan's step 10: a draft signed as a sensitive note is never kept on this device. The server
+    /// A draft signed as a sensitive note is never kept on this device. The server
     /// sends it with no text and marked withheld; the copy here is emptied whatever state it was in (synced, or
     /// holding text not yet sent), stops counting as waiting, and offers nothing to send. A withheld draft this
     /// device never had is not created.

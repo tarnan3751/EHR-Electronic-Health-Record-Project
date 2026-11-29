@@ -1,12 +1,7 @@
-//! The administrator's screens' requests (frontend/js/admin/): one command per request of the server's administration
-//! API (src/Ehr.Web/Api/Desktop/DesktopAdminApi.cs, its JSON in DesktopAdminContract.cs, camelCase on the wire), each
-//! asked for by the person on a screen, never by the background round (sync.rs). The server decides what an
-//! administrator may do, and records it; each command checks the lock and that the session is an administrator's
-//! before it asks, only so that the page gets a clean answer without a request.
-//!
-//! Nothing administrative is stored on this computer: not the staff, the audit log, an emergency access or its review,
-//! nor the inbox. Each screen asks the server whenever it's shown, so there is no offline version of these screens:
-//! with no server, a screen says it needs one.
+//! The administrator's screens (frontend/js/admin/): one command per request of the administration API
+//! (src/Ehr.Web/Api/Desktop/DesktopAdminApi.cs, its JSON in DesktopAdminContract.cs), each made as asking.rs says.
+//! Nothing administrative is kept on this computer (staff, audit log, emergency access, inbox): with no server, a
+//! screen says it needs one.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -218,9 +213,6 @@ pub struct AdminInboxItem {
     pub note: Option<String>,
 }
 
-// The requests, on the sync client: each refused without a request for a session that isn't an administrator's, and
-// answered only to the session that asked (asking.rs).
-
 async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
     asking::get(sync, Role::Admin, doing, &format!("{ADMIN}{path}")).await
 }
@@ -337,9 +329,6 @@ async fn inbox(sync: &Sync, done: bool) -> Result<AdminInbox, Failed> {
     let path = with_query("/inbox", &[("done", flag(done))]);
     get(sync, "load the inbox", &path).await
 }
-
-// The commands. Each checks the lock before its request and again when the answer arrives, and afterwards hands a
-// sign-in the server ended to the lock, and an update the server asked for to the update check (asking.rs).
 
 #[tauri::command]
 pub async fn admin_staff(

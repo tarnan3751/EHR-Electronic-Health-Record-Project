@@ -1,14 +1,7 @@
-//! The schedule's requests (frontend/js/schedule/): one command per request of the server's schedule API
-//! (src/Ehr.Web/Api/Desktop/DesktopScheduleApi.cs, its JSON in DesktopScheduleContract.cs, camelCase on the wire), each
-//! asked for by the person on a screen, never by the background round (sync.rs): a clinician's day, one appointment and
-//! its four changes, and booking. The server decides who may see and change what, and records it, as for the web's
-//! schedule pages; each command checks the lock and that the session is a clinician's before it asks and again when
-//! the answer arrives (asking.rs).
-//!
-//! Nothing of the schedule is stored on this computer: each screen asks the server whenever it's shown, so with no
-//! server it says it needs one. A write is sent at most once (Sync::post); when it isn't confirmed, the screen reloads
-//! so the person sees whether it was applied. Days and times are the clinic's, written by the server: nothing here
-//! works one out from this computer's clock or zone.
+//! The schedule (frontend/js/schedule/): a clinician's day, an appointment and its four changes, and booking; one
+//! command per request of DesktopScheduleApi.cs (its JSON in DesktopScheduleContract.cs), each made as asking.rs says.
+//! Nothing is kept on this computer: with no server, a screen says it needs one. Days and times are the clinic's, as
+//! the server wrote them: nothing here works one out from this computer's clock or zone.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -189,9 +182,6 @@ struct Booking<'a> {
     reason: &'a str,
 }
 
-// The requests, on the sync client: each refused without a request for a session that isn't a clinician's, and
-// answered only to the session that asked (asking.rs).
-
 async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
     asking::get(sync, Role::Clinician, doing, path).await
 }
@@ -287,9 +277,6 @@ async fn book(sync: &Sync, patient: Uuid, booking: Booking<'_>) -> Result<Booked
     )
     .await
 }
-
-// The commands. Each checks the lock before its request and again when the answer arrives, and afterwards hands a
-// sign-in the server ended to the lock, and an update the server asked for to the update check (asking.rs).
 
 #[tauri::command]
 pub async fn schedule_day(

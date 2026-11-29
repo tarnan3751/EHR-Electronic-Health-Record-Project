@@ -96,8 +96,7 @@ pub struct Session {
     pub roles: Option<Vec<String>>,
     /// The server refused the token, without saying an administrator revoked it (the account disabled, its password or
     /// authenticator changed, the 30 days over): the session opens nothing here any more, but the token is kept and
-    /// presented now and then, so that a revocation made afterwards still reaches this computer (the expansion plan's
-    /// step 20, its final review).
+    /// presented now and then, so that a revocation made afterwards still reaches this computer.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ended: bool,
     /// The clinic's time zone, an IANA name, which the window's own times are written in. Older servers and previously

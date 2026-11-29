@@ -2,7 +2,7 @@
 //! background (sync.rs) while a clinician or an administrator is signed in. The page (frontend/) calls the commands
 //! below and redraws on the "changed" event.
 //!
-//! The window locks (the expansion plan's step 19a; ehr_desktop::lock decides when): after 15 idle minutes, at the
+//! The window locks (ehr_desktop::lock decides when): after 15 idle minutes, at the
 //! sign-in's 12-hour end, when the server ends the session, and at every launch with a sign-in kept. The page covers
 //! itself and keeps everything typed (frontend/js/lock.js); here, the chart reads are refused while it's locked, and sync
 //! carries on. It opens with the password, checked by the server when one answers and otherwise against the hash in
@@ -10,7 +10,7 @@
 //! complete one; after the server ended the session, with a full sign-in only.
 //!
 //! When a server the sign-in was made with says an administrator revoked it, the app deletes everything it keeps on
-//! this computer (the expansion plan's step 20, wipe.rs), says so, and refuses everything else until it's quit. It
+//! this computer (wipe.rs), says so, and refuses everything else until it's quit. It
 //! offers updates from the same servers, never over the lock or a recording (updates.rs).
 
 // Release builds on Windows open no console window alongside the app.
@@ -54,7 +54,7 @@ use store::{Conflict, Phrase, Store};
 const SYNC_EVERY: Duration = Duration::from_secs(10);
 /// How often a session the server ended presents its token (sync.rs), only so that a revocation made afterwards still
 /// reaches this computer: one refused request every 5 minutes, which records no audit event and counts towards no
-/// lockout on the server (step 20's final review).
+/// lockout on the server.
 const ENDED_EVERY: Duration = Duration::from_secs(5 * 60);
 
 struct App {
@@ -79,7 +79,7 @@ struct App {
     updates: updates::Updates,
 }
 
-/// Said when the app starts with servers other than the ones the kept sign-in was made with (step 19a's final review).
+/// Said when the app starts with servers other than the ones the kept sign-in was made with.
 const OTHER_SERVERS: &str = "Signed out. The servers changed since you signed in.";
 
 /// What the commands that read the offline charts answer while the window is locked.
@@ -810,7 +810,7 @@ async fn sign_out_in(app: &App) -> Result<(), String> {
 #[tauri::command]
 async fn sign_out(app: State<'_, App>, handle: AppHandle) -> Result<(), String> {
     let signed_out = sign_out_in(&app).await;
-    // A server that says the sign-in was revoked: everything here is deleted instead (step 20's final review).
+    // A server that says the sign-in was revoked: everything here is deleted instead.
     app.take_ending(&handle);
     if app.deleted().is_some() {
         return Ok(());
@@ -1145,9 +1145,8 @@ fn times() -> lock::Times {
 /// build, which has no record of the lock's (ehr_desktop::unlock), is forgotten here: the server ends it at its 12
 /// hours anyway, and the person signs in again. A record with no sign-in goes too. So does a sign-in made with other
 /// servers than the app has now (a build made for others, or EHR_SYNC_SERVERS in a development build), before anything
-/// is sent to them: any server can answer yes to a
-/// password, and only those the sign-in was made with may answer for the lock (step 19a's final review). The second
-/// value says why, when that's the reason.
+/// is sent to them: any server can answer yes to a password, and only those the sign-in was made with may answer for
+/// the lock. The second value says why, when that's the reason.
 fn starting_lock(
     store: &Result<Mutex<Store>, String>,
     sync: &Result<sync::Sync, String>,
@@ -1564,7 +1563,7 @@ mod tests {
         )
     }
 
-    /// Step 19a's final review, the reviewer's case: with the window locked, someone at the computer starts the app again
+    /// With the window locked, someone at the computer starts the app again
     /// with EHR_SYNC_SERVERS naming a server of their own that answers yes to anything. The app forgets the kept sign-in
     /// before anything is sent, says why, and keeps no record that could open the lock; the password, any password, then
     /// goes nowhere, and the stand-in never hears from the app, the token least of all.
@@ -1588,7 +1587,7 @@ mod tests {
         assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing reached it");
     }
 
-    /// Step 19a's final review: started again with the servers the sign-in was made with, the record of them survives the
+    /// Started again with the servers the sign-in was made with, the record of them survives the
     /// restart and the app opens on the lock, for the password, with the sign-in kept.
     #[test]
     fn with_the_servers_it_was_made_with_a_kept_sign_in_starts_locked() {
@@ -1633,7 +1632,7 @@ mod tests {
         );
     }
 
-    /// Step 20's final review: a session the server ended, its token kept for a revocation to reach, starts on the lock
+    /// A session the server ended, its token kept for a revocation to reach, starts on the lock
     /// for a full sign-in only, and opens nothing until then.
     #[test]
     fn a_kept_session_the_server_ended_starts_locked_for_a_full_sign_in() {
@@ -1944,7 +1943,7 @@ mod tests {
         }
     }
 
-    /// Step 20's final review: once everything here was deleted, every command is refused but the page's view and Quit,
+    /// Once everything here was deleted, every command is refused but the page's view and Quit,
     /// a command added later included.
     #[test]
     fn after_deletion_only_the_view_and_quit_are_open() {

@@ -1,14 +1,7 @@
-//! The vital signs and the chart's lists screens' requests (frontend/js/chart-editing/): one command per request of the
-//! server's API for them (src/Ehr.Web/Api/Desktop/DesktopChartEditingApi.cs, its JSON in
-//! DesktopChartEditingContract.cs, camelCase on the wire), each asked for by the clinician on a screen, never by the
-//! background round (sync.rs). The server decides everything: whether the chart is open, what may be written, the rules
-//! and words of each form, and what is recorded. Each command checks the lock and that the session is a clinician's
-//! before it asks and again once the answer is in, as the patients commands do, so an answer that arrives after the lock
-//! or a sign-out gives the page nothing.
-//!
-//! Nothing of these screens is stored on this computer: the answers go to the page, which draws them and forgets them.
-//! With no server, a screen says it needs one; the offline charts (patients.rs) are unchanged. A write is sent once
-//! (`Sync::post`): when it isn't confirmed the screen reloads, so the clinician sees whether it was applied.
+//! The vital signs and the chart's lists (frontend/js/chart-editing/): one command per request of
+//! DesktopChartEditingApi.cs (its JSON in DesktopChartEditingContract.cs), each made as asking.rs says. The server
+//! decides every rule and word of each form. Nothing is kept on this computer, and the offline charts (patients.rs)
+//! are unchanged: with no server, a screen says it needs one.
 
 use std::collections::BTreeMap;
 
@@ -208,9 +201,6 @@ async fn codes(sync: &Sync, kind: &str, typed: &str) -> Result<Value, Failed> {
     let path = with_query("/codes", &[("kind", Some(kind)), ("q", Some(typed))]);
     get(sync, "search the codes", &path).await
 }
-
-// The commands, run by asking.rs's asked!: the lock checked before the request and once the answer is in, then a
-// sign-in the server ended handed to the lock and an update it asked for to the update check.
 
 #[tauri::command]
 pub async fn chart_vitals(

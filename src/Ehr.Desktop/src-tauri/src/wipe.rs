@@ -1,10 +1,10 @@
-//! The remote wipe (the expansion plan's step 20, proposed FR-69). When a server the sign-in was made with refuses its
+//! The remote wipe (proposed FR-69). When a server the sign-in was made with refuses its
 //! token saying an administrator revoked it ("Ehr-Sign-In: revoked", sync.rs; nothing else leads here), main.rs deletes
 //! everything the app keeps on this computer, in this order:
 //!
 //! 1. the local database, closed first, since Windows can't delete an open file, and SQLite's files beside it: the
-//!    offline charts, the panel list and charts the Patients view kept, drafts and recordings, phrases and the outbox, and the lock's record with its hash of the
-//!    password (here);
+//!    offline charts, the panel list and charts the Patients view kept, drafts and recordings, phrases and the outbox,
+//!    and the lock's record with its hash of the password (here);
 //! 2. its key, in the Keychain or Credential Manager (here);
 //! 3. the web view's own data, and the page, which is reloaded, so nothing it showed or held stays in memory (main.rs);
 //! 4. the kept sign-in, last (main.rs).

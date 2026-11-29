@@ -1,16 +1,7 @@
-//! The notes screens' requests (frontend/js/notes/): one command per request of the server's notes API
-//! (src/Ehr.Web/Api/Desktop/DesktopNotesApi.cs, its JSON in DesktopNotesContract.cs, camelCase on the wire), each asked
-//! for by the clinician on a screen, never by the background round (sync.rs). The server decides what the clinician may
-//! do, with the web's rules, and records it; each command checks the lock and that the session is a clinician's before
-//! it asks, and again when the answer arrives (asking.rs), only so that the page gets a clean answer.
-//!
-//! Nothing of these screens is stored on this computer: not the list of notes, a signed note, its addenda or visit
-//! summaries, nor a draft as the server has it. A note is typed in the desktop's own draft editor, whose drafts reach
-//! the server through the draft sync (draft_sync.rs); these screens act on the drafts the server already has. With no
-//! server, a screen says it needs one.
-//!
-//! A write is sent at most once (Sync::post) and never again from here: when it isn't confirmed the screen reloads, so
-//! the clinician sees whether it was applied.
+//! The notes screens (frontend/js/notes/): one command per request of DesktopNotesApi.cs (its JSON in
+//! DesktopNotesContract.cs), each made as asking.rs says. Nothing of these is kept on this computer. A note is typed in
+//! the desktop's own draft editor, whose drafts reach the server through the draft sync (draft_sync.rs); these screens
+//! act on the drafts the server already has. With no server, a screen says it needs one.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -424,9 +415,6 @@ struct NewSummary<'a> {
 struct WithdrawSummary<'a> {
     reason: &'a str,
 }
-
-// The requests, on the sync client: each refused without a request for a session that isn't a clinician's, and
-// answered only to the session that asked (asking.rs).
 
 fn notes_path(patient: Uuid) -> String {
     format!("{PATIENTS}/{patient}/notes")
@@ -884,9 +872,6 @@ async fn send_and_stage(
     }
     unreachable!("the last ask returns")
 }
-
-// The commands, one per request, each through `asked!` (asking.rs): the lock checked before and after, the answer only
-// for the session that asked.
 
 #[tauri::command]
 pub async fn notes_list(

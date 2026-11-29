@@ -6,11 +6,8 @@
 //!
 //! - Every read here is one the person asked for: opening the view, opening a chart, a search, or Refresh (main.rs's
 //!   commands). Never the background round (sync.rs): the server records each read per patient.
-//! - An answer replaces what is kept when the clinic's own copy gave it (`onprem`, authoritative even after a restore),
-//!   or when the cloud's copy gave it at or past the kept copy's write-ahead-log position (charts::replaces);
-//!   otherwise the kept copy, newer, stays, and the person is told. A watermark decides nothing.
-//! - A chart the server refuses goes only when the refusal names a copy that would replace the kept one by the same
-//!   rule: a lagging copy's refusal, or one that names no copy, leaves it for the clinic's server to settle.
+//! - An answer replaces what is kept only as charts::replaces allows; otherwise the newer kept copy stays, and the person
+//!   is told. A refused chart goes only when the refusal names a copy that would replace it by the same rule.
 //! - Search results are never kept: a patient off the panel never enters the store. Offline, a search is a filter over
 //!   the kept panel list.
 //! - What is kept goes through `with_clinician(Some(&token), …)` with the token the request was made with, so a
@@ -936,10 +933,9 @@ pub async fn refresh_chart(
 // its opens), and never reaches the store, nor the offline charts.
 // - It is asked of the server once per open (`emergency_chart`); an answer for an open since closed or replaced is not
 //   held. Nothing here asks again on its own.
-// - It is dropped when the chart closes (`forget_held`), at the lock and at a sign-out (main.rs's lock loop, lock_now,
-//   sign_out and every command refused under the lock), and once the access's end passes by this computer's clock
-//   (`held_chart`, `forget_held_unless`). An answer whose end has already passed by this clock is never held: the page
-//   says the clocks disagree, and asks nothing again until the person does.
+// - It is dropped when the chart closes (`forget_held`), at the lock and a sign-out (main.rs), and once the access's end
+//   passes by this computer's clock (`held_chart`, `forget_held_unless`). An answer already past its end by this clock
+//   is never held: the page says the clocks disagree.
 // - Only a patient refused as not open is asked for this way: a chart on the panel is never requested with
 //   emergencyAccess=true (the page asks plainly first).
 

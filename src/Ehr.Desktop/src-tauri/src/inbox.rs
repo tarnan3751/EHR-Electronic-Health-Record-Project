@@ -1,14 +1,6 @@
-//! The clinician's inbox and a patient's conversations (frontend/js/inbox/): one command per request of the server's
-//! inbox and messages API (src/Ehr.Web/Api/Desktop/DesktopInboxApi.cs, its JSON in DesktopInboxContract.cs, camelCase
-//! on the wire), each asked for by the person on a screen, never by the background round (sync.rs). The server decides
-//! who may read and send what, and records every read and write; each command checks the lock and that the session is
-//! a clinician's before it asks, and again once the answer is in, so that an answer that arrives after the lock or a
-//! sign-out gives the page nothing.
-//!
-//! Nothing of these is stored on this computer: not the inbox, a conversation, nor a message being written. Each screen
-//! asks the server whenever it's shown, so there is no offline version: with no server, a screen says it needs one.
-//! A write is sent once, through `Sync::post`: one the server didn't confirm is `Unknown`, never sent again, and the
-//! screen asks again so the person sees whether it was applied.
+//! The clinician's inbox and a patient's conversations (frontend/js/inbox/): one command per request of
+//! DesktopInboxApi.cs (its JSON in DesktopInboxContract.cs), each made as asking.rs says. Nothing is kept on this
+//! computer, not even a message being written: with no server, a screen says it needs one.
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -144,9 +136,6 @@ struct ConversationReply<'a> {
     body: &'a str,
 }
 
-// The requests, on the sync client, through asking.rs: each refused without a request for a session that isn't a
-// clinician's, and an answer for a session that has changed since gives the page nothing.
-
 async fn get<T: serde::de::DeserializeOwned>(
     sync: &Sync,
     doing: &str,
@@ -220,9 +209,6 @@ async fn reply(
     )
     .await
 }
-
-// The commands, run by asking.rs's `asked!`: the lock checked before the request and once the answer is in; afterwards
-// a sign-in the server ended goes to the lock, and an update the server asked for to the update check.
 
 #[tauri::command]
 pub async fn inbox_items(
