@@ -83,13 +83,15 @@ jobs:
           dotnet test --solution Ehr.slnx --configuration Release --no-build 2>&1 | tee "$RUNNER_TEMP/test.log"
 
       # The step's log is very long, and a failure is reported where it happened, far from
-      # the end: each failed test's name and what it said, again, where it can be found.
+      # the end: each failed test's name and what it said, again, where it can be found. The output's color codes are
+      # taken out first, so that a line reads "failed <test>" whether or not the run colored it.
       - name: Name the failed tests
         if: failure()
         shell: bash
         run: |
           if [ -f "$RUNNER_TEMP/test.log" ]; then
-            grep --text --after-context=40 '^failed ' "$RUNNER_TEMP/test.log" || echo "No test is reported as failed."
+            sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/test.log" \
+              | grep --text --after-context=40 '^failed ' || echo "No test is reported as failed."
           fi
 
   stack:
