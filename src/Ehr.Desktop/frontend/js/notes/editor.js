@@ -571,6 +571,9 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
         if (done.value) return openReview(done.value.reviewId);
         // Not confirmed, or stopped part way: the draft drawn again says where it got to ("Dictation not reviewed").
         if (done.failed.kind === 'unknown' || done.failed.kind === 'problem') return nav.redraw({ warning: failureNotice(done.failed, 'Not dictated.') });
+        // Locked, or the sign-in over, while it was on its way: it may have been staged. The editor read again once the
+        // lock opens, so a dictation waiting on the draft offers "Resume dictation review".
+        if (done.failed.kind === 'stopped') return afterUnlock(nav, () => nav.redraw({}), () => !control.isConnected);
         place.replaceChildren(failureNotice(done.failed, 'Not dictated.') ?? '');
       });
       // The editor closed while recording: the recording goes, unsent.

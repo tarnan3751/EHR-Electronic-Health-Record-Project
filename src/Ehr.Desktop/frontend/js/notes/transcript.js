@@ -25,6 +25,7 @@ const warningWords = {
 };
 const speakerWords = { clinician: 'Clinician', patient: 'Patient', other: 'Other person', unsure: 'Unsure' };
 const instructionWords = { order: 'Order', allergy_change: 'Allergy change' };
+const proposalWords = { order: 'Proposed order', allergy_addition: 'Proposed allergy to add' };
 
 // The transcript area of a review: `transcript` ({ text, segments }) drawn with its marks, `highlight(ranges)` drawing it
 // again with those ranges marked as the words a field or instruction came from. `spanish`: its words are Spanish.
@@ -132,9 +133,11 @@ function warningNote(code) {
 // "Not carried over": each instruction to order something or change the allergy list that no field carries, less those
 // the review lists apart as proposed orders and allergies, quoted from the transcript, or, where its words are read only
 // at the clinic, saying so. None: nothing to show.
-export function notCarriedOver(result, view, { spanish, wordsAtTheClinic }) {
+export function notCarriedOver(result, view, { spanish, wordsAtTheClinic, listedApart }) {
   const proposed = new Map((result?.proposals ?? []).map((proposal) => [`${proposal.start}:${proposal.end}`, proposal.kind]));
-  const items = (result?.notCarriedOver ?? []).filter((item) => !proposed.has(`${item.start}:${item.end}`));
+  // As the page: left out only when the review lists them apart (it has proposed orders and allergies to show); otherwise
+  // listed here, marked as proposed.
+  const items = (result?.notCarriedOver ?? []).filter((item) => !(listedApart && proposed.has(`${item.start}:${item.end}`)));
   if (!items.length) return null;
   const text = view?.text ?? '';
   return el('section', { className: 'sc-notice sc-notice--warning' },
@@ -142,17 +145,32 @@ export function notCarriedOver(result, view, { spanish, wordsAtTheClinic }) {
     el('p', { textContent: 'Place any that still apply yourself.' }),
     el('ul', {}, ...items.map((item) => {
       const quoted = wordsAtTheClinic ? 'Its words can be read only at the clinic.' : `“${text.slice(item.start, item.end)}”`;
-      const li = el('li', {}, el('strong', { textContent: `${instructionWords[item.reason] ?? 'Instruction'}: ` }),
+      const kind = proposed.get(`${item.start}:${item.end}`);
+      const li = el('li', {}, el('strong', { textContent: `${(kind ? proposalWords[kind] : instructionWords[item.reason]) ?? 'Instruction'}: ` }),
         spanish && !wordsAtTheClinic ? el('span', { lang: 'es', textContent: quoted }) : quoted);
       if (item.speaker === 'unsure') li.append(" Said in a passage whose speaker couldn't be told.");
       return highlightOnFocus(li, [item], view);
     })));
 }
 
-// The page's line under the transcript: how the fields were proposed, or why they couldn't be.
-export function sortMessage(result) {
+// The page's line under the transcript: how the fields were proposed, or why they couldn't be; then, as the page's
+// review script puts it, a review completed, or one with nothing to review. `proposals`: the review's proposed fields.
+export function sortMessage(result, state, proposals) {
+  if (state === 'completed' && proposals.length > 0) return 'Review complete. Continue to the note to edit or sign.';
+  if (result?.sorting === 'done' && proposals.length === 0) return 'No usable proposals. Continue to the note to write it yourself.';
   if (!result) return '';
   if (result.sorting === 'pending') return 'Proposing the fields…';
   if (result.sorting === 'unavailable') return result.message || "The fields couldn't be sorted, so the transcript is kept as plain text.";
   return 'Each proposed field is awaiting your review.';
+}
+
+// A field with no proposal, tagged as the page tags it from the result: left empty, the fields still being proposed,
+// not sorted, or not dictated yet. With no result, the words the server gave.
+export function unproposedWords(result, name, given) {
+  if (!result) return given;
+  const proposed = result.fields?.[name];
+  if (proposed?.status === 'pending') return 'Awaiting review';
+  if (proposed?.status === 'empty') return 'Left empty';
+  if (result.sorting === 'pending') return 'Proposing…';
+  return result.sorting === 'unavailable' ? 'Not sorted' : 'Not dictated yet';
 }
