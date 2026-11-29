@@ -94,8 +94,14 @@ function render(screen, context, shown, notices) {
   const panel = el('section', { className: 'sc-panel sc-sheet' }, record);
   panel.setAttribute('aria-label', 'Appointment');
   const panels = [panel];
-  if (shown.canChange) panels.push(arrival(screen, context, shown), reschedule(screen, context, shown), cancel(screen, context, shown));
-  else if (shown.note) panels.push(muted(shown.note));
+  if (shown.canChange) {
+    // Check in on the appointment's day, a no-show once its start has passed: neither yet, or any more, and the arrival
+    // part isn't drawn, as on the web's page.
+    if (shown.canCheckIn || shown.canNoShow) panels.push(arrival(screen, context, shown));
+    panels.push(reschedule(screen, context, shown), cancel(screen, context, shown));
+  } else if (shown.note) {
+    panels.push(muted(shown.note));
+  }
 
   for (const each of notices) each.dataset.outcome = '';
   // The patient's banner first, under the app bar, as on every screen about a patient (no allergy area when the
@@ -164,16 +170,18 @@ function arrival(screen, context, shown) {
   const [noteId, note] = undoneNote();
   const version = shown.appointment.version;
   const ids = { patient: context.patient, appointment: context.id, version };
-  const checkIn = button('Check in', async () => {
+  // Each button only when the server says it can be saved now. Either sent, both wait for its answer. Refused after all
+  // (the clock moved since the screen was drawn): the server's words, and the appointment read again (changed).
+  const offered = [];
+  const send = (command) => async () => {
     clearOutcome(screen);
-    await changed(screen, context, await busy(checkIn, () => busy(noShow, () => ask('schedule_check_in', ids))), null, formNotice);
-  }, 'sc-btn sc-btn--primary');
-  const noShow = button('Mark as a no-show', async () => {
-    clearOutcome(screen);
-    await changed(screen, context, await busy(noShow, () => busy(checkIn, () => ask('schedule_no_show', ids))), null, formNotice);
-  });
-  for (const each of [checkIn, noShow]) each.setAttribute('aria-describedby', noteId);
-  section.append(formNotice, actions(checkIn, noShow), note);
+    const sending = offered.reduce((inner, each) => () => busy(each, inner), () => ask(command, ids));
+    await changed(screen, context, await sending(), null, formNotice);
+  };
+  if (shown.canCheckIn) offered.push(button('Check in', send('schedule_check_in'), 'sc-btn sc-btn--primary'));
+  if (shown.canNoShow) offered.push(button('Mark as a no-show', send('schedule_no_show')));
+  for (const each of offered) each.setAttribute('aria-describedby', noteId);
+  section.append(formNotice, actions(...offered), note);
   return section;
 }
 

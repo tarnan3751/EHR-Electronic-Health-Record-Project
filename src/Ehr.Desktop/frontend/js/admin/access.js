@@ -7,6 +7,7 @@ import {
   refuseFields, table, tag, title,
 } from '../dom.js';
 import { utcTime } from '../time.js';
+import { countInbox } from '../inbox/count.js';
 import { ask } from '../tauri.js';
 
 const outcomes = [['appropriate', 'Appropriate'], ['not-appropriate', 'Not appropriate']];
@@ -155,6 +156,8 @@ function reviewForm(screen, context) {
     }
     const answer = await busy(submit, () => ask('admin_review', { id: context.id, outcome, note: note.value }));
     if (answer.value) {
+      // Reviewed: the access's item is done, in every administrator's inbox.
+      countInbox();
       render(screen, context, answer.value, [answerNotice('Reviewed.')]);
       focusAnswer(screen);
       return;

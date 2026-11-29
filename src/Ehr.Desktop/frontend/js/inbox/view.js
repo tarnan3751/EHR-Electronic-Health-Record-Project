@@ -14,6 +14,7 @@ import { ask } from '../tauri.js';
 import { administratorsInbox } from '../admin/inbox.js';
 import { openChartAction } from '../patients/actions.js';
 import { showChart } from '../patients/parts.js';
+import { clearInboxCount, countInbox } from './count.js';
 import { showView } from '../state.js';
 // The chart's Messages action, registered as it loads (patients/actions.js), which a conversation opens.
 import './messages.js';
@@ -64,6 +65,8 @@ async function load(focusAt = null) {
     if (shown) list.replaceChildren(shown);
     return;
   }
+  // The list as it is now, and the app bar's count with it ("Mark done" draws it again too).
+  countInbox();
   const parts = [];
   if (inbox.notNow) parts.push(muted(inbox.notNow));
   if (!inbox.items.length) {
@@ -192,9 +195,10 @@ export const inboxView = {
     else administratorsInbox.close();
     if (roles.clinician) load();
   },
-  // Signed out: nothing of either list stays, nor whose they were.
+  // Signed out: nothing of either list stays, nor whose they were, nor the app bar's count.
   close() {
     clear();
+    clearInboxCount();
     administratorsInbox.close();
     roles = { clinician: false, admin: false };
     done = false;
