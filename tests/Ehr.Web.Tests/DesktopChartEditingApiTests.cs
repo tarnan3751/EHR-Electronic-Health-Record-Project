@@ -303,7 +303,7 @@ public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
             new { name = "Generalized anxiety disorder", status = "active", sensitive = false }));
         Assert.Equal(["true"], await apps.QueryAsync("SELECT sensitive::text FROM ehr.conditions WHERE id = @id", ("id", anxiety.Id)));
         var form = await ReadAsync<ChartEntryAnswer>($"{Base(patient)}/lists/diagnoses/entry/{anxiety.Id}", token);
-        Assert.True(form.SensitiveByCode && form.Fields.Sensitive);
+        Assert.True(form.SensitiveByCode && form.Fields.Sensitive == true);
 
         var hidden = await ReadAsync<ChartListsAnswer>($"{Base(patient)}/lists", token);
         Assert.Equal((0, 1, false), (hidden.Diagnoses.Count, hidden.SensitiveHidden, hidden.SensitiveShown));

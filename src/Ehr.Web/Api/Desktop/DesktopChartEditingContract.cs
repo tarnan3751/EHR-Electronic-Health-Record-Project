@@ -106,10 +106,12 @@ public sealed record Choice(string Code, string Name);
 // The entry's fields, as the form sends them back too. Dates "yyyy-MM-dd"; Severity and Criticality codes, null for "Not
 // recorded". Which fields a list has: allergies Reaction, Severity, Criticality; medications Dosage, Started, Stopped,
 // Sensitive; diagnoses Onset, Sensitive; each Name and Status. NewEntryId: with a new entry, the ID its form gave.
-// Field errors come back as a ValidationProblem keyed "name", "status", "reaction", ... (camelCase).
+// Field errors come back as a ValidationProblem keyed "name", "status", "reaction", ... (camelCase). Sent back: an
+// empty Severity or Criticality is "Not recorded", as the page's empty option; Sensitive absent keeps a changed entry's
+// own (and is false for a new one), so a client that doesn't send it never unmarks a sensitive entry.
 public sealed record ChartEntryFields(
     string? Name, string? Status, string? Reaction = null, string? Severity = null, string? Criticality = null, string? Dosage = null,
-    string? Started = null, string? Stopped = null, string? Onset = null, bool Sensitive = false,
+    string? Started = null, string? Stopped = null, string? Onset = null, bool? Sensitive = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? NewEntryId = null);
 
 // An entry saved: its ID, its list and the "Saved." notice's words as the chart says them.

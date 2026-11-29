@@ -70,6 +70,10 @@ function recording(flow, sheet, options) {
     return el('div', { className: 'sc-field' }, el('label', { htmlFor: input.id }, `${label} `, el('span', { textContent: extra })), input, error);
   };
   const submit = el('button', { className: 'sc-btn sc-btn--primary', textContent: 'Record vital signs' });
+  // After a try that wasn't confirmed: that it may have been recorded, beside each later answer.
+  const earlier = () => (options.uncertain
+    ? [failureNotice({ kind: 'unknown', words: `An earlier try may have been recorded. ${options.uncertain}` }, 'Not confirmed.')]
+    : []);
   const form = el('form', { className: 'sc-form sc-form--wide' }, formNotice,
     el('div', { className: 'sc-vitals-fields' },
       ...inputs.map(([field, input]) => fieldOf(field.label, input, `(${field.unit})`)),
@@ -82,7 +86,7 @@ function recording(flow, sheet, options) {
     if (!flow.isOpen()) return;
     if (answer.value) {
       flow.changed = true;
-      await flow.replace((notices) => drawFlowsheet(flow, options, notices), [done(answer.value.notice)]);
+      await flow.replace((notices) => drawFlowsheet(flow, { ...options, uncertain: null }, notices), [done(answer.value.notice)]);
       return;
     }
     const { failed } = answer;
@@ -90,7 +94,7 @@ function recording(flow, sheet, options) {
     if (failed.kind === 'refused' && Object.keys(failed.fields).length) {
       // The page's words: the whole form's own, or "Fix the highlighted fields".
       const rest = showFields(form, failed.fields);
-      formNotice.replaceChildren(failureNotice({ ...failed, words: rest || 'Fix the highlighted fields and try again.' }, 'Not saved.'));
+      formNotice.replaceChildren(failureNotice({ ...failed, words: rest || 'Fix the highlighted fields and try again.' }, 'Not saved.'), ...earlier());
       // The first field that is wrong; the first field when what is wrong is the whole form; the time when only it is.
       (form.querySelector('[aria-invalid="true"]') ?? inputs[0][1]).focus();
       return;
@@ -98,11 +102,14 @@ function recording(flow, sheet, options) {
     if (failed.kind === 'unknown') flow.changed = true;
     if (failed.kind === 'unreachable') {
       // Nothing happened: what was typed stays, to send again once a server answers.
-      formNotice.replaceChildren(failureNotice(failed, 'Not saved.'));
+      formNotice.replaceChildren(failureNotice(failed, 'Not saved.'), ...earlier());
       return;
     }
     // Not confirmed, or refused for a rule: the flowsheet as it is now, so the clinician sees whether it was recorded.
-    await flow.replace((notices) => drawFlowsheet(flow, options, notices), [focused(failureNotice(failed, 'Not saved.'))]);
+    // Not confirmed, the form keeps saying so beside whatever the next try answers ("Vital signs are already recorded
+    // for that time." when it was), until the screen is left.
+    const uncertain = failed.kind === 'unknown' ? failed.words : options.uncertain;
+    await flow.replace((notices) => drawFlowsheet(flow, { ...options, uncertain }, notices), [focused(failureNotice(failed, 'Not saved.'))]);
   });
   return [el('div', { className: 'sc-sheet' }, el('h3', { textContent: 'Record vital signs' }), form)];
 }

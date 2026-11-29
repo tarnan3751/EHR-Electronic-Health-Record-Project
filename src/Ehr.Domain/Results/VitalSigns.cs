@@ -73,7 +73,9 @@ public sealed class VitalSigns(EhrDbContext db)
     // A set of vital signs as the flowsheet's form sends it (the vital signs page, and the desktop's screen): the values
     // typed, by LOINC code, and when they were taken, on the clinic's clock as a datetime-local field sends it. Checks it
     // against the patient's vital signs as just read (`signs`), records what is new, and answers what is wrong, by code
-    // ("" for the whole form, "TakenAt" for the time): empty when it was saved, or when every value already stood.
+    // ("" for the whole form, "TakenAt" for the time): empty only when it was saved. A set whose every value already
+    // stands for that moment (the same form sent twice) records nothing and says so: "Vital signs are already recorded
+    // for that time."
     //
     // Correcting a set (step 9b): after a reading is marked entered in error, the set is typed again with the right
     // value. A value that already stands for that moment, the same, is not recorded twice or refused: it is left as it
@@ -84,10 +86,18 @@ public sealed class VitalSigns(EhrDbContext db)
         Guid patient, IReadOnlyList<Observation> signs, IReadOnlyDictionary<string, string?> typedValues, string? takenAt, Time.ClinicTime clinic,
         CancellationToken cancellationToken)
     {
-        DateTimeOffset? taken = DateTime.TryParseExact(takenAt, ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss"], CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var typed) ? clinic.From(typed) : null;
+        var parsed = DateTime.TryParseExact(takenAt, ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss"], CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var typed);
+        // A time at the calendar's ends has no moment in every zone (a day either side of them is out of range once the
+        // clinic's offset is applied): far in the future it is refused as the future is; at the start, as no time.
+        var usable = parsed && typed.Year is > 1 and < 9999;
+        DateTimeOffset? taken = usable ? clinic.From(typed) : null;
         var errors = Check(typedValues, taken, out var values);
-        if (taken is null && typed != default && errors.ContainsKey(TakenAtField))
+        if (parsed && typed.Year >= 9999)
+        {
+            errors[TakenAtField] = "Taken must not be in the future.";
+        }
+        else if (usable && taken is null)
         {
             // A time was typed, and the clinic's clocks skip it that day.
             errors[TakenAtField] = "The clocks go forward that day, so that time doesn't exist. Enter another time.";

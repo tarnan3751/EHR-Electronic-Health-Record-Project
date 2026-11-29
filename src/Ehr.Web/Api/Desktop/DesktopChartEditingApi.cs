@@ -292,8 +292,11 @@ static class DesktopChartEditingApi
                 return Results.NotFound();
             }
 
-            var typed = new ChartEntryTyped(request.Name, request.Status, request.Reaction, request.Severity, request.Criticality, request.Dosage,
-                request.Started, request.Stopped, request.Onset, request.Sensitive);
+            // As the page's binding has them: an empty choice is "Not recorded"; Sensitive not sent is the entry's own, as
+            // the form shows it, and false for a new entry.
+            var sensitive = request.Sensitive ?? form.Medication?.Sensitive ?? form.Condition?.Sensitive ?? false;
+            var typed = new ChartEntryTyped(request.Name, request.Status, request.Reaction, ChartEntries.Blank(request.Severity), ChartEntries.Blank(request.Criticality),
+                request.Dosage, request.Started, request.Stopped, request.Onset, sensitive);
             var check = await entries.CheckAsync(list, form, typed, ChartListWords.Statuses(about.Table), cancellationToken);
             if (check.Errors.Count > 0)
             {
