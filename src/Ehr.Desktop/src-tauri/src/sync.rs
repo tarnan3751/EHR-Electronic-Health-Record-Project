@@ -35,6 +35,8 @@ use crate::api::{PullResponse, PushRequest, PushResponse, Refusal, Session, Sign
 use crate::key;
 use crate::store::{self, Store};
 
+pub mod request;
+
 /// The servers this build was made for, in the order they're tried, separated by commas: EHR_BUILD_SERVERS as it was
 /// when the app was compiled, or without it the local server stack's, the on-prem app on the clinic network, then the
 /// cloud app over the internet. A release build uses these and nothing else, so it can't be started pointing at someone
@@ -77,6 +79,9 @@ pub struct Sync {
     ending: Mutex<Option<Ending>>,
     /// A server refused this version as too old (426), until main.rs takes it.
     update_required: AtomicBool,
+    /// The server that last answered a round or a request a person asked for, which such a request tries first
+    /// (request.rs); none until one has.
+    last_answered: Mutex<Option<String>>,
 }
 
 /// How the server ended things, for the lock (main.rs).
@@ -137,12 +142,9 @@ enum Failure {
     /// No answer came back: nothing listening, no such host, a certificate this computer doesn't trust, a dropped
     /// connection, or no answer in time.
     Unreachable(String),
-    /// The server refused the session (401): it expired or was revoked, or the account is locked out.
-    SessionEnded,
-    /// The server refused the token (401) only because the sign-in's 12 hours are over.
-    SignInEnded,
-    /// The server refused the token (401) because an administrator revoked it.
-    Revoked,
+    /// The server refused the token (401), saying how (`ending`): the sign-in's 12 hours are over, an administrator
+    /// revoked it, or otherwise the session is over (it expired or was revoked, or the account is locked out).
+    TokenRefused(Ending),
     /// The server answered, but not with what the round needed.
     Problem(String),
     /// The server refused this version as too old (426), saying so.
@@ -198,6 +200,7 @@ impl Sync {
             session,
             ending: Mutex::new(None),
             update_required: AtomicBool::new(false),
+            last_answered: Mutex::new(None),
         })
     }
 
@@ -317,44 +320,16 @@ impl Sync {
         action(access.clinician_id)
     }
 
+    /// The offline charts, with the token they were asked with: a POST that only reads, so a repeatable one (request.rs).
     pub async fn download_panel(&self) -> Result<(String, Vec<Chart>), String> {
         let token = self
             .token()
             .ok_or_else(|| "Sign in to download charts.".to_owned())?;
         self.with_clinician(Some(&token), |_| Ok(()))?;
-        let response = self
-            .first_answer(|server| {
-                self.http
-                    .post(format!("{server}{OFFLINE_PANEL}"))
-                    .bearer_auth(&token)
-            })
+        let answered = self
+            .post_repeatable("download charts", OFFLINE_PANEL, request::NO_BODY)
             .await?;
-        if response.status() == StatusCode::UNAUTHORIZED {
-            if revoked(&response) {
-                self.ended(Ending::Revoked);
-                return Err(REVOKED.to_owned());
-            }
-            if sign_in_ended(&response) {
-                self.ended(Ending::SignIn);
-                return Err("Sign-in expired. Sign in again to download charts.".to_owned());
-            }
-            self.end(&token);
-            return Err("The session ended. Sign in again to download charts.".to_owned());
-        }
-        if response.status() == StatusCode::UPGRADE_REQUIRED {
-            self.update_required.store(true, Ordering::SeqCst);
-            return Err(refusal(response).await);
-        }
-        if !response.status().is_success() {
-            return Err(format!(
-                "Couldn't download charts. The server answered {}.",
-                response.status()
-            ));
-        }
-        let panel = response.json().await.map_err(|_| {
-            "Couldn't download charts. The server's answer wasn't understood.".to_owned()
-        })?;
-        Ok((token, panel))
+        Ok((answered.token, answered.value))
     }
 
     /// Signs in with the first server that answers, and keeps the session. That server's answer stands: trying the
@@ -431,16 +406,13 @@ impl Sync {
                 return Unlock::Unlocked;
             }
             if status == StatusCode::UNAUTHORIZED {
-                if revoked(&response) {
-                    self.ended(Ending::Revoked);
-                    return Unlock::Revoked;
-                }
-                if sign_in_ended(&response) {
-                    self.ended(Ending::SignIn);
-                    return Unlock::SignInEnded;
-                }
-                self.end(&token);
-                return Unlock::SessionOver;
+                let ending = ending(&response);
+                self.heard(&token, ending);
+                return match ending {
+                    Ending::Revoked => Unlock::Revoked,
+                    Ending::SignIn => Unlock::SignInEnded,
+                    Ending::Session => Unlock::SessionOver,
+                };
             }
             if status.is_server_error() {
                 continue;
@@ -475,6 +447,14 @@ impl Sync {
     }
 
     pub async fn round(&self, store: &Mutex<Store>) -> Report {
+        let report = self.round_once(store).await;
+        if let Some(server) = &report.server {
+            self.answered_by(server);
+        }
+        report
+    }
+
+    async fn round_once(&self, store: &Mutex<Store>) -> Report {
         let Some(token) = self.token() else {
             return Report {
                 server: None,
@@ -497,27 +477,11 @@ impl Sync {
                 Err(Failure::Unreachable(reason)) => {
                     unreachable.push(format!("{server} ({reason})"))
                 }
-                Err(Failure::SessionEnded) => {
-                    // Ended, its token kept for a revocation to reach (step 20's final review).
-                    self.end(&token);
+                Err(Failure::TokenRefused(ending)) => {
+                    self.heard(&token, ending);
                     return Report {
                         server: Some(server.clone()),
-                        problem: Some("The session ended. Sign in again to sync.".to_owned()),
-                    };
-                }
-                Err(Failure::Revoked) => {
-                    // The session stays until everything else here is deleted (main.rs, wipe.rs).
-                    self.ended(Ending::Revoked);
-                    return Report {
-                        server: Some(server.clone()),
-                        problem: Some(REVOKED.to_owned()),
-                    };
-                }
-                Err(Failure::SignInEnded) => {
-                    self.ended(Ending::SignIn);
-                    return Report {
-                        server: Some(server.clone()),
-                        problem: Some("Sign-in expired. Sign in again to sync.".to_owned()),
+                        problem: Some(ending_words(ending, "sync")),
                     };
                 }
                 Err(Failure::Problem(problem)) => {
@@ -945,6 +909,25 @@ impl Sync {
         }
     }
 
+    /// What a 401 that refused `token` leads to, the one way for every request that hears one: the remote wipe's marker
+    /// is told to main.rs, the session kept until everything else here is deleted (main.rs, wipe.rs); the 12-hour
+    /// marker keeps the session for a full sign-in; anything else ends it, its token kept for a revocation to reach
+    /// (step 20's final review).
+    fn heard(&self, token: &str, ending: Ending) {
+        match ending {
+            Ending::Revoked | Ending::SignIn => self.ended(ending),
+            Ending::Session => self.end(token),
+        }
+    }
+
+    /// `server` answered: the requests a person asks for try it first (request.rs).
+    fn answered_by(&self, server: &str) {
+        *self
+            .last_answered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(server.to_owned());
+    }
+
     /// Forgets the session, here and in the credential store, unless a sign-in has replaced it since `token` was sent.
     fn forget(&self, token: &str) -> Result<(), String> {
         let mut current = self.session();
@@ -1005,13 +988,7 @@ async fn answer<T: DeserializeOwned>(
 
     let status = response.status();
     if status == StatusCode::UNAUTHORIZED {
-        return Err(if revoked(&response) {
-            Failure::Revoked
-        } else if sign_in_ended(&response) {
-            Failure::SignInEnded
-        } else {
-            Failure::SessionEnded
-        });
+        return Err(Failure::TokenRefused(ending(&response)));
     }
     if status == StatusCode::UPGRADE_REQUIRED {
         return Err(Failure::UpdateRequired(refusal(response).await));
@@ -1034,6 +1011,26 @@ async fn refusal(response: Response) -> String {
     match response.json::<Refusal>().await {
         Ok(refusal) => refusal.problem,
         Err(_) => "Update needed. The server syncs only with a newer SwiftChart.".to_owned(),
+    }
+}
+
+/// How a 401 ended things: an administrator revoked the sign-in, its 12 hours are over, or else the session is over.
+fn ending(response: &Response) -> Ending {
+    if revoked(response) {
+        Ending::Revoked
+    } else if sign_in_ended(response) {
+        Ending::SignIn
+    } else {
+        Ending::Session
+    }
+}
+
+/// What a request a person asked for, or a round, says of how a 401 ended things: `to` is what they were for, "sync".
+fn ending_words(ending: Ending, to: &str) -> String {
+    match ending {
+        Ending::Revoked => REVOKED.to_owned(),
+        Ending::SignIn => format!("Sign-in expired. Sign in again to {to}."),
+        Ending::Session => format!("The session ended. Sign in again to {to}."),
     }
 }
 
@@ -1085,7 +1082,7 @@ mod tests {
     };
 
     /// Pulls return one phrase and watermark 42; pushes apply every change.
-    fn server_that_applies(request: &Request) -> (u16, String) {
+    pub(super) fn server_that_applies(request: &Request) -> (u16, String) {
         let (method, _, body) = request;
         if method.starts_with("GET") {
             return (200, json!({ "watermark": "42", "quickTexts": [phrase("00000000-0000-7000-8000-000000000001", ".pulled", 1)] }).to_string());
@@ -1113,17 +1110,17 @@ mod tests {
         json!({ "id": id, "shortcut": shortcut, "body": "Text", "version": version, "updatedAt": "2026-10-07T00:00:00+00:00" })
     }
 
-    fn memory_store() -> Mutex<Store> {
+    pub(super) fn memory_store() -> Mutex<Store> {
         Mutex::new(Store::open(Path::new(":memory:"), &[7; 32]).unwrap())
     }
 
     /// The session a sign-in returns, as the tests' servers send it.
-    fn session() -> Value {
+    pub(super) fn session() -> Value {
         json!({ "token": "the-token", "displayName": "Dr. Example", "expiresAt": "2026-11-26T12:34:56.789Z" })
     }
 
     /// A credential store in memory, so the tests never touch the real one; holding `session`, if any.
-    fn credentials(session: Option<Value>) -> Arc<mock::Store> {
+    pub(super) fn credentials(session: Option<Value>) -> Arc<mock::Store> {
         let credentials = mock::Store::new().unwrap();
         if let Some(session) = session {
             saved_entry(&credentials)
@@ -1141,12 +1138,12 @@ mod tests {
     }
 
     /// The session kept in `credentials`, if any.
-    fn saved(credentials: &mock::Store) -> Option<Value> {
+    pub(super) fn saved(credentials: &mock::Store) -> Option<Value> {
         let json = saved_entry(credentials).get_password().ok()?;
         Some(serde_json::from_str(&json).unwrap())
     }
 
-    fn client_with(servers: &[&str], credentials: &mock::Store) -> Sync {
+    pub(super) fn client_with(servers: &[&str], credentials: &mock::Store) -> Sync {
         Sync::new(
             servers.iter().map(|server| (*server).to_owned()).collect(),
             saved_entry(credentials),
@@ -1636,7 +1633,7 @@ mod tests {
     }
 
     /// A session with offline charts, signed in a while ago.
-    fn offline_session() -> Value {
+    pub(super) fn offline_session() -> Value {
         let mut session = session();
         session["offlineAccess"] = json!({ "clinicianId": "018f0000-0000-7000-8000-0000000000c1", "expiresUnixSeconds": 4_102_444_800u64 });
         session
