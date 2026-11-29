@@ -26,6 +26,8 @@ use crate::sync::request::Failure;
 /// What a command answers for a session that isn't an administrator's, or a clinician's, without asking the server.
 pub const NOT_ADMIN: &str = "Only an administrator can do this.";
 pub const NOT_CLINICIAN: &str = "Only a clinician can do this.";
+/// What a command for either role answers a session that is neither's, without asking the server.
+pub const NOT_STAFF: &str = "Only a clinician or an administrator can do this.";
 
 /// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
 pub const SIGNED_OUT: &str = "Signed out.";
@@ -74,6 +76,8 @@ pub enum Role {
     #[allow(dead_code)]
     Clinician,
     Admin,
+    /// Either: a clinician's or an administrator's session, for what the server answers both (the inbox count).
+    Staff,
 }
 
 /// Only a session with the role is sent: signed out, the sign-in takes over; anyone else is refused here.
@@ -86,6 +90,7 @@ fn has(sync: &Sync, role: Role, doing: &str) -> Result<(), Failed> {
     let (allowed, words) = match role {
         Role::Clinician => (sync.is_clinician(), NOT_CLINICIAN),
         Role::Admin => (sync.is_admin(), NOT_ADMIN),
+        Role::Staff => (sync.is_clinician() || sync.is_admin(), NOT_STAFF),
     };
     if !allowed {
         return Err(Failed::Refused {
