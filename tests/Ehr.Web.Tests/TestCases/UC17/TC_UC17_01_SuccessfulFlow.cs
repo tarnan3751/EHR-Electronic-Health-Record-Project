@@ -54,7 +54,7 @@ public class TC_UC17_01_SuccessfulFlow(WebApps apps) : IClassFixture<WebApps>
         var reads = await apps.AuditEventsAsync(AuditActions.Read, first.Id, patient);
         var conversation = await staff.Client.GetStringAsync($"/patients/{patient}/messages/{thread}", Cancel);
         Assert.Contains("<h1>Synthetic: refill question</h1>", conversation);
-        Assert.Contains("<strong>Synthetic Messaged</strong>", conversation);
+        Assert.Contains("<strong>Messaged, Synthetic</strong>", conversation);
         Assert.Contains("Synthetic: can I get a refill?", conversation);
         Assert.Contains("class=\"sc-banner\"", conversation);
         Assert.Equal(reads + 1, await apps.AuditEventsAsync(AuditActions.Read, first.Id, patient));

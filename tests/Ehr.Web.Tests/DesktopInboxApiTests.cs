@@ -273,7 +273,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         var emails = apps.Emails.Sent.Count;
 
-        foreach (var (body, problem) in new[] { ("", "Write your message."), ("   ", "Write your message."), (new string('a', 4001), "Shorten the message to 4000 characters or fewer.") })
+        foreach (var (body, problem) in new[] { ("", "Reply is required."), ("   ", "Reply is required."), (new string('a', 4001), "Shorten the message to 4000 characters or fewer.") })
         {
             using var refused = await PostAsync(apps.OnPrem, Reply(patient, thread), token, new { body });
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
@@ -423,7 +423,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var conversation = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.OnPrem, Thread(patient, byApi), token);
         Assert.Equal(("Synthetic: answered on the desktop", true, null), (conversation.Subject, conversation.MayReply, conversation.CannotReply));
         var only = Assert.Single(conversation.Messages);
-        Assert.Equal(("patient", "Synthetic Messaged", "Synthetic: second question.", false), (only.Sender, only.From, only.Body, only.Mine));
+        Assert.Equal(("patient", "Messaged, Synthetic", "Synthetic: second question.", false), (only.Sender, only.From, only.Body, only.Mine));
         // The same read of the thread, and each patient's message marked read alike.
         Assert.Equal(["message_threads conversations"], Shapes(await ReadsSinceAsync(clinician.Id, patient, since, middle)));
         Assert.Equal(["message_threads conversations"], Shapes(await ReadsSinceAsync(clinician.Id, patient, middle)));
@@ -464,8 +464,8 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
             var errors = (await empty.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors");
-            Assert.Equal(["Enter a subject."], errors.GetProperty("subject").EnumerateArray().Select(e => e.GetString()));
-            Assert.Equal(["Write your message."], errors.GetProperty("body").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal(["Subject is required."], errors.GetProperty("subject").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal(["Message is required."], errors.GetProperty("body").EnumerateArray().Select(e => e.GetString()));
         }
 
         using (var tooLong = await PostAsync(apps.OnPrem, Reply(patient, Guid.NewGuid()), token, new { body = new string('a', 5001) }))

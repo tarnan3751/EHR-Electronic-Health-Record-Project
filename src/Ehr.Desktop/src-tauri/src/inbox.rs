@@ -491,7 +491,7 @@ mod tests {
                 (
                     400,
                     json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "subject": ["Enter a subject."], "body": ["Write your message."] } })
+                        "errors": { "subject": ["Subject is required."], "body": ["Message is required."] } })
                     .to_string(),
                 )
             } else if request.0.ends_with("/reply") {
@@ -516,10 +516,13 @@ mod tests {
         assert_eq!(
             start(&sync, patient(), " ", "").await.unwrap_err(),
             Failed::Refused {
-                words: "Write your message. Enter a subject.".to_owned(),
+                words: "Message is required. Subject is required.".to_owned(),
                 fields: BTreeMap::from([
-                    ("body".to_owned(), vec!["Write your message.".to_owned()]),
-                    ("subject".to_owned(), vec!["Enter a subject.".to_owned()]),
+                    ("body".to_owned(), vec!["Message is required.".to_owned()]),
+                    (
+                        "subject".to_owned(),
+                        vec!["Subject is required.".to_owned()]
+                    ),
                 ]),
             }
         );
