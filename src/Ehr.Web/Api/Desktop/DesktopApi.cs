@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Ehr.Data;
 using Ehr.Data.Patients;
 using Ehr.Domain.Accounts;
+using Ehr.Domain.Audit;
 using Ehr.Domain.Authorization;
 using Ehr.Domain.Phi;
 using Ehr.Web.Api.Dictation;
@@ -91,9 +92,16 @@ public static class DesktopApi
         };
     }
 
+    // The copy that answered the offline copy, in headers so the JSON stays as it was: the site, as CopyOf.Site, and the
+    // position, as CopyOf.Position, by the same rule.
+    public const string CopySiteHeader = "Ehr-Copy-Site";
+
+    public const string CopyPositionHeader = "Ehr-Copy-Position";
+
     // POST so the cloud forwards this to the primary, where the chart reads are audited.
     static async Task<IResult> OfflinePanelAsync(
-        EhrDbContext db, PhiReader phi, UserContext user, HttpContext context, Ehr.Domain.Time.ClinicTime clinic, CancellationToken cancellationToken)
+        EhrDbContext db, PhiReader phi, UserContext user, HttpContext context, Ehr.Domain.Time.ClinicTime clinic, AuditSource site,
+        CancellationToken cancellationToken)
     {
         // The Desktop policy authenticates the bearer scheme after UserContextMiddleware.
         if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var clinicianId))
@@ -103,12 +111,29 @@ public static class DesktopApi
 
         user.UserId = clinicianId;
         context.Response.Headers.CacheControl = "no-store";
+        var before = await PositionBeforeSnapshotAsync(db, site, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         var charts = await phi.OfflinePanelAsync(limit: 25, visits: 5, cancellationToken);
+        var position = await PositionAfterReadsAsync(db, site, before, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        context.Response.Headers[CopySiteHeader] = site.Name;
+        if (position is not null)
+        {
+            context.Response.Headers[CopyPositionHeader] = position;
+        }
 
         return Results.Ok(charts.Select(chart => Cached(chart, clinic.Id)).ToList());
     }
+
+    // The WAL position an answer names (CopyOf.Position). On the cloud's copy it is read before the snapshot is taken:
+    // before the repeatable-read transaction begins, since setting the user context is its first statement
+    // (UserContextInterceptor), so the snapshot holds at least this much. On the clinic's server it is read after the
+    // answer's reads, so the answer holds at most this much. One small statement either way, on no table.
+    internal static Task<string?> PositionBeforeSnapshotAsync(EhrDbContext db, AuditSource site, CancellationToken cancellationToken) =>
+        site.Name == Ehr.Data.Audit.AuditSources.Cloud ? WalPosition.OfThisCopyAsync(db, cancellationToken) : Task.FromResult<string?>(null);
+
+    internal static async Task<string?> PositionAfterReadsAsync(EhrDbContext db, AuditSource site, string? before, CancellationToken cancellationToken) =>
+        site.Name == Ehr.Data.Audit.AuditSources.Cloud ? before : await WalPosition.OfThisCopyAsync(db, cancellationToken);
 
     // A chart as the desktop app keeps it, for the offline copy and the patients route's chart (DesktopPatientsApi).
     internal static CachedChart Cached(PatientChart chart, string clinicTimeZone) =>

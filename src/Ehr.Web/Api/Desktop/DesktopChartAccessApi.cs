@@ -66,12 +66,12 @@ static class DesktopChartAccessApi
     static Task<IResult> FormsAsync(
         Guid id, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, PreVisitForms forms, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.FormsAsync(id, sensitive == true, cancellationToken) is not { } read)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             var questionnaires = await forms.QuestionnairesAsync(cancellationToken);
@@ -80,7 +80,7 @@ static class DesktopChartAccessApi
                 : read.Upcoming.Count == 0 ? FormAsk.NoAppointments
                 : FormAsk.Yes;
             var now = DateTimeOffset.UtcNow;
-            return Results.Ok(new DesktopPatientForms(
+            return copy => Results.Ok(new DesktopPatientForms(
                 gate.OnPanel, read.SensitiveShown, read.Hidden, ask,
                 [.. read.Upcoming.Select(a => new DesktopUpcomingAppointment(a.Id, a.StartsAt, a.Clinician))],
                 [.. questionnaires.Select(q => new DesktopQuestionnaire(q.Code, q.Title))],
@@ -130,22 +130,22 @@ static class DesktopChartAccessApi
     static Task<IResult> AnswersAsync(
         Guid id, Guid responseId, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             if (!(await access.GateAsync(id, cancellationToken)).Open)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             if (await phi.FormAnswersAsync(id, responseId, heldInInbox: false, cancellationToken) is not { } read)
             {
-                return Results.NotFound();
+                return _ => Results.NotFound();
             }
 
             var form = read.Form;
             var answered = form.Response!;
             var definition = form.Definition;
-            return Results.Ok(new DesktopFormAnswers(
+            return copy => Results.Ok(new DesktopFormAnswers(
                 answered.Id, form.Title, form.AppointmentStartsAt, form.AppointmentClinician, answered.AnsweredAt, AnsweredBy(answered),
                 answered.Score, definition.Max, answered.Band, answered.FollowUp,
                 answered.Alert ? [.. definition.NeedingReview(answered.Answers).Select(q => new DesktopReviewedQuestion(q.Number, q.Item.Text))] : [],
@@ -161,15 +161,15 @@ static class DesktopChartAccessApi
     static Task<IResult> ProxiesAsync(
         Guid id, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.ProxyGrantsAsync(id, asPatient: false, cancellationToken) is not { } read)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
-            return Results.Ok(new DesktopProxies(
+            return copy => Results.Ok(new DesktopProxies(
                 gate.OnPanel,
                 !gate.OnPanel ? ProxyChange.NotOnPanel : !onPrem.IsReachable ? ProxyChange.NeedsServer : ProxyChange.Yes,
                 [.. read.Grants.Select(g => new DesktopProxyGrant(

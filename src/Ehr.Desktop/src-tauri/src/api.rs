@@ -110,6 +110,14 @@ impl Session {
             .as_ref()
             .is_none_or(|roles| roles.iter().any(|role| role == "Clinician"))
     }
+
+    /// Whether the account is an administrator's, one with both roles included: only an administrator has the
+    /// administration screens (admin.rs). A session that doesn't say is a clinician's alone.
+    pub fn is_admin(&self) -> bool {
+        self.roles
+            .as_ref()
+            .is_some_and(|roles| roles.iter().any(|role| role == "Admin"))
+    }
 }
 
 fn is_false(value: &bool) -> bool {

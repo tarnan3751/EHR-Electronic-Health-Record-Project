@@ -11,7 +11,7 @@
 import { byId } from '../dom.js';
 import { clearChart, closeChart, drawChart, openChart } from './chart.js';
 import { clearList, drawPanel, isSearching, refreshPanel } from './list.js';
-import { setScreens } from './parts.js';
+import { setScreens, setSigningOut, signingOut } from './parts.js';
 
 let onChart = false;
 
@@ -39,10 +39,24 @@ byId('patient-back').addEventListener('click', (event) => {
 
 let signedInBefore = false;
 
+function clearAll() {
+  showList(false);
+  clearChart();
+  clearList();
+}
+
+// Signing out (sign-in.js) clears the view before the server is asked, and until it answers, a redraw leaves it clear,
+// as the offline charts are.
+export function setPatientsSigningOut(value) {
+  setSigningOut(value);
+  if (value) clearAll();
+}
+
 export const patientsView = {
   id: 'patients-view',
-  // An administrator's sign-in has no patients: neither the view nor its link.
-  clinicianOnly: true,
+  // An administrator's sign-in has no patients: neither the view nor its link. A clinician's opens here.
+  for: 'clinician',
+  start: true,
   async open() {
     showList(false);
     await drawPanel(true);
@@ -51,14 +65,16 @@ export const patientsView = {
   leave() {
     if (onChart) showList(false);
   },
+  // Signed out: nothing of the panel or a chart stays on the page.
+  close() {
+    showList(false);
+    clearChart();
+    clearList();
+  },
   render(view, signedIn) {
     const clinician = signedIn && view.lock.clinician;
-    if (!clinician) {
-      if (signedInBefore) {
-        showList(false);
-        clearChart();
-        clearList();
-      }
+    if (!clinician || signingOut) {
+      if (signedInBefore) clearAll();
       signedInBefore = false;
       return;
     }
