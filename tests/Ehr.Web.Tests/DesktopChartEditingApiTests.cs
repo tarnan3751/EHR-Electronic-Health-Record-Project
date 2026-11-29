@@ -18,7 +18,7 @@ namespace Ehr.Web.Tests;
 public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
 {
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     static string Base(Guid patient) => $"/api/desktop/patients/{patient}";
 

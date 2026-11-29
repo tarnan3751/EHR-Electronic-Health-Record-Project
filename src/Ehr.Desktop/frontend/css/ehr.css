@@ -1098,8 +1098,9 @@
         color: var(--ink);
     }
 
-    /* What a label adds about its field: "(required)", "(optional)". */
-    .sc-field > label > span {
+    /* What a label, or a group's legend, adds about its field: "(required)", "(optional)". */
+    .sc-field > label > span,
+    .sc-field > legend > span {
         font-weight: 400;
         color: var(--ink-muted);
     }
@@ -1127,6 +1128,20 @@
     textarea.sc-field__input {
         min-height: 96px;
         resize: vertical;
+    }
+
+    /* A select is drawn as the text fields are, on every platform: the same ground, border and height, not the system's
+       own button (WebKitGTK's is grey and taller), with a chevron drawn in the muted ink on its right. */
+    select.sc-field__input,
+    select.sc-field__input:disabled {
+        appearance: none;
+        padding-right: calc(var(--space-3) + 20px);
+        background-image:
+            linear-gradient(45deg, transparent 50%, var(--ink-muted) 50%),
+            linear-gradient(135deg, var(--ink-muted) 50%, transparent 50%);
+        background-position: calc(100% - var(--space-3) - 10px) 50%, calc(100% - var(--space-3) - 5px) 50%;
+        background-size: 5px 5px;
+        background-repeat: no-repeat;
     }
 
     .sc-field__input--mono {
@@ -1682,7 +1697,8 @@
         line-height: 24px;
     }
 
-    .sc-panel > h3 {
+    /* A sub-head inside a panel; a panel's own title stays a title at whatever level it is (an h3 under a page's h2). */
+    .sc-panel > h3:not(.sc-panel__title) {
         margin: var(--space-4) 0 var(--space-2);
         font-family: var(--font-sans);
         font-size: 14px;
@@ -1967,7 +1983,9 @@
         overflow-wrap: anywhere;
     }
 
-    /* Table container: a border round the table, a header that stays in view, and room to scroll when narrow. */
+    /* Table container: a border round the table and a header that stays in view. In a window under 80rem, a table
+       wider than its container (a staff list's actions, the audit log) scrolls sideways inside it (below): the page
+       never does, and no column is cut off out of reach. */
     .sc-table-wrap {
         /* Positioned, so text hidden for screen readers inside a cell (which is placed absolutely) stays inside the
            container and can't widen the page. */
@@ -2107,11 +2125,16 @@
         box-shadow: inset 2px 0 0 var(--accent);
     }
 
-    @media (max-width: 48rem) {
+    /* Under 80rem a table can be wider than its container: it scrolls sideways there, and its headers, which can't
+       follow the page down inside a container that scrolls, stay with the table. */
+    @media (max-width: 80rem) {
         .sc-table-wrap {
             overflow-x: auto;
+            overflow-y: hidden;
         }
+    }
 
+    @media (max-width: 48rem) {
         .sc-table th {
             position: static;
         }
@@ -3943,12 +3966,14 @@
         white-space: nowrap;
     }
 
-    /* An email breaks where it must, so the row's actions always have their room; on a narrow window, where the
-       table scrolls sideways, it stays whole. */
-    @media (min-width: 48rem) {
-        .sc-staff td:nth-child(2) {
-            overflow-wrap: anywhere;
-        }
+    /* An email is never broken mid-word: it stays whole on one line, and a table wider than its container scrolls
+       sideways inside it at any width (as sc-table-wrap--wide does), so the row's actions keep their room. */
+    .sc-staff {
+        overflow-x: auto;
+    }
+
+    .sc-staff td:nth-child(2) {
+        white-space: nowrap;
     }
 
     /* The audit log's filters: as many to a row as fit, the patient's ID two wide so the whole of one shows, and the

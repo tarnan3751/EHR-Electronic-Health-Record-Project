@@ -2,7 +2,7 @@
 // My patients, drawn from what is kept and refreshed from the server only when the view opens or Refresh is pressed,
 // and the search, submitted or as the person types. The words and the rules are the Rust side's (patients.rs).
 
-import { button, byId, el } from '../dom.js';
+import { byId, el, empty, muted, tag } from '../dom.js';
 import { locked } from '../state.js';
 import { call } from '../tauri.js';
 import { showChart, showNotice, signingOut, withAttributes } from './parts.js';
@@ -25,26 +25,20 @@ let generation = 0;
 
 export const isSearching = () => searching;
 
-// "Born" and the rest of a row, as _PatientTable lists it. In a search, a patient on the panel is marked "Yours" and
-// opens here; one off it is "Restricted", and opens here under emergency access ("Break the glass", the Reason screen
-// first unless an access of the clinician's is in force), or in the web app.
+// "Born" and the rest of a row, as _PatientTable lists it: the name is the link to the chart. In a search, a patient on
+// the panel is marked "Yours"; one off it is "Restricted", and their name leads to the Reason page ("Break the glass")
+// first, unless an access of the clinician's is in force, as the web's row does.
 function table(patients, markPanel) {
   const row = (patient) => {
-    const name = patient.onPanel
-      ? [link(patient), ...(markPanel ? [' ', el('span', { className: 'sc-tag', textContent: 'Yours' })] : [])]
-      : [patient.name, ' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Restricted' }), ' ',
-        button('Break the glass', () => showChart(patient), 'sc-btn sc-btn--compact'), ' ',
-        button('Open in browser', () => call('open_patient_in_browser', { patient: patient.id }), 'sc-btn sc-btn--compact')];
+    const marks = !markPanel ? [] : patient.onPanel ? [' ', tag('Yours')] : [' ', tag('Restricted', 'warning')];
     return el('tr', {},
-      el('td', { className: 'sc-table__fit' }, ...name),
+      el('td', { className: 'sc-table__fit' }, link(patient), ...marks),
       el('td', { className: 'sc-table__mono', textContent: patient.mrn }),
       el('td', { className: 'sc-table__mono', textContent: patient.born }));
   };
+  const heading = (text, className = '') => el('th', { scope: 'col', className, textContent: text });
   return el('div', { className: 'sc-table-wrap' }, el('table', { className: 'sc-table sc-table--pick' },
-    el('thead', {}, el('tr', {},
-      el('th', { className: 'sc-table__fit', textContent: 'Name' }),
-      el('th', { className: 'sc-table__fit', textContent: 'MRN' }),
-      el('th', { textContent: 'Born' }))),
+    el('thead', {}, el('tr', {}, heading('Name', 'sc-table__fit'), heading('MRN', 'sc-table__fit'), heading('Born'))),
     el('tbody', {}, ...patients.map(row))));
 }
 
@@ -56,8 +50,6 @@ function link(patient) {
   });
   return a;
 }
-
-const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
 
 // My patients from the store. `fresh` takes the kept list's own notice, when the view opens.
 export async function drawPanel(fresh = false) {
@@ -76,7 +68,7 @@ export async function drawPanel(fresh = false) {
   shownPanel = shown;
   results.replaceChildren(
     el('h2', { textContent: 'My patients' }),
-    ...(view.empty ? [el('p', { className: 'sc-empty', textContent: view.empty })] : []),
+    ...(view.empty ? [empty(view.empty)] : []),
     ...(view.patients.length ? [table(view.patients, false)] : []),
     ...(view.more ? [muted(view.more)] : []),
   );
@@ -99,7 +91,7 @@ export async function refreshPanel() {
       // The command failed, and call() says why in words the store's answer would clear, so the store isn't read:
       // the notice just no longer says a check is under way.
       panelNotice = panelKept
-        ? { tone: 'warning', state: 'Not refreshed.', text: panelNotice?.at != null ? 'Showing the saved list from {at}.' : 'Showing the saved list.', at: panelNotice?.at ?? null }
+        ? { tone: 'warning', state: 'Not refreshed.', text: panelNotice?.at != null ? 'Showing the list as of {at}.' : 'Showing an older list.', at: panelNotice?.at ?? null }
         : { tone: 'danger', state: 'Not refreshed.', text: 'Select Refresh to try again.', at: null };
       if (!locked && !searching) showNotice(byId('patients-notice'), panelNotice, panelZone);
       return;
@@ -140,9 +132,9 @@ async function search(live) {
       ? [
           el('h2', { textContent: 'Search results' }),
           ...(found.notice ? [offline] : []),
-          ...(found.empty ? [el('p', { className: 'sc-empty', textContent: found.empty })] : []),
+          ...(found.empty ? [empty(found.empty)] : []),
           ...(found.restricted
-            ? [el('p', { className: 'sc-muted' }, el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Restricted' }), ' Not one of your patients.')]
+            ? [el('p', { className: 'sc-muted' }, tag('Restricted', 'warning'), ' Not one of your patients.')]
             : []),
           ...(found.patients.length ? [table(found.patients, true)] : []),
           ...(found.more ? [muted(found.more)] : []),

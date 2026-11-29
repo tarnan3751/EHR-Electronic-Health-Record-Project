@@ -71,7 +71,8 @@ public sealed record ReviewRequest(string? Outcome, string? Note);
 // The administrator's inbox: the Inbox page's items of the kinds an administrator is given as one (an emergency
 // access to review, results no clinician could receive), whatever other roles the account holds; what needs action, or
 // with done=true what was done, in the page's order, up to Limit, and More when there are more of those.
-public sealed record AdminInbox(IReadOnlyList<AdminInboxItem> Items, bool More, int Limit);
+// ClinicTimeZone: the clinic's time zone, an IANA name, which the desktop writes the items' times in, as the page does.
+public sealed record AdminInbox(IReadOnlyList<AdminInboxItem> Items, bool More, int Limit, string ClinicTimeZone);
 
 // One item. KindName is the page's tag for its kind. The patient by ID only, never by name or MRN. EmergencyAccessId:
 // the access an emergency access item asks to be reviewed, which reviewing marks done. Note: what the page says beside

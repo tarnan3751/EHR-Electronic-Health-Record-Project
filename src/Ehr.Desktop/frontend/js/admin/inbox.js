@@ -3,10 +3,11 @@
 // review leads to its review, a screen of this view (access.js), and reviewing it is what marks it done; results no
 // clinician could receive say what to ask a clinician. Asked of the server each time it's shown (common.js).
 
-import { byId, el } from '../dom.js';
+import { byId, cell, dash, el, empty, failureNotice, link, loading, muted, table, tag } from '../dom.js';
 import { screens } from '../screens.js';
+import { clinicTime, clinicZone } from '../time.js';
 import { openReview } from './access.js';
-import { ask, cell, clinicTime, dash, failureNotice, link, loading, table } from './common.js';
+import { ask } from './common.js';
 
 const section = byId('inbox');
 const list = byId('inbox-list');
@@ -37,17 +38,20 @@ async function load() {
     return;
   }
   if (!inbox.items.length) {
-    list.replaceChildren(el('p', { className: 'sc-empty', textContent: done ? 'Nothing done yet.' : 'Nothing needs your action.' }));
+    list.replaceChildren(empty(done ? 'Nothing done yet.' : 'Nothing needs your action.'));
     return;
   }
-  // Each row: when, one line saying what it is, the patient, then what to do about it, on the right.
-  const parts = [table('', [[done ? 'Done' : 'Received', 'sc-table__fit'], ['What'], ['Patient', 'sc-table__fit'], ['', 'sc-table__actions']], inbox.items.map(row))];
-  if (inbox.more) parts.push(el('p', { className: 'sc-muted', textContent: `Showing the first ${inbox.limit}.` }));
+  // Each row: when, on the clinic's clock as the answer names it (or as the latest answer did, else UTC, labeled), one
+  // line saying what it is, the patient, then what to do about it, on the right.
+  const zone = inbox.clinicTimeZone ?? clinicZone();
+  const parts = [table('', [[done ? 'Done' : 'Received', 'sc-table__fit'], ['What'], ['Patient', 'sc-table__fit'], ['', 'sc-table__actions']],
+    inbox.items.map((item) => row(item, zone)))];
+  if (inbox.more) parts.push(muted(`Showing the first ${inbox.limit}.`));
   list.replaceChildren(...parts);
 }
 
-function row(item) {
-  const what = cell('', el('span', { className: 'sc-tag', textContent: item.kindName }), ` ${item.summary}`);
+function row(item, zone) {
+  const what = cell('', tag(item.kindName), ` ${item.summary}`);
   const todo = el('div', { className: 'sc-actions' });
   if (item.emergencyAccessId) {
     const review = link('Review the access', () => openReview(inboxScreens, item.emergencyAccessId, 'Back to inbox'));
@@ -56,8 +60,8 @@ function row(item) {
   }
   const actions = cell('sc-table__actions', todo);
   // What an administrator can do about results no clinician could receive.
-  if (item.note) actions.append(el('p', { className: 'sc-muted', textContent: item.note }));
-  const tr = el('tr', {}, cell('sc-table__mono', clinicTime(item.doneAt ?? item.createdAt)), what,
+  if (item.note) actions.append(muted(item.note));
+  const tr = el('tr', {}, cell('sc-table__mono', clinicTime(item.doneAt ?? item.createdAt, zone)), what,
     item.patientId ? cell('sc-table__id', item.patientId) : dash(), actions);
   tr.dataset.inboxItem = item.kind;
   return tr;

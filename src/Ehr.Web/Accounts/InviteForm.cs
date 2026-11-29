@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Ehr.Data.Accounts;
+using Microsoft.AspNetCore.Identity;
 
 namespace Ehr.Web.Accounts;
 
@@ -9,6 +10,13 @@ public class InviteForm
 {
     // What an administrator is told when they chose no role: an account has at least one.
     public const string NoRole = "Select at least one role.";
+
+    // What an administrator is told, beside the Email field, when an account already has that email.
+    public const string EmailTaken = "Email is already in use.";
+
+    // Whether an account wasn't created because its email (the account's user name too) is another account's.
+    public static bool IsEmailTaken(IdentityResult result) =>
+        result.Errors.Any(error => error.Code is nameof(IdentityErrorDescriber.DuplicateUserName) or nameof(IdentityErrorDescriber.DuplicateEmail));
 
     [Required(ErrorMessage = "Email is required.")]
     [EmailAddress(ErrorMessage = "Email must be in the format name@example.com.")]

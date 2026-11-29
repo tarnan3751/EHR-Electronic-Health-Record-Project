@@ -21,8 +21,8 @@ namespace Ehr.Web.Tests.TestCases.UC17;
 //   2. Reply with only spaces.
 //   3. Request the first patient's conversation under the second patient's address, and post a reply there.
 // Expected result: Step 1: each is answered 422 with "Not sent." and, in turn, "Shorten the subject to 150 characters
-//   or fewer." with "Write your message.", then "Shorten the message to 4000 characters or fewer."; the subject typed
-//   is still in its field. Step 2: 422 with "Write your message." Step 3: both are answered 404. No message or email
+//   or fewer." with "Message is required.", then "Shorten the message to 4000 characters or fewer."; the subject typed
+//   is still in its field. Step 2: 422 with "Reply is required." Step 3: both are answered 404. No message or email
 //   was added by any of them.
 // Creator: Tahseen Arnan
 public class TC_UC17_03_InvalidInput(WebApps apps) : IClassFixture<WebApps>
@@ -42,7 +42,7 @@ public class TC_UC17_03_InvalidInput(WebApps apps) : IClassFixture<WebApps>
         var first = await longSubject.Content.ReadAsStringAsync(Cancel);
         Assert.Contains("Not sent.", first);
         Assert.Contains("Shorten the subject to 150 characters or fewer.", first);
-        Assert.Contains("Write your message.", first);
+        Assert.Contains("Message is required.", first);
         using var longBody = await PostFormAsync(staff.Client, path, path, ("Subject", "Synthetic: kept"), ("Body", new string('b', 4001)));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, longBody.StatusCode);
         var second = await longBody.Content.ReadAsStringAsync(Cancel);
@@ -51,7 +51,7 @@ public class TC_UC17_03_InvalidInput(WebApps apps) : IClassFixture<WebApps>
 
         using var blank = await PostFormAsync(staff.Client, $"/patients/{patient}/messages/{thread}", $"/patients/{patient}/messages/{thread}", ("Body", "   "));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, blank.StatusCode);
-        Assert.Contains("Write your message.", await blank.Content.ReadAsStringAsync(Cancel));
+        Assert.Contains("Reply is required.", await blank.Content.ReadAsStringAsync(Cancel));
 
         using var crossed = await staff.Client.GetAsync($"/patients/{other}/messages/{thread}", Cancel);
         Assert.Equal(HttpStatusCode.NotFound, crossed.StatusCode);

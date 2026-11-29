@@ -236,7 +236,7 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         var empty = await ReadAsync<ResultsAnswer>(path, token);
         Assert.Empty(empty.Filed);
         Assert.True(empty.OpenToResults && empty.CanEnter && !empty.CanAcknowledge);
-        Assert.Contains(empty.Waiting, test => test.Code == ResultTests.Hemoglobin && test.Hint == "(g/dL; reference 12 to 17.5)");
+        Assert.Contains(empty.Waiting, test => test.Code == ResultTests.Hemoglobin && test.Hint == "(g/dL; reference range 12 to 17.5)");
         Assert.Equal("UTC", empty.ClockName);
 
         var collected = (await apps.Database.NowAsync()).AddMinutes(-5).ToString("yyyy-MM-ddTHH:mm");
@@ -298,7 +298,7 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal([true, false], trend.Points.Select(p => p.Outside));
         Assert.NotNull(trend.Band);
         Assert.Contains("2 values from", trend.Summary);
-        Assert.Contains("Latest 13 g/dL, up from 10. Reference range 12 to 17.5.", trend.Summary);
+        Assert.Contains("Latest 13 g/dL. First 10 g/dL. Reference range 12 to 17.5.", trend.Summary);
         Assert.Equal("Values outside the shaded reference range are diamonds.", trend.Note);
         Assert.Equal(["13", "10, outside the range"], trend.Rows.Select(r => r.Value));
     }

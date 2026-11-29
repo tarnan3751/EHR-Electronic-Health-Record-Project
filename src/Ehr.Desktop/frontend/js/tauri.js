@@ -1,7 +1,7 @@
 // The way to the Rust side. The page makes no network calls (AGENTS.md): it asks the Rust side through its commands
 // (src-tauri/src/main.rs), and hears from it through events.
 
-import { byId, show } from './dom.js';
+import { byId, fillNotice } from './dom.js';
 
 export const { invoke } = window.__TAURI__.core;
 export const { listen } = window.__TAURI__.event;
@@ -11,17 +11,18 @@ export const { listen } = window.__TAURI__.event;
 let signedOut = false;
 export function setSignedOut(value) {
   signedOut = value;
-  if (value) show(byId('request-error'), null);
+  if (value) fillNotice(byId('request-error'), '', null);
 }
 
-// Runs a command. If it fails, says why and returns undefined.
+// Runs a command. If it fails, says why, in the page's passive alert (#request-error) under the state "Not done."
+// unless the words start with their own, and returns undefined.
 export async function call(command, args) {
   try {
     const answer = await invoke(command, args);
-    show(byId('request-error'), null);
+    fillNotice(byId('request-error'), '', null);
     return answer;
   } catch (problem) {
-    if (!signedOut) show(byId('request-error'), String(problem));
+    if (!signedOut) fillNotice(byId('request-error'), 'Not done.', String(problem), 'danger');
     return undefined;
   }
 }

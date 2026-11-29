@@ -30,7 +30,7 @@ pub const NOT_CLINICIAN: &str = "Only a clinician can do this.";
 /// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
 pub const SIGNED_OUT: &str = "Signed out.";
 
-/// How a request didn't happen, for the page (frontend/js/admin/common.js), by `kind`.
+/// How a request didn't happen, for the page (frontend/js/dom.js), by `kind`.
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Failed {

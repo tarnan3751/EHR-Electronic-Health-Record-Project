@@ -57,7 +57,7 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
     {
         if (!authority.IsPrimaryHost)
         {
-            return new(503, ["Saving or signing needs the clinic's server. Your work is still here."]);
+            return new(503, ["Saving or signing needs the clinic's server."]);
         }
 
         var draft = await phi.ReadDraftAsync(id, patient, cancel);
@@ -218,7 +218,7 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
         // ReadDraft enforces ownership AND current panel assignment through RLS, even for a retried signature.
         if (!authority.IsPrimaryHost)
         {
-            return new(503, ["Saving or signing needs the clinic's server. Your work is still here."]);
+            return new(503, ["Saving or signing needs the clinic's server."]);
         }
 
         var draft = await phi.ReadDraftAsync(id, patient, cancel);
@@ -322,7 +322,7 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
     {
         if (!authority.IsPrimaryHost)
         {
-            return new(503, ["This change needs the clinic's server. Your reason is still here."]);
+            return new(503, ["This change needs the clinic's server."]);
         }
 
         reason = reason?.Trim();
@@ -401,7 +401,7 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
     {
         if (!authority.IsPrimaryHost)
         {
-            return new(503, ["Signing an addendum needs the clinic's server. Your text is still here."]);
+            return new(503, ["Signing an addendum needs the clinic's server."]);
         }
 
         text = text?.ReplaceLineEndings("\n").Trim();
@@ -472,7 +472,7 @@ public sealed record NoteResult(int Status, IReadOnlyList<string> Errors, Clinic
     public static NoteResult Conflict => new(409, ["This draft changed elsewhere. Open the saved draft in another tab and compare before saving again."]);
 
     // Discarding a draft saved again after the page asking was shown: the page shows it again, as it is now.
-    public static NoteResult DiscardConflict => new(409, ["This draft changed elsewhere. It's shown here as it is now. Check it before discarding it."]);
+    public static NoteResult DiscardConflict => new(409, ["This draft changed while the page was open. Check it before discarding."]);
 }
 
 // Host configuration, never supplied by an HTTP request. PostgreSQL additionally refuses replica/read-only writes.

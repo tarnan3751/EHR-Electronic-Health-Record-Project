@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::App;
 use crate::asking::{self, Failed, Role, asked};
-use crate::sync::Sync;
+use crate::sync::{self, Sync};
 
 /// Where a patient's data is, under the desktop API.
 const PATIENTS: &str = "/api/desktop/patients";
@@ -789,8 +789,9 @@ async fn start_dictation(
     .await?;
     if bound.review_id != review_id || !session_ok(&bound.session_id) || bound.max_chunk_bytes == 0
     {
+        sync::detail("start the dictation", "the answer wasn't understood");
         return Err(Failed::Problem {
-            words: "The dictation's answer wasn't understood.".to_owned(),
+            words: sync::TRY_AGAIN.to_owned(),
         });
     }
     Ok(DictationStarted {
@@ -800,6 +801,9 @@ async fn start_dictation(
         max_seconds: bound.max_seconds,
     })
 }
+
+/// Said of a recording that is empty or isn't audio.
+const NOTHING_RECORDED: &str = "Nothing recorded. Check the microphone, then dictate again.";
 
 /// The recording made on this computer for a dictation `start_dictation` began, in the web view's own format
 /// (`media_type`, never a fixed one: the server normalizes it): sent in the service's chunk size, stopped, and staged as
@@ -816,11 +820,15 @@ async fn send_dictation(
 ) -> Result<Dictated, Failed> {
     let sent = if audio.is_empty() || !media_type.starts_with("audio/") {
         Err(Failed::Problem {
-            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
+            words: NOTHING_RECORDED.to_owned(),
         })
     } else if !session_ok(session) || max_chunk_bytes == 0 {
+        sync::detail(
+            "send the dictation",
+            "the dictation session wasn't understood",
+        );
         Err(Failed::Problem {
-            words: "The dictation's answer wasn't understood.".to_owned(),
+            words: sync::TRY_AGAIN.to_owned(),
         })
     } else {
         send_and_stage(
@@ -853,7 +861,7 @@ async fn dictate(
 ) -> Result<Dictated, Failed> {
     if audio.is_empty() || !media_type.starts_with("audio/") {
         return Err(Failed::Problem {
-            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
+            words: NOTHING_RECORDED.to_owned(),
         });
     }
     let started = start_dictation(sync, (patient, draft), version).await?;
@@ -1877,10 +1885,7 @@ mod tests {
         else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let not_saved = FakeServer::start(|_| {
             (
@@ -1998,8 +2003,7 @@ mod tests {
         assert_eq!(
             note(&sync, patient, note_id, false).await.unwrap_err(),
             Failed::Problem {
-                words: "Couldn't load the note. The server answered 429 Too Many Requests."
-                    .to_owned()
+                words: "Try again.".to_owned()
             }
         );
 

@@ -505,7 +505,7 @@ mod tests {
     }
 
     fn form() -> Value {
-        json!({ "lengths": [10, 15, 20, 30, 45, 60], "timeLabel": "Time, clinic time", "reasonMaxLength": 200,
+        json!({ "lengths": [10, 15, 20, 30, 45, 60], "timeLabel": "Time (clinic time)", "reasonMaxLength": 200,
             "cancelReasonMaxLength": 500 })
     }
 
@@ -704,10 +704,7 @@ mod tests {
         else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let not_saved = FakeServer::start(|_| {
             (
@@ -826,8 +823,7 @@ mod tests {
                 .await
                 .unwrap_err(),
             Failed::Problem {
-                words: "Couldn't load the appointment. The server answered 429 Too Many Requests."
-                    .to_owned()
+                words: "Try again.".to_owned()
             }
         );
 

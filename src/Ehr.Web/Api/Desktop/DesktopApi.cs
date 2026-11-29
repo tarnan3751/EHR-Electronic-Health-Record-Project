@@ -92,7 +92,8 @@ public static class DesktopApi
         return result;
     }
 
-    static async Task<IResult> SignInAsync(SignInRequest request, DesktopSessions sessions, EhrDbContext db, CancellationToken cancellationToken)
+    static async Task<IResult> SignInAsync(
+        SignInRequest request, DesktopSessions sessions, EhrDbContext db, Ehr.Domain.Time.ClinicTime clinic, CancellationToken cancellationToken)
     {
         var missing = new Dictionary<string, string[]>();
         Require(missing, "email", request.Email);
@@ -113,7 +114,7 @@ public static class DesktopApi
         {
             DesktopSignInOutcome.SignedIn => Results.Ok(new SignInResponse(
                 signIn.Token!, signIn.ExpiresAt!.Value, signIn.DisplayName!,
-                new OfflineAccess(signIn.AccountId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()), signIn.Roles!)),
+                new OfflineAccess(signIn.AccountId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()), signIn.Roles!, clinic.Id)),
             DesktopSignInOutcome.LockedOut => Results.Json(
                 new Refusal("Account locked. Try again in 15 minutes."), statusCode: StatusCodes.Status401Unauthorized),
             DesktopSignInOutcome.NotSetUp => Results.Json(

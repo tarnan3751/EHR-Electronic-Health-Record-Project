@@ -4,13 +4,19 @@
 // in each list's panel, and the lists themselves from the row under the banner. The server holds every rule and word
 // (DesktopChartEditingApi); nothing is kept here.
 
-import { el } from '../dom.js';
-import { ask, busy, failureNotice, loading, showFields } from '../admin/common.js';
+import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, showFields, table, tag, title } from '../dom.js';
+import { clinicDay, clinicTime, plainDate } from '../time.js';
+import { ask } from '../admin/common.js';
 import { registerChartAction } from '../patients/actions.js';
-import { Flow, action, done, focused, heading, when } from './flow.js';
+import { Flow, action, missing, writeFailed } from './flow.js';
 
 const TITLE = 'Allergies, medications and diagnoses';
 const HISTORY = 'History of allergies, medications and diagnoses';
+// One entry of each list, as its form's heading names it ("Add allergy").
+const ONE = { allergies: 'allergy', medications: 'medication', diagnoses: 'diagnosis' };
+
+// A screen's heading, which takes the focus when it opens.
+const heading = (words) => title(2, words);
 
 registerChartAction({
   id: 'chart-lists',
@@ -39,7 +45,7 @@ let forms = 0;
 function notShown(flow, title, back, failed, retry, notices) {
   const shown = failureNotice(failed, 'Not shown.', retry);
   // Stopped: the lock or the sign-in takes over, and nothing is left here.
-  if (shown) flow.show(flow.backLink(back), heading(title), ...notices, focused(shown));
+  if (shown) flow.show(flow.backLink(back), heading(title), ...notices, asAnswer(shown));
   else flow.element.replaceChildren();
 }
 
@@ -51,45 +57,45 @@ async function drawLists(flow, sensitive, notices) {
     notShown(flow, TITLE, 'Back to chart', failed, () => drawLists(flow, sensitive, notices), notices);
     return;
   }
-  const again = (shown) => flow.replace((more) => drawLists(flow, shown, more));
+  const again = (shown) => flow.toggle((more) => drawLists(flow, shown, more), '[data-toggle="sensitive"]');
+  // Under break-the-glass access the server says the lists can't be changed: no way to add or change is offered.
   const add = (list, label) => (lists.canChange
-    ? [el('p', { className: 'sc-actions' }, button(label, () => flow.go((more) => drawEntry(flow, list, null, more))))]
+    ? [el('p', { className: 'sc-actions' }, link(label, () => flow.go((more) => drawEntry(flow, list, null, more)), 'sc-btn sc-btn--compact'))]
     : []);
   const change = (list, entry) => {
     if (!lists.canChange) return [];
-    const link = action('Change', () => flow.go((more) => drawEntry(flow, list, entry.id, more)));
-    link.setAttribute('aria-label', `Change: ${entry.display}`);
-    return [el('span', { className: 'sc-list__actions' }, link)];
+    const changing = action('Change', () => flow.go((more) => drawEntry(flow, list, entry.id, more)));
+    changing.setAttribute('aria-label', `Change: ${entry.display}`);
+    return [el('span', { className: 'sc-list__actions' }, changing)];
   };
   const item = (list, entry, ...main) => el('li', {}, el('span', { className: 'sc-list__main' }, ...main), ...change(list, entry));
-  const tag = (text, tone) => [' ', el('span', { className: `sc-tag sc-tag--${tone}`, textContent: text })];
-  const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
+  const tagged = (text, tone) => [' ', tag(text, tone)];
 
   const allergies = [];
   if (lists.allergies.length) {
     allergies.push(el('ul', { className: 'sc-list' }, ...lists.allergies.map((allergy) => item('allergies', allergy,
       el('strong', { textContent: allergy.display }), ...(allergy.reaction ? [`: ${allergy.reaction}`] : []),
-      ...(allergy.highRisk ? tag('High risk', 'danger') : [])))));
+      ...(allergy.highRisk ? tagged('High risk', 'danger') : [])))));
   } else if (lists.allergyStatus === 'none-known') {
     const by = lists.noKnownAllergiesRecordedBy ? ` by ${lists.noKnownAllergiesRecordedBy}` : '';
-    allergies.push(el('p', { textContent: `No known allergies (recorded ${day(lists.noKnownAllergiesRecordedAt, lists.clinicTimeZone)}${by}).` }));
+    allergies.push(el('p', { textContent: `No known allergies (recorded ${clinicDay(lists.noKnownAllergiesRecordedAt, lists.clinicTimeZone)}${by}).` }));
   } else {
     allergies.push(muted('No allergy information recorded.'));
     if (lists.canChange) {
-      const record = button('Record no known allergies', () => recordNoneKnown(flow, record, sensitive));
+      const record = button('Record no known allergies', () => recordNoneKnown(flow, record, sensitive), 'sc-btn sc-btn--compact');
       allergies.push(el('p', {}, record));
     }
   }
   const medications = lists.medications.length
     ? [el('ul', { className: 'sc-list' }, ...lists.medications.map((medication) => item('medications', medication,
       el('strong', { textContent: medication.display }), ...(medication.dosage ? [`: ${medication.dosage}`] : []),
-      ...(medication.sensitive ? tag('Sensitive', 'warning') : []))))]
+      ...(medication.sensitive ? tagged('Sensitive', 'warning') : []))))]
     : [muted('No active medications.')];
   const diagnoses = lists.diagnoses.length
     ? [el('ul', { className: 'sc-list' }, ...lists.diagnoses.map((diagnosis) => item('diagnoses', diagnosis,
       el('strong', { textContent: diagnosis.display }), ...(diagnosis.code ? [` (${diagnosis.code})`] : []),
       ...(diagnosis.onsetDate ? [` since ${plainDate(diagnosis.onsetDate)}`] : []),
-      ...(diagnosis.sensitive ? tag('Sensitive', 'warning') : []))))]
+      ...(diagnosis.sensitive ? tagged('Sensitive', 'warning') : []))))]
     : [muted('No active diagnoses.')];
 
   flow.show(
@@ -97,17 +103,13 @@ async function drawLists(flow, sensitive, notices) {
     heading(TITLE),
     ...notices,
     ...sensitiveNotice(lists, again, (count) => `${count} ${count === 1 ? 'diagnosis or medication is' : 'diagnoses or medications are'} not shown. `),
-    panel('Allergies', ...add('allergies', 'Add allergy'), ...allergies),
-    panel('Medications', ...add('medications', 'Add medication'), ...medications),
-    panel('Diagnoses', ...add('diagnoses', 'Add diagnosis'), ...diagnoses),
-    el('p', { className: 'sc-chart__more' }, action(HISTORY, () => flow.go((more) => drawHistory(flow, lists.sensitiveShown, more)))),
+    // As the chart's column of standing facts (sc-chart): each panel's "Add …" on the right of its title.
+    el('div', { className: 'sc-chart' }, el('div', { className: 'sc-chart__col' },
+      panel('Allergies', ...add('allergies', 'Add allergy'), ...allergies),
+      panel('Medications', ...add('medications', 'Add medication'), ...medications),
+      panel('Diagnoses', ...add('diagnoses', 'Add diagnosis'), ...diagnoses),
+      el('p', { className: 'sc-chart__more' }, action(HISTORY, () => flow.go((more) => drawHistory(flow, lists.sensitiveShown, more)))))),
   );
-}
-
-function button(label, onClick) {
-  const element = el('button', { type: 'button', className: 'sc-btn sc-btn--compact', textContent: label });
-  element.addEventListener('click', onClick);
-  return element;
 }
 
 function panel(title, ...content) {
@@ -117,75 +119,61 @@ function panel(title, ...content) {
   return section;
 }
 
-// Sensitive items shown, with the way to hide them; or hidden and counted, with the way to show them (logged).
+// Sensitive items shown, with the way to hide them; or hidden and counted, with the way to show them (logged). The
+// toggle is a link, as on the web's pages and the forms screen, and keeps the focus once the screen is drawn again.
 function sensitiveNotice(answer, again, hiddenWords) {
-  const info = (state, ...rest) => el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: state }), ' ', ...rest);
-  if (answer.sensitiveShown) return [info('Sensitive items shown.', 'Your view is logged. ', action('Hide sensitive items', () => again(false)))];
-  if (answer.sensitiveHidden > 0) return [info('Sensitive items hidden.', hiddenWords(answer.sensitiveHidden), action('Show sensitive items', () => again(true)))];
+  const toggle = (words, shown) => {
+    const control = action(words, () => again(shown));
+    control.dataset.toggle = 'sensitive';
+    return control;
+  };
+  const standing = (state, words, control) => {
+    const shown = notice(state, words, 'info');
+    shown.append(control);
+    return [shown];
+  };
+  if (answer.sensitiveShown) return standing('Sensitive items shown.', 'Your view is logged. ', toggle('Hide sensitive items', false));
+  if (answer.sensitiveHidden > 0) return standing('Sensitive items hidden.', hiddenWords(answer.sensitiveHidden), toggle('Show sensitive items', true));
   return [];
 }
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-// A date as the chart writes it, "Mar 4, 2026", from "2026-03-04".
-function plainDate(date) {
-  const [year, month, dayOf] = date.split('-').map(Number);
-  return `${MONTHS[month - 1]} ${dayOf}, ${year}`;
-}
-
-// A moment's day on the clinic's calendar, "Mar 4, 2026".
-const day = (moment, zone) => when(moment, zone).split(' ').slice(0, 3).join(' ');
 
 async function recordNoneKnown(flow, control, sensitive) {
   const answer = await busy(control, () => ask('chart_no_known_allergies', { patient: flow.patient.id }));
   if (!flow.isOpen()) return;
   if (answer.value) {
-    flow.changed = true;
-    await flow.replace((notices) => drawLists(flow, sensitive, notices), [done('Saved.', answer.value.notice)]);
+    flow.wrote();
+    await flow.replace((notices) => drawLists(flow, sensitive, notices), [answerNotice('Saved.', answer.value.notice)]);
     return;
   }
   const { failed } = answer;
   if (failed.kind === 'stopped') return;
-  if (failed.kind === 'unknown') flow.changed = true;
+  if (failed.kind === 'unknown') flow.wrote();
   // The lists as they are now, with what happened.
-  await flow.replace((notices) => drawLists(flow, sensitive, notices), [focused(failureNotice(failed, 'Not saved.'))]);
+  await flow.replace((notices) => drawLists(flow, sensitive, notices), [writeFailed(failed, 'Not saved.', 'Check the allergies before recording again.')]);
 }
 
 // The entry form: a new entry of `list`, or the entry `entryId`.
 async function drawEntry(flow, list, entryId, notices) {
-  flow.element.replaceChildren(heading('Loading…'), loading());
+  const named = `${entryId ? 'Change' : 'Add'} ${ONE[list]}`;
+  flow.element.replaceChildren(heading(named), loading());
   const { value: form, failed } = await ask('chart_entry', { patient: flow.patient.id, list, entry: entryId });
   if (!flow.isOpen()) return;
   if (failed) {
-    notShown(flow, entryId ? 'Change entry' : 'Add entry', `Back to ${TITLE.toLowerCase()}`, failed, () => drawEntry(flow, list, entryId, notices), notices);
+    notShown(flow, named, `Back to ${TITLE.toLowerCase()}`, failed, () => drawEntry(flow, list, entryId, notices), notices);
     return;
   }
   const id = `entry-${++forms}`;
   const formNotice = el('div');
   const fields = form.fields;
-  const errorFor = (name, controlId) => {
-    const error = el('p', { className: 'sc-field__error', id: `${controlId}-error` });
-    error.dataset.for = name;
-    return error;
-  };
-  const labelled = (name, label, control, ...after) => {
-    control.id ||= `${id}-${name}`;
-    control.name = name;
-    control.setAttribute('aria-describedby', [`${control.id}-error`, ...after.filter((part) => part.id).map((part) => part.id)].join(' '));
-    return el('div', { className: 'sc-field' }, el('label', { htmlFor: control.id }, ...label), control, errorFor(name, control.id), ...after);
-  };
   const text = (name, label, value, listId) => {
-    const input = el('input', { className: 'sc-field__input', value: value ?? '', maxLength: form.maximumLength, autocomplete: 'off' });
+    const input = el('input', { value: value ?? '', maxLength: form.maximumLength, autocomplete: 'off' });
     if (listId) input.setAttribute('list', listId);
-    return labelled(name, [label], input);
+    return field(label, name, input);
   };
-  const date = (name, label, value) => labelled(name, [label], el('input', { className: 'sc-field__input', type: 'date', value: value ?? '' }));
-  const choice = (name, label, value, options, optional) => {
-    const select = el('select', { className: 'sc-field__input' },
-      ...(optional ? [el('option', { value: '', textContent: 'Not recorded' })] : []),
-      ...options.map((option) => el('option', { value: option.code, textContent: option.name, selected: option.code === value })));
-    return labelled(name, [label], select);
-  };
+  const date = (name, label, value) => field(label, name, el('input', { type: 'date', value: value ?? '' }));
+  const choice = (name, label, value, options, optional) => field(label, name, el('select', {},
+    ...(optional ? [el('option', { value: '', textContent: 'Not recorded' })] : []),
+    ...options.map((option) => el('option', { value: option.code, textContent: option.name, selected: option.code === value }))));
 
   // The name, picked from the reference codes as the clinician types (the page's js/code-search.js).
   const codes = el('datalist', { id: `${id}-codes` });
@@ -194,10 +182,13 @@ async function drawEntry(flow, list, entryId, notices) {
   // The web's Entry page's ids: the shared stylesheet gives the name, with its hint under it, a row of its own
   // (sc-formgrid), so the fields after it stay in line. One entry form is drawn at a time.
   const hint = el('p', { className: 'sc-field__hint', id: 'entry-name-hint' }, form.hint, status);
-  const name = el('input', { id: 'entry-name', className: 'sc-field__input', value: fields.name ?? '', maxLength: form.maximumLength, autocomplete: 'off', required: true });
+  const name = el('input', { value: fields.name ?? '', maxLength: form.maximumLength, autocomplete: 'off' });
   name.setAttribute('list', codes.id);
   searchCodes(flow, name, codes, status, form.kind);
-  const parts = [labelled('name', [`${form.label} `, el('span', { textContent: '(required)' })], name, hint), codes];
+  const nameField = field(form.label, 'name', name, { required: true, id: 'entry-name' });
+  nameField.append(hint);
+  name.setAttribute('aria-describedby', 'entry-name-error entry-name-hint');
+  const parts = [nameField, codes];
   if (list === 'allergies') {
     const reactions = el('datalist', { id: `${id}-reactions` }, ...form.reactions.map((reaction) => el('option', { value: reaction })));
     parts.push(text('reaction', 'Reaction', fields.reaction, reactions.id), reactions,
@@ -217,13 +208,15 @@ async function drawEntry(flow, list, entryId, notices) {
     parts.push(el('div', { className: 'sc-field' }, el('label', { className: 'sc-check', htmlFor: box.id }, box, ' Sensitive'), boxHint));
   }
   const submit = el('button', { className: 'sc-btn sc-btn--primary', textContent: `Save ${form.one}` });
-  const element = el('form', { className: 'sc-form sc-formcard sc-formcard--wide sc-formgrid' }, formNotice, ...parts,
+  // The guide's validation, not the browser's: the messages beside the fields, the page's words (ChartEntries).
+  const element = el('form', { className: 'sc-form sc-formcard sc-formcard--wide sc-formgrid', noValidate: true }, formNotice, ...parts,
     el('div', { className: 'sc-actions' }, submit, action('Cancel', () => flow.back())));
 
   element.addEventListener('submit', async (event) => {
     event.preventDefault();
     const value = (field) => element.elements[field]?.value ?? null;
     const optional = (field) => value(field) || null;
+    if (missing(element, formNotice, [['name', !name.value.trim(), `${form.label} is required.`]])) return;
     const sent = {
       name: value('name'), status: value('status'), reaction: optional('reaction'), severity: optional('severity'),
       criticality: optional('criticality'), dosage: optional('dosage'), started: optional('started'), stopped: optional('stopped'),
@@ -233,8 +226,8 @@ async function drawEntry(flow, list, entryId, notices) {
     const answer = await busy(submit, () => ask('chart_save_entry', { patient: flow.patient.id, list, entry: entryId, fields: sent }));
     if (!flow.isOpen()) return;
     if (answer.value) {
-      flow.changed = true;
-      await showListsAfter(flow, [done(answer.value.notice)]);
+      flow.wrote();
+      await showListsAfter(flow, [answerNotice(answer.value.notice)]);
       return;
     }
     const { failed } = answer;
@@ -248,14 +241,14 @@ async function drawEntry(flow, list, entryId, notices) {
     }
     if (failed.kind === 'unknown') {
       // It may have been saved: the lists as they are now, so the clinician sees.
-      flow.changed = true;
-      await showListsAfter(flow, [focused(failureNotice(failed, 'Not saved.'))]);
+      flow.wrote();
+      await showListsAfter(flow, [writeFailed(failed, 'Not saved.', `Check the ${list} before saving again.`)]);
       return;
     }
     // Nothing saved (no server, the entry changed, or not one of their patients): the form keeps what was typed.
-    const shown = focused(failureNotice(failed, 'Not saved.'));
+    const shown = writeFailed(failed, 'Not saved.');
     formNotice.replaceChildren(...(shown ? [shown] : []));
-    shown?.focus();
+    focusAnswer(formNotice);
   });
 
   flow.show(flow.backLink(`Back to ${TITLE.toLowerCase()}`), heading(form.heading), ...notices, element);
@@ -291,7 +284,7 @@ function searchCodes(flow, input, codes, status, kind) {
       if (mine !== latest || !flow.isOpen()) return;
       if (failed) {
         codes.replaceChildren();
-        say(failed.kind === 'stopped' ? ' Signed out. Sign in again to see suggestions.' : ' Suggestions need the clinic\'s server or the cloud server.');
+        say(failed.kind === 'stopped' ? ' Signed out. Sign in again to see suggestions.' : failed.kind === 'unreachable' ? ' Offline. No suggestions.' : ' No suggestions.');
         return;
       }
       codes.replaceChildren(...options.map((option) => el('option', { value: option.name, label: option.label ?? '' })));
@@ -309,19 +302,19 @@ async function drawHistory(flow, sensitive, notices) {
     notShown(flow, HISTORY, back, failed, () => drawHistory(flow, sensitive, notices), notices);
     return;
   }
-  const again = (shown) => flow.replace((more) => drawHistory(flow, shown, more));
+  const again = (shown) => flow.toggle((more) => drawHistory(flow, shown, more), '[data-toggle="sensitive"]');
+  const zone = history.clinicTimeZone;
+  // As the web's History: who and which list on one line each (sc-table__fit); the entry and the change take the rest.
   const content = history.changes.length
-    ? [el('div', { className: 'sc-table-wrap' }, el('table', { className: 'sc-table' },
-      el('thead', {}, el('tr', {}, ...[['When', 'sc-table__fit'], ['By', 'sc-table__fit'], ['List', 'sc-table__fit'], ['Entry', ''], ['Change', '']]
-        .map(([words, className]) => el('th', { scope: 'col', className, textContent: words })))),
-      el('tbody', {}, ...history.changes.map((change) => el('tr', {},
-        el('td', { className: 'sc-table__mono', textContent: when(change.changedAt, history.clinicTimeZone) }),
-        el('td', { textContent: change.changedBy }),
-        el('td', { textContent: change.list }),
-        el('td', {}, el('strong', { textContent: change.entry })),
-        el('td', {}, ...change.change.map((line) => el('div', { textContent: line })))))))),
-    ...(history.more ? [el('p', { className: 'sc-muted', textContent: `Latest ${history.limit} changes.` })] : [])]
-    : [el('p', { className: 'sc-empty', textContent: 'No changes.' })];
+    ? [table('', [['When', 'sc-table__fit'], ['By', 'sc-table__fit'], ['List', 'sc-table__fit'], ['Entry'], ['Change']],
+      history.changes.map((change) => el('tr', {},
+        cell('sc-table__mono', clinicTime(change.changedAt, zone)),
+        cell('sc-table__fit', change.changedBy),
+        cell('sc-table__fit', change.list),
+        cell('', el('strong', { textContent: change.entry })),
+        cell('', ...change.change.map((line) => el('div', { textContent: line })))))),
+    ...(history.more ? [muted(`Latest ${history.limit} changes.`)] : [])]
+    : [empty('No changes.')];
   flow.show(flow.backLink(back), heading(HISTORY), ...notices,
     ...sensitiveNotice(history, again, (count) => `${count} ${count === 1 ? 'change is' : 'changes are'} not shown. `),
     ...content);

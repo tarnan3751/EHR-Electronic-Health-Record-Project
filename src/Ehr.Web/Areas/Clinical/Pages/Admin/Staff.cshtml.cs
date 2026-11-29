@@ -103,6 +103,10 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
                 ModelState.Clear();
                 Input = new InviteForm();
             }
+            else if (InviteForm.IsEmailTaken(invitation.Result))
+            {
+                ModelState.AddModelError($"{nameof(Input)}.{nameof(InviteForm.Email)}", InviteForm.EmailTaken);
+            }
             else
             {
                 foreach (var error in invitation.Result.Errors)

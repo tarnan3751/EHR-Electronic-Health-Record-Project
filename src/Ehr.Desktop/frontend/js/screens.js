@@ -13,7 +13,7 @@
 //   backLink(words)   the way back for a screen's head (docs/brand: sc-back), "Back to …" in the words of the screen
 //                     it returns to.
 
-import { el } from './dom.js';
+import { backLink, pageHead } from './dom.js';
 
 export function screens(section, returned = () => {}) {
   // The screens covered, the latest last, each with where the page was scrolled.
@@ -55,12 +55,7 @@ export function screens(section, returned = () => {}) {
       show('main', false);
     },
     backLink(words) {
-      const link = el('a', { className: 'sc-back', href: '#', textContent: words });
-      link.addEventListener('click', (event) => {
-        event.preventDefault();
-        api.back();
-      });
-      return el('div', { className: 'sc-pagehead' }, el('p', {}, link));
+      return pageHead(backLink(words, () => api.back()));
     },
   };
   return api;

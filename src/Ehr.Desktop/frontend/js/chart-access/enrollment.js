@@ -1,13 +1,15 @@
-// "Portal enrollment code", a chart action: the web chart's "Issue an enrollment code" (Chart.cshtml, Patient portal),
-// for the patient to register in the portal. The code is shown once, here, and never kept: closing the screen
+// "Issue an enrollment code", a chart action as on the web chart (Chart.cshtml, Patient portal), opening the screen
+// "Enrollment code": a code for the patient to register in the portal. The code is shown once, here, and never kept: closing the screen
 // empties it (patients/actions.js).
 
-import { announced, ask, busy, failureNotice } from '../admin/common.js';
-import { button, el } from '../dom.js';
+import { ask } from '../admin/common.js';
+import { asAnswer, busy, button, el, failureNotice, focusAnswer, muted } from '../dom.js';
 import { listen } from '../tauri.js';
-import { draw, head, muted } from './common.js';
+import { chartChanged } from '../chart-editing/flow.js';
+import { draw, head } from './common.js';
 
-const TITLE = 'Portal enrollment code';
+// The screen's title; the chart's action is "Issue an enrollment code" (index.js).
+const TITLE = 'Enrollment code';
 
 // The screen open, if any: the lock closes it, so the code isn't on screen again after the unlock.
 let shown = null;
@@ -35,16 +37,24 @@ async function issueCode(patient, screen, place, issue) {
   const { value: code, failed } = await ask('chart_enrollment_code', { patient: patient.id });
   if (!screen.isOpen()) return;
   if (!code) {
-    const why = failureNotice(failed, 'Not issued.');
-    if (why) place.replaceChildren(why);
+    // Not confirmed, a code may have been issued (and never shown): the chart is told all the same.
+    if (failed.kind === 'unknown') chartChanged(patient.id);
+    const why = asAnswer(failureNotice(failed, 'Not issued.'));
+    if (why) {
+      place.replaceChildren(why);
+      focusAnswer(place);
+    }
     return;
   }
-  const shown = announced(el('section', { className: 'sc-notice sc-notice--info', tabIndex: -1 },
-    el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Enrollment code.' }),
-      ` Shown only once. Single use, valid for ${code.validDays} days.`),
-    el('p', { className: 'mono-code', textContent: code.code })), 'info');
+  chartChanged(patient.id);
+  // The answer to the action, focused and not announced (dom.js asAnswer). The answer gives how many days the code
+  // works, not the day it ends.
+  const shown = asAnswer(el('section', { className: 'sc-notice sc-notice--success' },
+    el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Code issued.' }),
+      ` Give it to the patient now. It isn't shown again and works once, for ${code.validDays} days.`),
+    el('p', { className: 'mono-code', textContent: code.code })));
   place.replaceChildren(shown);
   // As on the chart: once shown, the button is gone; another code needs the screen opened again.
   issue.closest('.sc-actions').remove();
-  shown.focus();
+  focusAnswer(place);
 }

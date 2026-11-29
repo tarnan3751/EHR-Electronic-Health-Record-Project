@@ -93,7 +93,7 @@ impl App {
         self.store
             .as_ref()
             .map(store::lock)
-            .map_err(|problem| format!("The local database couldn't be opened ({problem})."))
+            .map_err(|problem| no_data(problem))
     }
 
     fn sync(&self) -> Result<&sync::Sync, String> {
@@ -275,8 +275,10 @@ struct Status {
     /// The server that answered; none while offline.
     server: Option<String>,
     problem: Option<String>,
-    /// When the round ended, in milliseconds since 1970, for the page to show in local time.
+    /// When the round ended, in milliseconds since 1970, for the page to show on the clinic's clock.
     checked_at: Option<u64>,
+    /// The clinic's time zone, an IANA name, from the sign-in; none while signed out or from an older server's.
+    clinic_time_zone: Option<String>,
 }
 
 #[derive(Serialize, Default)]
@@ -344,6 +346,11 @@ fn view(app: State<'_, App>) -> Result<View, String> {
         },
         status: Status {
             account: app.sync.as_ref().ok().and_then(sync::Sync::account),
+            clinic_time_zone: app
+                .sync
+                .as_ref()
+                .ok()
+                .and_then(sync::Sync::clinic_time_zone),
             ..app.status().clone()
         },
     })
@@ -396,7 +403,15 @@ fn offline_chart(app: State<'_, App>, patient: Uuid) -> Result<OfflineChart, Str
 }
 
 /// Said to an account that isn't a clinician's; the page doesn't offer the Patients view (frontend/js/views.js).
-const PATIENTS_ARE_FOR_CLINICIANS: &str = "Patients are for clinicians.";
+const PATIENTS_ARE_FOR_CLINICIANS: &str = asking::NOT_CLINICIAN;
+
+/// What the commands that need the local database say when it couldn't be opened; `problem` goes to the detail line.
+fn no_data(problem: &str) -> String {
+    sync::detail("open the local database", problem);
+    NO_DATA.to_owned()
+}
+
+const NO_DATA: &str = "SwiftChart couldn't open its data. Quit SwiftChart and open it again.";
 
 impl App {
     /// What the Patients view's commands use, once the window is unlocked and the session is a clinician's within its
@@ -411,10 +426,7 @@ impl App {
             return Err(PATIENTS_ARE_FOR_CLINICIANS.to_owned());
         }
         sync.with_clinician(None, |_| Ok(()))?;
-        let store = self
-            .store
-            .as_ref()
-            .map_err(|problem| format!("The local database couldn't be opened ({problem})."))?;
+        let store = self.store.as_ref().map_err(|problem| no_data(problem))?;
         Ok((sync, store))
     }
 
@@ -1075,7 +1087,7 @@ fn open_in_browser(app: State<'_, App>) -> Result<(), String> {
 /// answered a round, in the computer's browser.
 fn open_web(app: &App, path: &str) -> Result<(), String> {
     let server = app.status().server.clone();
-    let server = server.ok_or("Not opened. No server can be reached.")?;
+    let server = server.ok_or("Not opened. Offline.")?;
     let mut browser = browser_command(&format!("{server}{path}"))
         .and_then(|mut command| command.spawn().ok())
         .ok_or(NOT_OPENED)?;
@@ -1222,7 +1234,7 @@ fn save(app: &App, edit: Option<(Uuid, i64)>, shortcut: &str, body: &str) -> Res
             .iter()
             .any(|phrase| phrase.shortcut == normalized && Some(phrase.id) != id)
     {
-        problems.insert("shortcut", "This shortcut is already in use.");
+        problems.insert("shortcut", "Shortcut is already in use.");
     }
     if !problems.is_empty() {
         return Ok(Save::Problems { problems });

@@ -57,7 +57,7 @@ public static class DesktopInboxApi
     // The inbox page's words.
     const string MarkingNeedsTheClinic = "Marking an item done needs the clinic's server.";
 
-    const string NothingToMark = "Nothing to mark. That item may already be done.";
+    const string NothingToMark = "Nothing to mark.";
 
     const string OpenFromTheChart = "Open from the patient's chart.";
 
@@ -66,7 +66,7 @@ public static class DesktopInboxApi
     // The conversation page's words.
     const string AddToReply = "To reply, add this patient to My patients.";
 
-    const string CantSendNow = "Messages can't be sent until the clinic's server is back.";
+    const string CantSendNow = "Sending messages needs the clinic's server.";
 
     // Under the desktop's data group (DesktopApi): the clinician's inbox.
     public static RouteGroupBuilder MapDesktopInbox(this RouteGroupBuilder data)

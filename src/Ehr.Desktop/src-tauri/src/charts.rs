@@ -152,6 +152,13 @@ pub struct Chart {
     /// and in one stored before it was sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_vitals: Option<Vec<Vital>>,
+    /// The patient's family and given names apart, for "Family, Given"
+    /// (`name` is given name first). Absent from copies made before they
+    /// were kept, and from an older server's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_name: Option<String>,
 }
 
 /// A vital sign's newest value as the web chart shows it (CachedVital in
@@ -247,10 +254,14 @@ pub struct Updated {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChartSummary {
     pub id: String,
     pub name: String,
     pub mrn: String,
+    /// From the kept chart, when it has them (Chart::family_name).
+    pub family_name: Option<String>,
+    pub given_name: Option<String>,
 }
 
 pub fn initialize(connection: &Connection) -> Result<()> {
@@ -355,7 +366,8 @@ pub fn updated(connection: &Connection, owner: Uuid) -> Result<Option<Updated>> 
 /// The downloaded set: the Offline charts view's panel, and the draft sync's scope.
 pub fn panel(connection: &Connection, owner: Uuid) -> Result<Vec<ChartSummary>> {
     let mut statement = connection.prepare(
-        "SELECT patient_id, name, mrn FROM offline_charts
+        "SELECT patient_id, name, mrn, json_extract(chart, '$.familyName'),
+                json_extract(chart, '$.givenName') FROM offline_charts
          WHERE clinician_id = ?1 AND downloaded = 1 ORDER BY name, patient_id",
     )?;
     let rows = statement.query_map([owner.to_string()], |row| {
@@ -363,6 +375,8 @@ pub fn panel(connection: &Connection, owner: Uuid) -> Result<Vec<ChartSummary>> 
             id: row.get(0)?,
             name: row.get(1)?,
             mrn: row.get(2)?,
+            family_name: row.get(3)?,
+            given_name: row.get(4)?,
         })
     })?;
     rows.collect()
@@ -671,6 +685,62 @@ mod tests {
         let second = updated(&db, owner).unwrap().unwrap();
         assert!(second.at > first.at);
         assert_eq!(second.clinic_time_zone, None);
+    }
+
+    /// The downloaded set names each patient's family and given names apart when the server sent them, and none for a
+    /// chart from an older server, whose `name` stays as it came.
+    #[test]
+    fn the_downloaded_set_names_family_and_given_apart() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let owner = Uuid::now_v7();
+        let chart = |id: &str, names: &str| -> Chart {
+            serde_json::from_str(&format!(
+                r#"{{"id":"{id}","name":"Avery Synthetic","mrn":"SYN1","birthDate":"1980-01-01","gender":"unknown",
+                "allergies":[],"medications":[],"conditions":[],"visits":[]{names}}}"#
+            ))
+            .unwrap()
+        };
+        let named = chart(
+            "018f0000-0000-7000-8000-000000000001",
+            r#","familyName":"Synthetic","givenName":"Avery""#,
+        );
+        let older = chart("018f0000-0000-7000-8000-000000000002", "");
+        replace_panel(&mut db, owner, &[named, older], None).unwrap();
+
+        let listed: Vec<_> = panel(&db, owner)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.id, c.name, c.family_name, c.given_name))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    "018f0000-0000-7000-8000-000000000001".to_owned(),
+                    "Avery Synthetic".to_owned(),
+                    Some("Synthetic".to_owned()),
+                    Some("Avery".to_owned())
+                ),
+                (
+                    "018f0000-0000-7000-8000-000000000002".to_owned(),
+                    "Avery Synthetic".to_owned(),
+                    None,
+                    None
+                ),
+            ]
+        );
+        let kept = get(
+            &db,
+            owner,
+            "018f0000-0000-7000-8000-000000000001".parse().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (kept.family_name.as_deref(), kept.given_name.as_deref()),
+            (Some("Synthetic"), Some("Avery"))
+        );
     }
 
     /// A store made before the Patients view gains its columns and tables in place, its charts kept and taken for

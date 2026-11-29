@@ -210,7 +210,7 @@ public static class DesktopScheduleApi
         allergies.Any(a => a.Code != AllergyIntolerance.NoKnownAllergy) ? "listed" : allergies.Count > 0 ? "none-known" : "not-recorded");
 
     static WhenForm Form(ClinicTime clinic) =>
-        new(Appointments.Lengths, $"Time, {clinic.ClockName}", Appointments.MaximumLength, Appointments.MaximumReasonLength);
+        new(Appointments.Lengths, $"Time ({clinic.ClockName})", Appointments.MaximumLength, Appointments.MaximumReasonLength);
 
     static string Day(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
