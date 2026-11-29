@@ -1456,6 +1456,7 @@ fn main() {
             chart_editing::chart_codes,
             inbox::inbox_items,
             inbox::inbox_mark_done,
+            inbox::inbox_count,
             inbox::messages_list,
             inbox::messages_thread,
             inbox::messages_start,

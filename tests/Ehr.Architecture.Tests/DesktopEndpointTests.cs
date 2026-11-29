@@ -26,8 +26,12 @@ public class DesktopEndpointTests
     // Signed in, and never refused for the version: so an old build's lock opens and it can sign out.
     static readonly string[] Unversioned = ["/api/desktop/unlock", "/api/desktop/sign-out"];
 
+    // Signed in with either token, and refused for the version: the inbox's count for the app bar, which is about the
+    // caller's own work, as the web's app bar shows it to clinicians and administrators.
+    static readonly string[] EitherToken = ["/api/desktop/inbox/count"];
+
     // Under /api/desktop and not patient data: the anonymous routes, those either token may use, and the administration.
-    static readonly string[] NotPatientData = [.. Anonymous, .. Unversioned];
+    static readonly string[] NotPatientData = [.. Anonymous, .. Unversioned, .. EitherToken];
 
     // What the web's admin pages offer: an administrator's token only (DesktopAdmin).
     const string AdministrationPrefix = DesktopAdminApi.Path + "/";
@@ -85,7 +89,7 @@ public class DesktopEndpointTests
         {
             "/api/desktop/patients/{id:guid}/chart", "/api/desktop/patients/{id:guid}/emergency-access", "/api/desktop/patients/{id:guid}/assign",
             "/api/desktop/patients/{id:guid}/unassign", "/api/desktop/offline-panel", "/api/desktop/drafts/pull", "/api/sync/quick-texts/", "/api/desktop/admin/staff",
-            "/api/desktop/inbox/", "/api/desktop/inbox/{id:guid}/done", "/api/desktop/patients/{id:guid}/messages", "/api/desktop/patients/{id:guid}/messages/{thread:guid}",
+            "/api/desktop/inbox/", "/api/desktop/inbox/{id:guid}/done", "/api/desktop/inbox/count", "/api/desktop/patients/{id:guid}/messages", "/api/desktop/patients/{id:guid}/messages/{thread:guid}",
             "/api/desktop/patients/{id:guid}/messages/{thread:guid}/reply",
             "/api/desktop/schedule/", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}", "/api/desktop/patients/{patientId:guid}/appointments/",
             "/api/desktop/patients/{patientId:guid}/appointments/new", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/check-in",

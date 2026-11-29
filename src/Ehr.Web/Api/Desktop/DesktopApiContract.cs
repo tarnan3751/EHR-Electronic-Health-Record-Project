@@ -15,6 +15,9 @@ public sealed record SignInResponse(
     string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess, IReadOnlyList<string> Roles,
     string? ClinicTimeZone = null);
 
+// How many items in the signed-in staff member's inbox still need action, for the app bar (GET /api/desktop/inbox/count).
+public sealed record InboxCount(int Waiting);
+
 // Why a sign-in, an unlock or a request was refused, in words for the person. Code: a stable name for the refusal, for
 // the desktop to act on rather than the words, given only where one is said here (RefusalCodes); absent otherwise, so
 // every other refusal is as it was.
