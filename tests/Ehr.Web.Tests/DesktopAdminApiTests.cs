@@ -616,7 +616,10 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var inbox = JsonSerializer.Deserialize<AdminInbox>(text, JsonSerializerOptions.Web)!;
-        Assert.Equal([InboxItemKind.EmergencyAccessReview, InboxItemKind.UnroutedResult], inbox.Items.Select(i => i.Kind).Order());
+        // An account that becomes an administrator gets the accesses other tests here left waiting too
+        // (72-emergency-access-review.sql), so the access items are this test's and theirs; nothing of another kind.
+        Assert.Equal([InboxItemKind.EmergencyAccessReview, InboxItemKind.UnroutedResult], inbox.Items.Select(i => i.Kind).Distinct().Order());
+        Assert.Equal(unrouted, Assert.Single(inbox.Items, i => i.Kind == InboxItemKind.UnroutedResult).Id);
         Assert.Contains(inbox.Items, i => i.Id == unrouted && i.PatientId == patient);
         Assert.Contains(inbox.Items, i => i.EmergencyAccessId == access.Id && i.PatientId == access.Patient);
         Assert.DoesNotContain(inbox.Items, i => i.Id == result || i.Id == message);
@@ -633,7 +636,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
 
         // The web Inbox page, for the same account, as before: every item, the patient by name, and the reads recorded.
         var page = await (await SignInAsync(apps.OnPrem, dual)).Client.GetStringAsync("/inbox", Cancel);
-        Assert.Equal(4, Count(page, "data-inbox-item="));
+        Assert.Equal(3 + inbox.Items.Count(i => i.Kind == InboxItemKind.EmergencyAccessReview), Count(page, "data-inbox-item="));
         Assert.Contains("Dualinboxed, Synthetic", page);
         Assert.Contains("Reviewedchart, Synthetic", page);
         Assert.True(await apps.AuditEventsAsync(AuditActions.Read, actorId: dual.Id, patientId: patient) > 0);
