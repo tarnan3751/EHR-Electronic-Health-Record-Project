@@ -221,6 +221,155 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(["patient unread"], await RowsAsync(apps, patient, "sender_kind || CASE WHEN read_at IS NULL THEN ' unread' ELSE ' read' END"));
     }
 
+    // The patient is told by email as the pages tell them: once for a start or a reply when they had no other unread
+    // message from the clinic, never for a second before they have read the first, and never for anything refused.
+    [Fact]
+    public async Task The_patient_is_emailed_once_and_never_for_a_refusal()
+    {
+        var (clinician, patient, _, portal) = await CareAsync(apps, "Dr. Desk Email");
+        var thread = await StartAsync(portal.Client, "Synthetic: an email question", "Synthetic: will I hear back?");
+        var stranger = await apps.CreateStaffAsync("Dr. Desk Email Stranger", StaffRoles.Clinician);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var strangers = await apps.DesktopSignInAsync(apps.OnPrem, stranger);
+        var emails = apps.Emails.Sent.Count;
+
+        foreach (var (path, by, body, status) in new (string, string, object, HttpStatusCode)[]
+        {
+            (Reply(patient, thread), token, new { body = " " }, HttpStatusCode.BadRequest),
+            (Threads(patient), token, new { subject = "", body = "Synthetic: no subject." }, HttpStatusCode.BadRequest),
+            (Reply(patient, thread), strangers, new { body = "Synthetic: not mine." }, HttpStatusCode.Forbidden),
+            (Threads(patient), strangers, new { subject = "Synthetic: s", body = "Synthetic: b" }, HttpStatusCode.Forbidden),
+            (Reply(patient, Guid.NewGuid()), token, new { body = "Synthetic: nowhere." }, HttpStatusCode.NotFound),
+        })
+        {
+            using var refused = await PostAsync(apps.OnPrem, path, by, body);
+            Assert.Equal(status, refused.StatusCode);
+        }
+
+        Assert.Equal(emails, apps.Emails.Sent.Count);
+
+        await AnswerAsync<ConversationSent>(await PostAsync(apps.OnPrem, Reply(patient, thread), token, new { body = "Synthetic: yes, soon." }));
+        Assert.Equal(emails + 1, apps.Emails.Sent.Count);
+        Assert.Equal("New message from your clinic", apps.Emails.Sent.Last().Subject);
+        Assert.DoesNotContain("soon", apps.Emails.Sent.Last().Body);
+        await AnswerAsync<ConversationSent>(await PostAsync(apps.OnPrem, Reply(patient, thread), token, new { body = "Synthetic: and again." }));
+        await AnswerAsync<ConversationSent>(await PostAsync(apps.OnPrem, Threads(patient), token, new { subject = "Synthetic: more", body = "Synthetic: unread still." }));
+        Assert.Equal(emails + 1, apps.Emails.Sent.Count);
+
+        // Once the patient has read them, a new conversation tells them again.
+        Assert.Contains("Synthetic: unread still.", await portal.Client.GetStringAsync(
+            $"/portal/messages/{(await RowsAsync(apps, patient, "id::text", "message_threads", "id", "subject = 'Synthetic: more'")).Single()}", Cancel));
+        Assert.Contains("Synthetic: and again.", await portal.Client.GetStringAsync($"/portal/messages/{thread}", Cancel));
+        await AnswerAsync<ConversationSent>(await PostAsync(apps.OnPrem, Threads(patient), token, new { subject = "Synthetic: later", body = "Synthetic: after reading." }));
+        Assert.Equal(emails + 2, apps.Emails.Sent.Count);
+    }
+
+    // A reply in a real conversation is held to the page's rules, with its words, and nothing is sent or told.
+    [Fact]
+    public async Task A_reply_the_page_refuses_is_refused_with_its_words()
+    {
+        var (clinician, patient, _, portal) = await CareAsync(apps, "Dr. Desk Reply Rules");
+        var thread = await StartAsync(portal.Client, "Synthetic: rules", "Synthetic: a question.");
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var emails = apps.Emails.Sent.Count;
+
+        foreach (var (body, problem) in new[] { ("", "Write your message."), ("   ", "Write your message."), (new string('a', 4001), "Shorten the message to 4000 characters or fewer.") })
+        {
+            using var refused = await PostAsync(apps.OnPrem, Reply(patient, thread), token, new { body });
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            var errors = (await refused.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors");
+            Assert.Equal([problem], errors.GetProperty("body").EnumerateArray().Select(e => e.GetString()));
+        }
+
+        Assert.Equal(["patient"], await RowsAsync(apps, patient, "sender_kind"));
+        Assert.Equal(emails, apps.Emails.Sent.Count);
+        Assert.Empty(await WritesSinceAsync(clinician.Id, patient, DateTimeOffset.MinValue));
+    }
+
+    // Under emergency access a clinician reads but never starts a conversation: the page's words, nothing saved.
+    [Fact]
+    public async Task Starting_a_conversation_under_emergency_access_is_refused()
+    {
+        var access = await EmergencyAccessFlows.GrantAsync(apps, "Dr. Desk Covering Start");
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, access.Clinician);
+
+        using var refused = await PostAsync(apps.OnPrem, Threads(access.Patient), token, new { subject = "Synthetic: s", body = "Synthetic: b" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal("To reply, add this patient to My patients.", await ProblemAsync(refused));
+        Assert.Empty(await RowsAsync(apps, access.Patient, "id::text", "message_threads", "id"));
+        Assert.Empty(await apps.QueryAsync(
+            "SELECT id::text FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND table_name IN ('message_threads', 'messages')",
+            ("a", access.Clinician.Id), ("p", access.Patient)));
+    }
+
+    // An item the inbox doesn't mark done by hand, an order's results to acknowledge, is refused here as the page offers
+    // no button for it, and stays to do.
+    [Fact]
+    public async Task An_item_done_elsewhere_is_not_marked_done_here()
+    {
+        var (clinician, patient, _, _) = await CareAsync(apps, "Dr. Desk Results");
+        var results = Guid.CreateVersion7();
+        await using (var db = await apps.OpenDatabaseAsync())
+        {
+            await using var command = new Npgsql.NpgsqlCommand(
+                """
+                INSERT INTO ehr.inbox_items (id, recipient_id, kind, patient_id, summary, created_at, source_table, source_id)
+                VALUES (@id, @recipient, 'result', @patient, 'Synthetic: results to acknowledge', now(), 'orders', @source)
+                """, db);
+            command.Parameters.AddWithValue("id", results);
+            command.Parameters.AddWithValue("recipient", clinician.Id);
+            command.Parameters.AddWithValue("patient", patient);
+            command.Parameters.AddWithValue("source", Guid.NewGuid());
+            await command.ExecuteNonQueryAsync(Cancel);
+        }
+
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var listed = Assert.Single((await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token)).Items);
+        Assert.Equal((false, "results", "Open the results"), (listed.MarkDone, listed.Opens!.Target, listed.Opens.Words));
+
+        using var refused = await PostAsync(apps.OnPrem, $"{Inbox}/{results}/done", token, null);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.False(await InboxTests.IsDoneAsync(apps, results));
+        Assert.Empty(await WritesAsync(clinician.Id, results));
+    }
+
+    // Two of the care team opening the same unread conversation at once both have it: each read recorded, and the
+    // patient's message marked read once, by whichever came first.
+    [Fact]
+    public async Task Two_of_the_care_team_opening_a_conversation_at_once_both_have_it()
+    {
+        for (var round = 0; round < 3; round++)
+        {
+            var (first, patient, _, portal) = await CareAsync(apps, $"Dr. Desk Together {round}");
+            var second = await apps.CreateStaffAsync($"Dr. Desk Together Too {round}", StaffRoles.Clinician);
+            await apps.AssignAsync(second, patient);
+            var thread = await StartAsync(portal.Client, "Synthetic: for both", "Synthetic: whoever is free.");
+            var tokens = new[] { await apps.DesktopSignInAsync(apps.OnPrem, first), await apps.DesktopSignInAsync(apps.OnPrem, second) };
+
+            var answers = await Task.WhenAll(tokens.Select(token => SendAsync(apps.OnPrem, HttpMethod.Get, Thread(patient, thread), token, null)));
+
+            foreach (var answer in answers)
+            {
+                using (answer)
+                {
+                    Assert.True(answer.StatusCode == HttpStatusCode.OK, $"{(int)answer.StatusCode}: {await answer.Content.ReadAsStringAsync(Cancel)}");
+                }
+            }
+
+            foreach (var clinician in new[] { first, second })
+            {
+                Assert.Equal([$"{thread} message_threads conversations"],
+                    (await ReadsSinceAsync(clinician.Id, patient, DateTimeOffset.MinValue)).Where(r => r.Contains("message_threads")));
+            }
+
+            Assert.Equal(["patient read"], await RowsAsync(apps, patient, "sender_kind || CASE WHEN read_at IS NULL THEN ' unread' ELSE ' read' END"));
+            Assert.Equal(["1"], await apps.QueryAsync(
+                "SELECT count(*)::text FROM ehr.audit_events WHERE patient_id = @p AND table_name = 'messages' AND action = 'update'", ("p", patient)));
+        }
+    }
+
     // Where each kind opens and whether it is marked done in the inbox: the page's rules, which the API gives as they are.
     [Fact]
     public void Each_kind_opens_where_the_page_links_it()

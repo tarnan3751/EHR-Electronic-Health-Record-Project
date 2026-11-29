@@ -147,11 +147,16 @@ public static class DesktopInboxApi
                 gate.OnPanel && onPrem.IsReachable, copy, clinic.Id));
         }, cancellationToken);
 
-    // The conversation page's GET.
-    static Task<IResult> ConversationAsync(
+    // The conversation page's GET: the read in the snapshot, then, as the page does after its read, the patient's
+    // messages marked read in a transaction of their own at the default isolation (READ COMMITTED), where a care-team
+    // colleague marking them at the same moment is the trigger's refusal, which MarkReadAsync passes over, and never a
+    // serialization failure of the snapshot's. The cloud app, which can't write, never tries (SiteKind.TakesWrites).
+    static async Task<IResult> ConversationAsync(
         Guid id, Guid thread, EhrDbContext db, PhiReader phi, ClinicianMessages messages, AuditSource site, SiteKind kind, ClinicTime clinic,
-        OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        OnPremStatus onPrem, CancellationToken cancellationToken)
+    {
+        (ThreadDetail Detail, ChartGate Gate)? opened = null;
+        var answer = await DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await messages.GateAsync(id, cancellationToken);
             if (!ClinicianMessages.Opens(gate, writing: false))
@@ -164,12 +169,24 @@ public static class DesktopInboxApi
                 return _ => Results.NotFound();
             }
 
-            await messages.MarkOpenedAsync(detail, gate, kind.TakesWrites, cancellationToken);
+            opened = (detail, gate);
             return copy => Results.Ok(new Conversation(
                 detail.Id, id, Named(detail.Patient), detail.Patient.Mrn, detail.Subject,
                 [.. detail.Messages.Select(m => new ConversationMessage(m.Id, m.SenderKind, m.From, m.Body, m.SentAt, m.SenderKind == MessageSender.Staff))],
                 gate.OnPanel && onPrem.IsReachable, !gate.OnPanel ? AddToReply : !onPrem.IsReachable ? CantSendNow : null, copy, clinic.Id));
         }, cancellationToken);
+
+        if (opened is { } read && kind.TakesWrites && read.Gate.OnPanel && read.Detail.Unread.Count > 0)
+        {
+            await DesktopPatientsApi.InTransactionAsync(db, async () =>
+            {
+                await messages.MarkOpenedAsync(read.Detail, read.Gate, kind.TakesWrites, cancellationToken);
+                return answer;
+            }, cancellationToken);
+        }
+
+        return answer;
+    }
 
     // The New message page's post: the gate, its read of the patient for the banner (PhiReader.HeaderAsync), then sending.
     static Task<IResult> StartAsync(
