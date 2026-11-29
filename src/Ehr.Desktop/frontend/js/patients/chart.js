@@ -418,7 +418,7 @@ function panelChange(patient) {
 // Asks the server for the chart open: when it opens, when Refresh is pressed (`person`: its answer takes the focus), or
 // when another screen changed it. Under emergency access, or over a pane other than the Reason screen, the chart under
 // the access is asked for again.
-export async function refreshChart({ person = false } = {}) {
+async function refreshChart({ person = false } = {}) {
   const patient = open;
   if (!patient || locked || signingOut) return;
   if (person) clearAnswer();

@@ -20,7 +20,7 @@ async function drawForm(place, nav, notice, mine, { kind, replaces, refill, prop
   const head = heading(replaces ? 'Change order' : 'New order');
   const body = el('div', { className: 'sc-formcard sc-formcard--wide sc-tabcard' }, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const args = { patient: nav.patient.id, query: { kind: kind ?? null, item: null, replaces: replaces ?? null, refill: refill ?? null, proposal: proposal ?? null } };
   const form = await read(nav, mine, body, 'orders_form', args, () => nav.reload());
   if (!form) return;

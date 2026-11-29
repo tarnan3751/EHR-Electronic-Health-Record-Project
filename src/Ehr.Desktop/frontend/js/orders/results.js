@@ -18,7 +18,7 @@ async function drawResults(place, nav, notice, mine, orderId) {
   // The screen's parts a stack apart (docs/brand: sc-stack), the trends and the acknowledgment included.
   const body = el('div', { className: 'sc-stack' }, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const order = await read(nav, mine, body, 'orders_results', { patient: nav.patient.id, order: orderId }, () => nav.reload());
   if (!order) return;
   head.textContent = `Results: ${order.display}`;

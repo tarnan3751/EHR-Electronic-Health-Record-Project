@@ -136,10 +136,6 @@ let shownPhrases = '';
 // The phrases as last given, for a shortcut typed in a draft (expansion, below).
 let phrasesNow = [];
 
-export function currentPhrases() {
-  return phrasesNow;
-}
-
 function renderPhrases(phrases, signedIn) {
   phrasesNow = phrases;
   const json = JSON.stringify({ phrases, signedIn });
@@ -163,7 +159,7 @@ function renderPhrases(phrases, signedIn) {
 // Gives where the shortcut is and the phrase to put there, its line breaks as a text box holds them (one character,
 // not "\r\n"), or nothing. The word is found by stepping back from the caret: a search of everything before it took
 // longer the longer the text ran without a space.
-export function expansion(text, caret, phrases) {
+function expansion(text, caret, phrases) {
   if (caret < 2 || !/\s/.test(text[caret - 1])) return null;
   const end = caret - 1;
   let start = end;
@@ -188,7 +184,7 @@ export function expandTyped(event) {
   const box = event.target;
   // execCommand types into whatever has the focus, so only into the box it was typed in.
   if (document.activeElement !== box || box.selectionStart !== box.selectionEnd) return;
-  const found = expansion(box.value, box.selectionStart, currentPhrases());
+  const found = expansion(box.value, box.selectionStart, phrasesNow);
   if (!found) return;
   expanding = true;
   try {

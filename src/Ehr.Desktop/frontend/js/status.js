@@ -6,7 +6,7 @@ import { clinicClock, clinicZone } from './time.js';
 import { call } from './tauri.js';
 import { openViews } from './views.js';
 
-export function host(url) {
+function host(url) {
   try {
     return new URL(url).host;
   } catch {

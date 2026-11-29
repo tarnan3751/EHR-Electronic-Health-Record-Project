@@ -73,7 +73,6 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
       return;
     }
     const draft = answer.value;
-    nav.zone = draft.clinicTimeZone;
     const notStarted = extra.dictationStart != null && !startUnconfirmed ? extra.dictationStart : null;
     // With the clinic's server out of reach, the draft as last saved, and no editor: nothing could be saved.
     if (!draft.canWrite) {
@@ -99,7 +98,7 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     const answered = () => {
       for (const each of answers.splice(0)) each.remove();
     };
-    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf, notStarted, answered }));
+    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted, answered }));
   };
 }
 
@@ -109,7 +108,7 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
 const UNCONFIRMED = 'Check whether the change was saved before trying again.';
 const notStartedWords = (words) => (!words || words === UNCONFIRMED ? 'Try again.' : words);
 
-function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf, notStarted = null, answered = () => {} }) {
+function editorForm(nav, draft, { openSign, openDiscard, openReview, notStarted = null, answered = () => {} }) {
   const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
   // What is said above the sections: the way-out choice, then the save's notice, then Dictate, spaced as a stack. The
   // notice is a passive update (announced) while saving goes on by itself, and the answer (focused, by "Sign note…")

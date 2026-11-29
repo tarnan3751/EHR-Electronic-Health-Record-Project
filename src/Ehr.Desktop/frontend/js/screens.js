@@ -30,9 +30,6 @@ export function screens(section, returned = () => {}) {
   }
 
   const api = {
-    get shown() {
-      return shown;
-    },
     async open(name, draw) {
       const move = ++moves;
       const from = { name: shown, scroll: window.scrollY };

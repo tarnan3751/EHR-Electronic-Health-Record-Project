@@ -20,7 +20,7 @@ export function discontinueOrder(order) {
       el('p', {}, el('strong', { textContent: order.display }), ` ${order.summary} · signed ${when(order.signedAt)}`),
       reason, el('div', { className: 'sc-actions' }, stop, link('Cancel', () => nav.back())));
     place.replaceChildren(nav.pageHead(), head, form);
-    focusFirst(place, head, notice);
+    focusFirst(head, notice);
     if (!notice) reason.querySelector('textarea').focus();
 
     form.addEventListener('submit', async (event) => {
@@ -46,7 +46,7 @@ export async function discontinuedOrders(place, nav, notice, mine) {
   const head = heading('Discontinued orders');
   const body = el('div', {}, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const answer = await read(nav, mine, body, 'orders_discontinued', { patient: nav.patient.id }, () => nav.reload());
   if (!answer) return;
   if (answer.orders.length === 0) {

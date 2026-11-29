@@ -18,7 +18,7 @@ async function drawRefill(place, nav, notice, mine, requestId) {
   const head = heading('Refill request');
   const body = el('div', {}, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   if (!requestId) {
     body.replaceChildren(standing('Not shown.', 'Refill request not found.', 'danger'));
     return;

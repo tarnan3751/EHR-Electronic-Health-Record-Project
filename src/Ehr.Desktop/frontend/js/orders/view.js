@@ -55,11 +55,11 @@ registerChartAction({
 
 // The orders, as the chart's Orders and Results panels: "New order" on the line above the title, then the active orders
 // and the results, each a panel (sc-sheet).
-export async function orders(place, nav, notice, mine) {
+async function orders(place, nav, notice, mine) {
   const head = heading('Orders');
   const body = el('div', {}, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const answer = await read(nav, mine, body, 'orders_list', { patient: nav.patient.id }, () => nav.reload());
   if (!answer) return;
 

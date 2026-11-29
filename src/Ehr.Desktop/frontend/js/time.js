@@ -10,7 +10,7 @@
 // this computer's clock. The label is this computer's short name for the zone ("CST"), or its offset ("GMT-6") where
 // it has none.
 
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // The clinic's zone as the latest answer named it, for a time whose own answer names none (the status line's "Checked
 // at"). Every zone the functions below are given is remembered here.

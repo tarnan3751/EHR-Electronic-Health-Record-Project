@@ -77,14 +77,14 @@ export const sheet = (words, ...content) => el('section', { className: 'sc-sheet
 // What was just done, or why it wasn't, at the top of a screen: the answer to the person's action (dom.js
 // answerNotice), so it takes the focus and isn't also announced. `notice` is { state, words, tone } or a failure from
 // ask().
-export function topNotice(notice) {
+function topNotice(notice) {
   if (!notice) return null;
   if (notice.kind) return asAnswer(failureNotice(notice, 'Not saved.'));
   return answerNotice(notice.state, notice.words ?? '', notice.tone ?? 'success');
 }
 
 // Draws `notice` first, then focuses it, or the heading when there is none.
-export function focusFirst(place, head, notice) {
+export function focusFirst(head, notice) {
   const shown = topNotice(notice);
   if (shown) head.after(shown);
   if (!focusAnswer(shown)) head.focus();

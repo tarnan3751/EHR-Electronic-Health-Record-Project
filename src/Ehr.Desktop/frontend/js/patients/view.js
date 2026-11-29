@@ -15,7 +15,7 @@ import { showView } from '../state.js';
 import { mayCloseChartAction } from './actions.js';
 import { clearChart, closeChart, drawChart, openChart, setPanelRefresh } from './chart.js';
 import { clearList, drawPanel, isSearching, refreshPanel } from './list.js';
-import { setScreens, setSigningOut, signingOut } from './parts.js';
+import { setChartScreen, setSigningOut, signingOut } from './parts.js';
 
 let onChart = false;
 // The way back to the view the chart was opened from ({ words, go }: the inbox, an appointment), or null for a chart
@@ -48,7 +48,7 @@ function showChart(patient, { back = null } = {}) {
   openChart(patient);
 }
 
-setScreens({ list: showList, chart: showChart });
+setChartScreen(showChart);
 // After "Add to my patients" or "Remove from my patients", My patients is asked of the server again.
 setPanelRefresh(refreshPanel);
 // Back to the list. From a chart opened from another view, the Patients view is chosen as in the app bar (its list,

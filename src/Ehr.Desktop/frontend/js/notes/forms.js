@@ -60,8 +60,7 @@ function formCard(nav, { fields, words, button: label, state, send, danger = fal
 }
 
 function textArea(rows, maxLength) {
-  const area = el('textarea', { className: 'sc-field__input', rows, maxLength, required: true });
-  return area;
+  return el('textarea', { className: 'sc-field__input', rows, maxLength, required: true });
 }
 
 function reasonInput(maxLength) {
