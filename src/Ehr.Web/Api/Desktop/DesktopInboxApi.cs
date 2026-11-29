@@ -1,5 +1,3 @@
-using System.Data;
-using System.Globalization;
 using Ehr.Data;
 using Ehr.Data.Audit;
 using Ehr.Data.Inbox;
@@ -13,7 +11,6 @@ using Ehr.Domain.Phi;
 using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
 using Ehr.Web.Forwarding;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using InboxModel = Ehr.Web.Areas.Clinical.Pages.Inbox.IndexModel;
 
@@ -73,7 +70,7 @@ public static class DesktopInboxApi
     // Under the desktop's data group (DesktopApi): the clinician's inbox.
     public static RouteGroupBuilder MapDesktopInbox(this RouteGroupBuilder data)
     {
-        var inbox = data.MapGroup("/inbox").AddEndpointFilter(IdentifyAsync);
+        var inbox = data.MapGroup("/inbox").AddEndpointFilter(DesktopPatientsApi.IdentifyAsync);
         inbox.MapGet("", InboxAsync);
         inbox.MapPost("/{id:guid}/done", DoneAsync);
         return inbox;
@@ -90,20 +87,10 @@ public static class DesktopInboxApi
         return patients;
     }
 
-    // Never cached, and only for a signed-in clinician, as the patients group's filter. The Desktop policy's token is the
-    // default scheme under /api, so UserContextMiddleware has already handed the clinician to the database.
-    static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        context.HttpContext.Response.Headers.CacheControl = "no-store";
-        return context.HttpContext.RequestServices.GetRequiredService<UserContext>().UserId is null
-            ? Results.StatusCode(StatusCodes.Status403Forbidden)
-            : await next(context);
-    }
-
     static Task<IResult> InboxAsync(
         bool? done, EhrDbContext db, PhiReader phi, PatientAssignments assignments, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var page = await phi.ClinicianInboxAsync(done ?? false, InboxModel.Limit, cancellationToken);
             // Step 13e: a done pre-visit form item opens nowhere; the page says the chart opens it for a patient on the panel.
@@ -131,7 +118,7 @@ public static class DesktopInboxApi
 
     // The page's "Mark done" (IndexModel.OnPostDoneAsync).
     static Task<IResult> DoneAsync(Guid id, EhrDbContext db, StaffInbox inbox, CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () => await inbox.CompleteAsync(id, cancellationToken)
+        DesktopPatientsApi.InTransactionAsync(db, async () => await inbox.CompleteAsync(id, cancellationToken)
             ? Results.Ok(new InboxItemDone(id))
             : Results.Json(new Refusal(NothingToMark), statusCode: StatusCodes.Status409Conflict), cancellationToken);
 
@@ -140,7 +127,7 @@ public static class DesktopInboxApi
     static Task<IResult> ConversationsAsync(
         Guid id, EhrDbContext db, PhiReader phi, ClinicianMessages messages, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await messages.GateAsync(id, cancellationToken);
             if (!ClinicianMessages.Opens(gate, writing: false)
@@ -159,7 +146,7 @@ public static class DesktopInboxApi
     static Task<IResult> ConversationAsync(
         Guid id, Guid thread, EhrDbContext db, PhiReader phi, ClinicianMessages messages, AuditSource site, SiteKind kind, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await messages.GateAsync(id, cancellationToken);
             if (!ClinicianMessages.Opens(gate, writing: false))
@@ -183,7 +170,7 @@ public static class DesktopInboxApi
     static Task<IResult> StartAsync(
         Guid id, NewConversation request, EhrDbContext db, PhiReader phi, ClinicianMessages messages, OnPremStatus onPrem, IOptions<SiteAddresses> addresses,
         CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             if (await WriteRefusalAsync(id, messages, onPrem, cancellationToken) is { } refused)
             {
@@ -206,7 +193,7 @@ public static class DesktopInboxApi
     static Task<IResult> ReplyAsync(
         Guid id, Guid thread, ConversationReply request, EhrDbContext db, PhiReader phi, ClinicianMessages messages, OnPremStatus onPrem,
         IOptions<SiteAddresses> addresses, CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             if (await WriteRefusalAsync(id, messages, onPrem, cancellationToken) is { } refused)
             {
@@ -241,27 +228,4 @@ public static class DesktopInboxApi
     // The pages' field names ("Subject", "Body") as the JSON's ("subject", "body").
     static IResult Problems(IReadOnlyDictionary<string, string> errors) =>
         Results.ValidationProblem(errors.ToDictionary(e => System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(e.Key), e => new[] { e.Value }));
-
-    // One transaction for a write, committed when the handler returns, as a page's post is (DatabaseTransactionFilter).
-    static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var result = await write();
-        await transaction.CommitAsync(CancellationToken.None);
-        return result;
-    }
-
-    // One snapshot for the watermark and the reads, committed before the answer is written, with the WAL position by
-    // DesktopApi's rule, as DesktopPatientsApi's: `read` answers with a function of the copy, made once it is known.
-    static async Task<IResult> InSnapshotAsync(
-        EhrDbContext db, AuditSource site, Func<Task<Func<CopyOf, IResult>>> read, CancellationToken cancellationToken)
-    {
-        var before = await DesktopApi.PositionBeforeSnapshotAsync(db, site, cancellationToken);
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
-        var watermark = await ChangeLog.WatermarkAsync(db, cancellationToken);
-        var answer = await read();
-        var position = await DesktopApi.PositionAfterReadsAsync(db, site, before, cancellationToken);
-        await transaction.CommitAsync(CancellationToken.None);
-        return answer(new CopyOf(site.Name, watermark.ToString(CultureInfo.InvariantCulture), position));
-    }
 }

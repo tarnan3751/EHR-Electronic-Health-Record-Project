@@ -10,28 +10,18 @@
 //! A write is sent once, through `Sync::post`: one the server didn't confirm is `Unknown`, never sent again, and the
 //! screen asks again so the person sees whether it was applied.
 
-use std::collections::BTreeMap;
-use std::future::Future;
-
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::admin::Failed;
+use crate::asking::{self, Failed, Role, asked};
 use crate::sync::Sync;
 use crate::sync::request::NO_BODY;
 
 /// Where the inbox and the patients API are, under the desktop API.
 const INBOX: &str = "/api/desktop/inbox";
 const PATIENTS: &str = "/api/desktop/patients";
-
-/// What a command answers for a session that isn't a clinician's, without asking the server.
-const NOT_CLINICIAN: &str = "Only a clinician can do this.";
-
-/// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
-const SIGNED_OUT: &str = "Signed out.";
 
 // The JSON, as DesktopInboxContract.cs defines it. Times are the server's, in UTC, as strings: the page writes them on
 // the clinic's clock.
@@ -147,48 +137,24 @@ struct ConversationReply<'a> {
     body: &'a str,
 }
 
-// The requests, on the sync client: each refused without a request for a session that isn't a clinician's.
+// The requests, on the sync client, through asking.rs: each refused without a request for a session that isn't a
+// clinician's, and an answer for a session that has changed since gives the page nothing.
 
-fn clinician(sync: &Sync, doing: &str) -> Result<(), Failed> {
-    if sync.account().is_none() {
-        return Err(Failed::Stopped {
-            words: format!("Sign in to {doing}."),
-        });
-    }
-    if !sync.is_clinician() {
-        return Err(Failed::Refused {
-            words: NOT_CLINICIAN.to_owned(),
-            fields: BTreeMap::new(),
-        });
-    }
-    Ok(())
+async fn get<T: serde::de::DeserializeOwned>(
+    sync: &Sync,
+    doing: &str,
+    path: &str,
+) -> Result<T, Failed> {
+    asking::get(sync, Role::Clinician, doing, path).await
 }
 
-fn for_the_same_session<T>(sync: &Sync, token: &str, value: T) -> Result<T, Failed> {
-    if sync.still_signed_in_with(token) {
-        Ok(value)
-    } else {
-        Err(Failed::Stopped {
-            words: SIGNED_OUT.to_owned(),
-        })
-    }
-}
-
-async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
-    clinician(sync, doing)?;
-    let answered = sync.get(doing, path).await?;
-    for_the_same_session(sync, &answered.token, answered.value)
-}
-
-async fn post<B: Serialize, T: DeserializeOwned>(
+async fn post<B: Serialize, T: serde::de::DeserializeOwned>(
     sync: &Sync,
     doing: &str,
     path: &str,
     body: Option<&B>,
 ) -> Result<T, Failed> {
-    clinician(sync, doing)?;
-    let answered = sync.post(doing, path, body).await?;
-    for_the_same_session(sync, &answered.token, answered.value)
+    asking::post(sync, Role::Clinician, doing, path, body).await
 }
 
 async fn items(sync: &Sync, done: bool) -> Result<ClinicianInbox, Failed> {
@@ -241,27 +207,8 @@ async fn reply(
     .await
 }
 
-// The commands. Each checks the lock first, and again once the answer is in; afterwards a sign-in the server ended goes
-// to the lock, and an update the server asked for to the update check, as the administrator's commands do.
-
-async fn answered<'a, T, F: Future<Output = Result<T, Failed>>>(
-    app: &'a App,
-    request: impl FnOnce(&'a Sync) -> F,
-) -> Result<T, Failed> {
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    let sync = app.sync().map_err(|words| Failed::Problem { words })?;
-    let answer = request(sync).await;
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    answer
-}
-
-macro_rules! asked {
-    ($app:expr, $handle:expr, |$sync:ident| $request:expr) => {{
-        let answer = answered(&$app, |$sync| $request).await;
-        $app.after_request(&$handle);
-        answer
-    }};
-}
+// The commands, run by asking.rs's `asked!`: the lock checked before the request and once the answer is in; afterwards
+// a sign-in the server ended goes to the lock, and an update the server asked for to the update check.
 
 #[tauri::command]
 pub async fn inbox_items(
@@ -328,7 +275,10 @@ mod tests {
     use keyring_core::mock;
     use serde_json::{Value, json};
 
+    use std::collections::BTreeMap;
+
     use super::*;
+    use crate::asking::{NOT_CLINICIAN, SIGNED_OUT, answered};
     use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
 
     const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
