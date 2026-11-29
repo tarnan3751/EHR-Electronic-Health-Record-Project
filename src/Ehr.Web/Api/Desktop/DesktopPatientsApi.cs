@@ -107,7 +107,7 @@ static class DesktopPatientsApi
     // authentication. The account is taken again here from the principal the policy authorized, and the two must be the
     // same account: a mismatch is refused, never silently read as the other one. Nothing has opened a transaction yet,
     // so the user context set here is the one every transaction of the request starts with.
-    static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    internal static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
         http.Response.Headers.CacheControl = "no-store";
