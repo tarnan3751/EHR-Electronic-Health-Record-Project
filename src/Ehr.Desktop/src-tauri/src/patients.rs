@@ -1275,9 +1275,9 @@ pub async fn change_panel(
 /// Milliseconds since 1970 of a time as the server writes one ("2026-11-29T13:04:05.1234567+00:00", or with a "Z").
 fn utc_millis(text: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let days = rules::days_of(text.get(..10)?)?;
     let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    if text.get(4..5)? != "-" || text.get(10..11)? != "T" || !(1..=12).contains(&month) {
+    if text.get(10..11)? != "T" {
         return None;
     }
     let rest = text.get(19..)?;
@@ -1296,17 +1296,6 @@ fn utc_millis(text: &str) -> Option<i64> {
             sign * (hours * 60 + minutes) * 60
         }
     };
-    // Days from 1970-01-01 to the date (the proleptic Gregorian calendar).
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
-    let era = y.div_euclid(400);
-    let of_era = y - era * 400;
-    let of_year = (153 * m + 2) / 5 + day - 1;
-    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
-    let days = era * 146_097 + of_cycle - 719_468;
     Some(((days * 86_400 + hour * 3_600 + minute * 60 + second - offset) * 1_000) + millis)
 }
 
@@ -2951,5 +2940,6 @@ mod tests {
             Some(1_795_957_445_000)
         );
         assert_eq!(utc_millis("not a time"), None);
+        assert_eq!(utc_millis("2026-02-30T00:00:00Z"), None);
     }
 }

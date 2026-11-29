@@ -16,6 +16,7 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
+use crate::api::CopyOf;
 use crate::asking::{self, Failed, Role, asked, given, with_query};
 use crate::sync::Sync;
 
@@ -29,15 +30,6 @@ fn appointments(patient: Uuid) -> String {
 
 // The JSON, as DesktopScheduleContract.cs defines it. Times are the server's, in UTC, as strings; what is written on the
 // clinic's clock comes written.
-
-/// Which copy answered, its snapshot's watermark, and its WAL position when the server names one.
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-pub struct Copy {
-    pub site: String,
-    pub watermark: String,
-    #[serde(default)]
-    pub position: Option<String>,
-}
 
 /// A clinician one can book with, and whose day can be shown.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -57,7 +49,7 @@ pub struct ScheduleDay {
     pub clinician: Uuid,
     pub clinicians: Vec<Clinician>,
     pub appointments: Vec<Scheduled>,
-    pub copy: Copy,
+    pub copy: CopyOf,
     pub clinic_time_zone: String,
 }
 
@@ -89,7 +81,7 @@ pub struct AppointmentView {
     pub note: Option<String>,
     pub form: WhenForm,
     #[serde(default)]
-    pub copy: Option<Copy>,
+    pub copy: Option<CopyOf>,
     pub clinic_time_zone: String,
 }
 
@@ -146,7 +138,7 @@ pub struct BookingForm {
     pub day: String,
     pub minutes: i32,
     pub form: WhenForm,
-    pub copy: Copy,
+    pub copy: CopyOf,
     pub clinic_time_zone: String,
 }
 

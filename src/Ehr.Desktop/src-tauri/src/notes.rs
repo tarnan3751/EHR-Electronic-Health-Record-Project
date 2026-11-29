@@ -18,7 +18,9 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
+use crate::api::CopyOf;
 use crate::asking::{self, Failed, Role, asked};
+use crate::sync::request::NO_BODY;
 use crate::sync::{self, Sync};
 
 /// Where a patient's data is, under the desktop API.
@@ -26,16 +28,6 @@ const PATIENTS: &str = "/api/desktop/patients";
 
 // The JSON, as DesktopNotesContract.cs defines it. Times are the server's, as strings: the page writes them in the
 // clinic's time zone, which each answer names.
-
-/// The copy that answered a read.
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CopyOf {
-    pub site: String,
-    pub watermark: String,
-    #[serde(default)]
-    pub position: Option<String>,
-}
 
 /// A patient's notes, as the web chart's notes panel lists them.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -449,9 +441,9 @@ async fn post<B: Serialize, T: DeserializeOwned>(
     sync: &Sync,
     doing: &str,
     path: &str,
-    body: &B,
+    body: Option<&B>,
 ) -> Result<T, Failed> {
-    asking::post(sync, Role::Clinician, doing, path, Some(body)).await
+    asking::post(sync, Role::Clinician, doing, path, body).await
 }
 
 async fn list(sync: &Sync, patient: Uuid, sensitive: bool) -> Result<NotesAnswer, Failed> {
@@ -494,7 +486,7 @@ async fn sign(
         confirmed,
         sensitive,
     };
-    post(sync, "sign the note", &path, &body).await
+    post(sync, "sign the note", &path, Some(&body)).await
 }
 
 async fn discard(
@@ -504,7 +496,13 @@ async fn discard(
     version: i64,
 ) -> Result<NoteChanged, Failed> {
     let path = format!("{}/drafts/{draft}/discard", notes_path(patient));
-    post(sync, "discard the draft", &path, &DiscardDraft { version }).await
+    post(
+        sync,
+        "discard the draft",
+        &path,
+        Some(&DiscardDraft { version }),
+    )
+    .await
 }
 
 async fn add_addendum(
@@ -516,7 +514,7 @@ async fn add_addendum(
 ) -> Result<NoteChanged, Failed> {
     let path = format!("{}/{note}/addenda", notes_path(patient));
     let body = NewAddendum { text, sensitive };
-    post(sync, "sign the addendum", &path, &body).await
+    post(sync, "sign the addendum", &path, Some(&body)).await
 }
 
 async fn change_sensitivity(
@@ -535,7 +533,7 @@ async fn change_sensitivity(
         addendum,
         summary,
     };
-    post(sync, "change the sensitivity", &path, &body).await
+    post(sync, "change the sensitivity", &path, Some(&body)).await
 }
 
 async fn release_summary(
@@ -553,7 +551,7 @@ async fn release_summary(
         next_steps,
         sensitive,
     };
-    post(sync, "release the visit summary", &path, &body).await
+    post(sync, "release the visit summary", &path, Some(&body)).await
 }
 
 async fn withdraw_summary(
@@ -568,19 +566,12 @@ async fn withdraw_summary(
         notes_path(patient)
     );
     let body = WithdrawSummary { reason };
-    post(sync, "withdraw the visit summary", &path, &body).await
+    post(sync, "withdraw the visit summary", &path, Some(&body)).await
 }
 
 async fn start(sync: &Sync, patient: Uuid) -> Result<DraftStarted, Failed> {
     let path = format!("{}/drafts", notes_path(patient));
-    asking::post(
-        sync,
-        Role::Clinician,
-        "start the note",
-        &path,
-        crate::sync::request::NO_BODY,
-    )
-    .await
+    post(sync, "start the note", &path, NO_BODY).await
 }
 
 async fn editor(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<EditorAnswer, Failed> {
@@ -602,7 +593,7 @@ async fn save(
         written,
         review,
     };
-    post(sync, "save the draft", &path, &body).await
+    post(sync, "save the draft", &path, Some(&body)).await
 }
 
 async fn vitals(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<VitalsOffer, Failed> {
@@ -636,7 +627,7 @@ async fn decide(
 ) -> Result<ReviewChanged, Failed> {
     let path = format!("{}/decide", review_path(patient, draft, review));
     let body = DecideBody { version, decision };
-    post(sync, "save the decision", &path, &body).await
+    post(sync, "save the decision", &path, Some(&body)).await
 }
 
 /// "reject-all" or "complete", with the version shown.
@@ -652,7 +643,7 @@ async fn finish(
         sync,
         "finish the review",
         &path,
-        &FinishBody { version, append },
+        Some(&FinishBody { version, append }),
     )
     .await
 }
@@ -662,14 +653,7 @@ async fn discard_review(
     (patient, draft, review): (Uuid, Uuid, Uuid),
 ) -> Result<ReviewChanged, Failed> {
     let path = format!("{}/discard", review_path(patient, draft, review));
-    asking::post(
-        sync,
-        Role::Clinician,
-        "discard the dictation",
-        &path,
-        crate::sync::request::NO_BODY,
-    )
-    .await
+    post(sync, "discard the dictation", &path, NO_BODY).await
 }
 
 async fn dismiss(
@@ -681,14 +665,7 @@ async fn dismiss(
         "{}/proposals/{proposal}/dismiss",
         review_path(patient, draft, review)
     );
-    asking::post(
-        sync,
-        Role::Clinician,
-        "dismiss the proposal",
-        &path,
-        crate::sync::request::NO_BODY,
-    )
-    .await
+    post(sync, "dismiss the proposal", &path, NO_BODY).await
 }
 
 // Dictating into a draft, through the dictation API's routes for the desktop (DictationApi.MapOfflineDictation, under
@@ -721,19 +698,8 @@ struct ForNote {
     spoken_language: &'static str,
 }
 
-/// The dictation bound to its review (DictationReviewApi's BoundSession).
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct Bound {
-    session_id: String,
-    max_chunk_bytes: usize,
-    review_id: Uuid,
-    #[serde(default)]
-    max_seconds: Option<u32>,
-}
-
-/// A dictation started on the server for a draft, before anything is recorded: its review, its session, the service's
-/// chunk size, and how long it may be. The recording then goes to `notes_dictate_send` with these.
+/// A dictation started on the server for a draft, before anything is recorded (DictationReviewApi's BoundSession): its
+/// review, its session, the service's chunk size, and how long it may be. The recording then goes to `notes_dictate_send` with these.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DictationStarted {
@@ -778,11 +744,11 @@ async fn start_dictation(
         version,
         spoken_language: "en",
     };
-    let bound: Bound = post(
+    let bound: DictationStarted = post(
         sync,
         "start the dictation",
         &dictation_path("for-note", patient, None),
-        &start,
+        Some(&start),
     )
     .await?;
     if bound.review_id != review_id || !session_ok(&bound.session_id) || bound.max_chunk_bytes == 0
@@ -792,12 +758,7 @@ async fn start_dictation(
             words: sync::TRY_AGAIN.to_owned(),
         });
     }
-    Ok(DictationStarted {
-        review_id,
-        session_id: bound.session_id,
-        max_chunk_bytes: bound.max_chunk_bytes,
-        max_seconds: bound.max_seconds,
-    })
+    Ok(bound)
 }
 
 /// Said of a recording that is empty or isn't audio.
@@ -898,18 +859,22 @@ async fn send_and_stage(
         )
         .await?;
     }
-    let _: serde_json::Value = asking::post(
+    let _: serde_json::Value = post(
         sync,
-        Role::Clinician,
         "finish the dictation",
         &dictation_path(&format!("{session}/stop"), patient, None),
-        crate::sync::request::NO_BODY,
+        NO_BODY,
     )
     .await?;
     let stage = dictation_path(&format!("review/{review_id}/stage"), patient, None);
     for ask in 1..=STAGE_ASKS {
-        match post::<_, serde_json::Value>(sync, "prepare the review", &stage, &Stage { version })
-            .await
+        match post::<_, serde_json::Value>(
+            sync,
+            "prepare the review",
+            &stage,
+            Some(&Stage { version }),
+        )
+        .await
         {
             Ok(_) => return Ok(Dictated { review_id }),
             Err(Failed::Refused { words, .. })
