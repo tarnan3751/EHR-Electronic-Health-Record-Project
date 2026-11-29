@@ -118,6 +118,15 @@ public sealed class RefillRequests(EhrDbContext db, PhiReader phi, PortalNotices
         }
     }
 
+    // What the request's page says to fix when a decline wasn't saved for its message, by RefillDeclined: the desktop's
+    // orders API says the same. Null for any other outcome.
+    public static string? DeclineProblem(RefillDeclined outcome) => outcome switch
+    {
+        RefillDeclined.TooLong => $"Message to the patient must be {MaxDeclineLength:N0} characters or fewer.",
+        RefillDeclined.NoMessage => "Message to the patient is required.",
+        _ => null,
+    };
+
     // Tells the patient, at their own portal account's address, that there is something new in their portal, with
     // nothing about the request (PortalNotices), once a request was answered: at most once a day for answers to refill
     // requests, the first of the clinic's day (PortalNotices.StartOfToday), since the few emails an address may be sent
@@ -195,7 +204,21 @@ public sealed record RefillReview(
     // Approving is signing an order for the product that was asked for, which only an active medication still coded as
     // that product, one the clinic orders, may have.
     public bool Renewable => Waiting && Medication.Status == MedicationStatementStatus.Active && !Changed && CatalogItem is not null;
+
+    // Why a waiting request can't be approved, after "Can't be approved.", as the request's page and the desktop say it;
+    // null when it can be, or isn't waiting.
+    public string? NotRenewable => !Waiting || Renewable
+        ? null
+        : Medication.Status != MedicationStatementStatus.Active
+        ? $"The medication is no longer active on the chart ({Medication.StatusSaid})."
+        : Changed
+        ? "The medication on the chart has changed since this was asked."
+        : "The medication on the chart isn't a product the clinic orders.";
 }
 
 // The medication a request names, as the chart has it now.
-public sealed record RefillMedication(string Display, string? Dosage, string Status, string? Code, bool Sensitive);
+public sealed record RefillMedication(string Display, string? Dosage, string Status, string? Code, bool Sensitive)
+{
+    // Its status as the request's page says it: "Active", "Entered in error".
+    public string StatusSaid => char.ToUpperInvariant(Status[0]) + Status[1..].Replace('-', ' ');
+}

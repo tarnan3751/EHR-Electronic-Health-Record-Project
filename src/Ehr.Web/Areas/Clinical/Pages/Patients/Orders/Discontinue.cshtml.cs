@@ -57,15 +57,7 @@ public class DiscontinueModel(PhiReader phi, PatientAssignments assignments, Cli
         }
 
         var reason = Reason?.Trim();
-        if (string.IsNullOrEmpty(reason))
-        {
-            Error = "Reason for discontinuing is required.";
-        }
-        else if (reason.Length > OrderForms.MaximumReasonLength)
-        {
-            Error = $"Reason must be {OrderForms.MaximumReasonLength} characters or less.";
-        }
-
+        Error = ClinicalOrders.DiscontinueReasonProblem(reason);
         if (Error is not null)
         {
             Response.StatusCode = StatusCodes.Status422UnprocessableEntity;

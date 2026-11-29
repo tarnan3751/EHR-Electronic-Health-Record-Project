@@ -57,6 +57,27 @@ public sealed class LabResults(EhrDbContext db)
         return errors;
     }
 
+    // What the results page's form sent, checked against the order it was shown for: the values of the tests still waiting
+    // for a result (anything else typed is ignored) and when the sample was collected, as a datetime-local field sends it
+    // on the clinic's clock (step 10d). The page and the desktop's orders API both check it here. Empty when it can be
+    // filed, with the values and the collection time to file.
+    public static Dictionary<string, string> CheckEntry(
+        OrderResults order, IReadOnlyDictionary<string, string?> typed, string? collectedAt, Ehr.Domain.Time.ClinicTime clinic,
+        out List<(string Code, decimal Value)> values, out DateTimeOffset? collected)
+    {
+        collected = DateTime.TryParseExact(collectedAt, ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss"], CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var clock) ? clinic.From(clock) : null;
+        var waiting = order.Tests.Where(test => test.Value is null).Select(test => test.Code).ToHashSet(StringComparer.Ordinal);
+        var errors = Check(typed.Where(value => waiting.Contains(value.Key)).ToDictionary(), collected, out values);
+        if (collected is null && clock != default && errors.ContainsKey("CollectedAt"))
+        {
+            // A time was typed, and the clinic's clocks skip it that day.
+            errors["CollectedAt"] = "The clocks go forward that day, so that time doesn't exist. Enter another time.";
+        }
+
+        return errors;
+    }
+
     // Files the values against the order, all or none. False when the database refused: the order isn't an open lab
     // order of this patient, a test isn't one it reports or already has a result, or the signed-in user may not.
     public async Task<bool> FileAsync(Guid patient, Guid order, IReadOnlyList<(string Code, decimal Value)> values, DateTimeOffset collectedAt, CancellationToken cancellationToken)
@@ -183,6 +204,10 @@ public sealed record OrderResults(
 
     // What a page showing these results has shown: how many, and when the latest was released. An acknowledgment
     // carries it back, so it never covers a result that arrived after the page was loaded.
+    // Whether "Acknowledge results" may be saved for a page that showed `seen`: results to acknowledge, nobody has yet,
+    // and none arrived since that page was loaded.
+    public bool Acknowledgeable(string? seen) => HasResults && AcknowledgedAt is null && seen == Seen;
+
     public string Seen => $"{Tests.Count(test => test.Value is not null)}-{Tests.Max(test => test.ReleasedAt)?.UtcTicks ?? 0}";
 
     // Results can still be added: a lab order, not discontinued, not acknowledged, with a test still waiting.
