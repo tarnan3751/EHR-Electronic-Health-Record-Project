@@ -1,7 +1,8 @@
 // The chart's orders, as the web chart's Orders and Results panels show them (Chart.cshtml): the active orders with
 // "Change", "Discontinue…" and, for a lab order, "Enter results", the way to the discontinued orders, and the lab
 // orders with results in. Registered as two of the chart's actions (patients/actions.js): "Orders", and "New order",
-// which opens the order form; and two with no button, which other screens open: "refill-request" (the inbox, with
+// which opens the order form ("Orders" takes { results: orderId } to open that order's results straight away, as the
+// inbox does with openChartAction('orders', { results })); and two with no button, which other screens open: "refill-request" (the inbox, with
 // openChartAction('refill-request', { request })) and "order-from-proposal" (the dictation's review, with
 // openChartAction('order-from-proposal', { proposal })). The server decides what is offered: change and discontinue only
 // for a patient on the clinician's panel while the clinic's server answers (OrdersAnswer.Writable).
@@ -17,7 +18,10 @@ import { refillRequest } from './refill.js';
 registerChartAction({
   id: 'orders',
   label: 'Orders',
-  open: (patient, screen) => navigator(patient, screen).open(orders),
+  // With { results: orderId } (the inbox), that order's results at once, with the orders under them to go back to.
+  open: (patient, screen, params) => (params?.results
+    ? navigator(patient, screen).under(orders).open(results(params.results))
+    : navigator(patient, screen).open(orders)),
 });
 
 registerChartAction({
