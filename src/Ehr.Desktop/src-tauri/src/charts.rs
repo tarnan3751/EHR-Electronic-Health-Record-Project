@@ -277,6 +277,13 @@ pub fn initialize(connection: &Connection) -> Result<()> {
             connection.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {definition}"))?;
         }
     }
+    // clinic_zone's lookup, run on every redraw under the store's lock: without it, it decodes every kept chart. Made
+    // here, not in SCHEMA, because a store from before fetched_at has the column only after the loop above. The planner
+    // uses it only for clinic_zone's exact expression.
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS offline_charts_zone
+             ON offline_charts (clinician_id, fetched_at, json_extract(chart, '$.clinicTimeZone'))",
+    )?;
     Ok(())
 }
 
@@ -492,15 +499,14 @@ pub fn remove_chart(connection: &Connection, owner: Uuid, patient: Uuid) -> Resu
     Ok(())
 }
 
+/// clinic_zone's query: offline_charts_zone (initialize) answers it only while its expression is the index's.
+const ZONE: &str = "SELECT json_extract(chart, '$.clinicTimeZone') AS zone FROM offline_charts
+     WHERE clinician_id = ?1 AND zone IS NOT NULL ORDER BY fetched_at DESC LIMIT 1";
+
 /// The clinic's time zone, as the newest chart kept for this clinician named it; none when none did.
 pub fn clinic_zone(connection: &Connection, owner: Uuid) -> Result<Option<String>> {
     connection
-        .query_row(
-            "SELECT json_extract(chart, '$.clinicTimeZone') AS zone FROM offline_charts
-             WHERE clinician_id = ?1 AND zone IS NOT NULL ORDER BY fetched_at DESC LIMIT 1",
-            [owner.to_string()],
-            |row| row.get(0),
-        )
+        .query_row(ZONE, [owner.to_string()], |row| row.get(0))
         .optional()
 }
 
@@ -840,6 +846,30 @@ mod tests {
         );
         let state = panel_list(&db, owner).unwrap().1.unwrap();
         assert_eq!((state.watermark.as_str(), state.position), ("100", None));
+    }
+
+    /// The clinic's zone is read from the index alone, in a new store and in one made before fetched_at.
+    #[test]
+    fn the_clinic_zone_is_read_from_its_index() {
+        let new = Connection::open_in_memory().unwrap();
+        let old = Connection::open_in_memory().unwrap();
+        old.execute_batch(
+            "CREATE TABLE offline_charts (clinician_id TEXT NOT NULL, patient_id TEXT NOT NULL, name TEXT NOT NULL,
+                 mrn TEXT NOT NULL, chart TEXT NOT NULL, PRIMARY KEY (clinician_id, patient_id));",
+        )
+        .unwrap();
+        for db in [new, old] {
+            initialize(&db).unwrap();
+            let plan: String = db
+                .query_row(&format!("EXPLAIN QUERY PLAN {ZONE}"), ["x"], |row| {
+                    row.get(3)
+                })
+                .unwrap();
+            assert!(
+                plan.contains("USING COVERING INDEX offline_charts_zone"),
+                "{plan}"
+            );
+        }
     }
 
     /// A position is read as PostgreSQL prints one, its high and low 32 bits in hex; anything else is none.
