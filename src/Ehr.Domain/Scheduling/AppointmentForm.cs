@@ -1,15 +1,16 @@
 using System.Globalization;
 using Ehr.Data.Scheduling;
-using Ehr.Domain.Scheduling;
+using Ehr.Domain.Time;
 
-namespace Ehr.Web.Areas.Clinical.Pages.Schedule;
+namespace Ehr.Domain.Scheduling;
 
 // What the booking and rescheduling forms have in common: a day, a time (the clinic's clock, step 10d; stored in UTC), a length and
-// a reason, and what is wrong with them.
+// a reason, and what is wrong with them. The web's schedule pages and the desktop's schedule API (AppointmentDesk) both
+// hold a form to these rules, with these words.
 public static class AppointmentForm
 {
     // The start, or null with the fields' messages added to errors.
-    public static DateTimeOffset? Check(Ehr.Domain.Time.ClinicTime clinic, string? day, string? time, int minutes, string? reason, Dictionary<string, string> errors)
+    public static DateTimeOffset? Check(ClinicTime clinic, string? day, string? time, int minutes, string? reason, Dictionary<string, string> errors)
     {
         DateTimeOffset? start = null;
         if (!DateOnly.TryParseExact(day?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
@@ -56,6 +57,6 @@ public static class AppointmentForm
     }
 
     // "09:30 to 09:50 CST": the clinic's clock, labeled.
-    public static string Time(Ehr.Domain.Time.ClinicTime clinic, AppointmentEntry appointment) =>
+    public static string Time(ClinicTime clinic, AppointmentEntry appointment) =>
         clinic.Range(appointment.StartsAt, appointment.StartsAt.AddMinutes(appointment.Minutes));
 }
