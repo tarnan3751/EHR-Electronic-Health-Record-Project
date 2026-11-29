@@ -8,9 +8,6 @@
 //! nor the inbox. Each screen asks the server whenever it's shown, so there is no offline version of these screens:
 //! with no server, a screen says it needs one.
 
-use std::collections::BTreeMap;
-use std::future::Future;
-
 use reqwest::Url;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -18,54 +15,12 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
+use crate::asking::{self, Failed, Role, asked};
 use crate::sync::Sync;
-use crate::sync::request::{Failure, NO_BODY};
+use crate::sync::request::NO_BODY;
 
 /// Where the administration API is, under the desktop API.
 const ADMIN: &str = "/api/desktop/admin";
-
-/// What a command answers for a session that isn't an administrator's, without asking the server.
-const NOT_ADMIN: &str = "Only an administrator can do this.";
-
-/// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
-const SIGNED_OUT: &str = "Signed out.";
-
-/// How a request didn't happen, for the page (frontend/js/admin/common.js), by `kind`.
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Failed {
-    /// No server answered, and nothing happened: the screen says it needs a server, with "Try again".
-    Unreachable { words: String },
-    /// A write was sent and not confirmed: the screen shows the words as a warning and reloads, so the person sees
-    /// whether it was applied. Never sent again unprompted.
-    Unknown { words: String },
-    /// The server refused it in its words, shown in the danger notice; a form's field messages beside their fields.
-    Refused {
-        words: String,
-        fields: BTreeMap<String, Vec<String>>,
-    },
-    /// Locked, signed out, or the sign-in over: nothing to draw, since the lock and the sign-in take over.
-    Stopped { words: String },
-    /// Anything else, in words for the person.
-    Problem { words: String },
-}
-
-impl From<Failure> for Failed {
-    fn from(failure: Failure) -> Failed {
-        match failure {
-            Failure::Unreachable(words) => Failed::Unreachable { words },
-            Failure::Unknown(words) => Failed::Unknown { words },
-            Failure::Refused {
-                problem, fields, ..
-            } => Failed::Refused {
-                words: problem,
-                fields,
-            },
-            Failure::Stopped(words) => Failed::Stopped { words },
-            Failure::Problem(words) => Failed::Problem { words },
-        }
-    }
-}
 
 // The JSON, as DesktopAdminContract.cs defines it. Times are the server's, in UTC, as strings: the page shows them.
 
@@ -260,40 +215,11 @@ pub struct AdminInboxItem {
     pub note: Option<String>,
 }
 
-// The requests, on the sync client: each refused without a request for a session that isn't an administrator's.
-
-/// Only an administrator's session is sent: signed out, the sign-in takes over; anyone else is refused here.
-fn administrator(sync: &Sync, doing: &str) -> Result<(), Failed> {
-    if sync.account().is_none() {
-        return Err(Failed::Stopped {
-            words: format!("Sign in to {doing}."),
-        });
-    }
-    if !sync.is_admin() {
-        return Err(Failed::Refused {
-            words: NOT_ADMIN.to_owned(),
-            fields: BTreeMap::new(),
-        });
-    }
-    Ok(())
-}
+// The requests, on the sync client: each refused without a request for a session that isn't an administrator's, and
+// answered only to the session that asked (asking.rs).
 
 async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
-    administrator(sync, doing)?;
-    let answered = sync.get(doing, &format!("{ADMIN}{path}")).await?;
-    for_the_same_session(sync, answered.token, answered.value)
-}
-
-/// An answer only for the session that asked: after a sign-out, or another sign-in, nothing reaches the page. For a
-/// write, the write happened; there is only nothing to draw.
-fn for_the_same_session<T>(sync: &Sync, token: String, value: T) -> Result<T, Failed> {
-    if sync.still_signed_in_with(&token) {
-        Ok(value)
-    } else {
-        Err(Failed::Stopped {
-            words: SIGNED_OUT.to_owned(),
-        })
-    }
+    asking::get(sync, Role::Admin, doing, &format!("{ADMIN}{path}")).await
 }
 
 /// A write: sent at most once (Sync::post), and never again from here.
@@ -303,9 +229,7 @@ async fn post<B: Serialize, T: DeserializeOwned>(
     path: &str,
     body: Option<&B>,
 ) -> Result<T, Failed> {
-    administrator(sync, doing)?;
-    let answered = sync.post(doing, &format!("{ADMIN}{path}"), body).await?;
-    for_the_same_session(sync, answered.token, answered.value)
+    asking::post(sync, Role::Admin, doing, &format!("{ADMIN}{path}"), body).await
 }
 
 async fn staff(sync: &Sync) -> Result<Vec<StaffMember>, Failed> {
@@ -425,30 +349,8 @@ async fn inbox(sync: &Sync, done: bool) -> Result<AdminInbox, Failed> {
     get(sync, "load the inbox", path).await
 }
 
-// The commands. Each checks the lock first, as every command does, and afterwards hands a sign-in the server ended
-// to the lock, and an update the server asked for to the update check, as download_panel does.
-
-/// Makes `request` while the window is unlocked, and gives its answer only if the window is still unlocked when it
-/// arrives: under the lock nothing reaches the page (the session check is the request's, for_the_same_session).
-async fn answered<'a, T, F: Future<Output = Result<T, Failed>>>(
-    app: &'a App,
-    request: impl FnOnce(&'a Sync) -> F,
-) -> Result<T, Failed> {
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    let sync = app.sync().map_err(|words| Failed::Problem { words })?;
-    let answer = request(sync).await;
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    answer
-}
-
-/// Runs a request for a command, as the module's comment above says, then hands what it heard to the rest of the app.
-macro_rules! asked {
-    ($app:expr, $handle:expr, |$sync:ident| $request:expr) => {{
-        let answer = answered(&$app, |$sync| $request).await;
-        $app.after_request(&$handle);
-        answer
-    }};
-}
+// The commands. Each checks the lock before its request and again when the answer arrives, and afterwards hands a
+// sign-in the server ended to the lock, and an update the server asked for to the update check (asking.rs).
 
 #[tauri::command]
 pub async fn admin_staff(
@@ -575,11 +477,14 @@ pub async fn admin_inbox(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use keyring_core::api::CredentialStoreApi;
     use keyring_core::mock;
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::asking::{NOT_ADMIN, NOT_CLINICIAN, SIGNED_OUT, answered};
     use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
 
     const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
@@ -813,6 +718,42 @@ mod tests {
 
         let both = signed_in(&[&server.url], Some(&["Admin", "Clinician"]));
         assert_eq!(staff(&both).await.unwrap().len(), 1);
+    }
+
+    /// The clinician's screens' requests (asking.rs, Role::Clinician) are refused the same way to a session that
+    /// isn't a clinician's, an administrator's included, with nothing sent; a clinician's is sent.
+    #[tokio::test]
+    async fn only_a_clinicians_session_is_sent_for_a_clinicians_screen() {
+        let server = FakeServer::start(|_| (200, "[]".to_owned()));
+        let admin = signed_in(&[&server.url], Some(&["Admin"]));
+
+        let refused = asking::get::<Value>(&admin, Role::Clinician, "load it", "/api/desktop/it")
+            .await
+            .unwrap_err();
+        let unsent = asking::post::<Value, Value>(
+            &admin,
+            Role::Clinician,
+            "save it",
+            "/api/desktop/it",
+            None,
+        )
+        .await
+        .unwrap_err();
+
+        let words = Failed::Refused {
+            words: NOT_CLINICIAN.to_owned(),
+            fields: BTreeMap::new(),
+        };
+        assert_eq!(refused, words);
+        assert_eq!(unsent, words);
+        assert!(server.requests().is_empty(), "nothing sent");
+
+        let clinician = signed_in(&[&server.url], Some(&["Clinician"]));
+        let read: Value = asking::get(&clinician, Role::Clinician, "load it", "/api/desktop/it")
+            .await
+            .unwrap();
+        assert_eq!(read, json!([]));
+        assert_eq!(server.requests().len(), 1);
     }
 
     /// Each failure kind reaches the page as its own kind: no server, an unconfirmed write, a refusal in the server's
