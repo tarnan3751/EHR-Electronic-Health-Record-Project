@@ -25,6 +25,7 @@ mod key;
 mod orders;
 mod patients;
 mod rules;
+mod schedule;
 mod store;
 mod sync;
 #[cfg(test)]
@@ -1271,6 +1272,14 @@ fn main() {
             inbox::messages_thread,
             inbox::messages_start,
             inbox::messages_reply,
+            schedule::schedule_day,
+            schedule::schedule_appointment,
+            schedule::schedule_check_in,
+            schedule::schedule_no_show,
+            schedule::schedule_reschedule,
+            schedule::schedule_cancel,
+            schedule::schedule_booking_form,
+            schedule::schedule_book,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");
