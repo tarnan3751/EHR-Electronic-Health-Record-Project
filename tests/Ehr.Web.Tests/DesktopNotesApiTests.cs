@@ -261,7 +261,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         var (deskDraft, _) = await ReviewedDraftAsync(clinic.Session.Client, clinic.Desktop);
 
         var draft = await DesktopPatientsApiTests.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(clinic.Desktop, deskDraft), clinic.Token);
-        Assert.Equal((deskDraft, 2L, true, false), (draft.Id, draft.Version, draft.CanWrite, draft.OpenDictation));
+        Assert.Equal((deskDraft, 2L, true, false, false), (draft.Id, draft.Version, draft.CanWrite, draft.OpenDictation, draft.DiscardAtTheClinic));
         Assert.Empty(draft.SigningProblems);
         Assert.Empty(draft.DiscardProblems);
         Assert.Equal(["Subjective", "Objective", "Assessment", "Plan"], draft.Sections.Select(s => s.Title));
@@ -289,13 +289,17 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         var (webDiscard, webDiscardPath) = await ReviewedDraftAsync(clinic.Session.Client, clinic.Web);
         var (deskDiscard, _) = await ReviewedDraftAsync(clinic.Session.Client, clinic.Desktop);
         since = DateTimeOffset.UtcNow;
-        using (var web = await PostFormAsync(clinic.Session.Client, webDiscardPath + "/discard", webDiscardPath + "/discard"))
+        using (var web = await PostFormAsync(clinic.Session.Client, webDiscardPath + "/discard", webDiscardPath + "/discard", ("Version", 2)))
         {
             Assert.Equal(HttpStatusCode.OK, web.StatusCode);
         }
 
         webEvents = await WritesSinceAsync(clinic.Clinician.Id, clinic.Web, since);
-        var discarded = await AnswerAsync<NoteChanged>(await PostAsync(Draft(clinic.Desktop, deskDiscard) + "/discard", clinic.Token, null));
+        // Saved since the version shown: nothing is discarded, in the Discard page's words.
+        await AssertRefusedAsync(await PostAsync(Draft(clinic.Desktop, deskDiscard) + "/discard", clinic.Token, new { version = 1 }), HttpStatusCode.Conflict,
+            "This draft changed elsewhere. It's shown here as it is now. Check it before discarding it.");
+        since = DateTimeOffset.UtcNow;
+        var discarded = await AnswerAsync<NoteChanged>(await PostAsync(Draft(clinic.Desktop, deskDiscard) + "/discard", clinic.Token, new { version = 2 }));
         Assert.Equal("Draft discarded.", discarded.Done);
         Assert.Equal(webEvents, await WritesSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
         await AssertRefusedAsync(await SendAsync(apps.OnPrem, HttpMethod.Get, Draft(clinic.Desktop, deskDiscard), clinic.Token, null),
@@ -324,7 +328,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
 
             foreach (var (path, body) in new (string, object?)[]
             {
-                (Draft(patient, draft) + "/sign", new { version = 2, confirmed = true }), (Draft(patient, draft) + "/discard", null),
+                (Draft(patient, draft) + "/sign", new { version = 2, confirmed = true }), (Draft(patient, draft) + "/discard", new { version = 2 }),
                 (Note(patient, note) + "/addenda", new { text = "Synthetic." }), (Note(patient, note) + "/sensitivity", new { mark = true, reason = "Synthetic reason." }),
                 (Note(patient, note) + "/summaries", new { talkedAbout = "a", found = "b", nextSteps = "c" }),
                 (Note(patient, note) + $"/summaries/{Guid.NewGuid()}/withdraw", new { reason = "Synthetic reason." }),

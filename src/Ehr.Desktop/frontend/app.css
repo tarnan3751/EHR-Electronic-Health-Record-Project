@@ -286,3 +286,24 @@
   padding-top: var(--space-5);
   border-top: 1px solid var(--line);
 }
+
+/* The administrator's screens (js/admin/): a notice above what it's about, apart from it; "Try again" under the notice
+   that needs a server; the audit log's ways to older and newer events on one line; the staff list apart from the form
+   under it. */
+.desktop-notices > *,
+.desktop-notice {
+  margin: 0 0 var(--space-6);
+}
+
+.desktop-notice > .sc-notice {
+  margin-bottom: var(--space-3);
+}
+
+.desktop-paging {
+  display: flex;
+  gap: var(--space-6);
+}
+
+#staff-list {
+  margin: 0 0 var(--space-8);
+}

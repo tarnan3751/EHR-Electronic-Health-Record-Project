@@ -265,6 +265,19 @@ impl Sync {
         self.session().as_ref().is_some_and(Session::is_clinician)
     }
 
+    /// Whether the kept session is an administrator's, who has the administration screens; false while signed out.
+    pub fn is_admin(&self) -> bool {
+        self.session().as_ref().is_some_and(Session::is_admin)
+    }
+
+    /// Whether the session kept now is still the one `token` is from, and not ended: an answer to a request made with
+    /// it belongs to the person signed in now.
+    pub fn still_signed_in_with(&self, token: &str) -> bool {
+        self.session()
+            .as_ref()
+            .is_some_and(|session| session.token == token && !session.ended)
+    }
+
     pub fn offline_available(&self) -> bool {
         self.with_clinician(None, |_| Ok(())).is_ok()
     }

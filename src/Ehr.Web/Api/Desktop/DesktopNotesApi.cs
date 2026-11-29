@@ -43,7 +43,8 @@ namespace Ehr.Web.Api.Desktop;
 //
 // Writes, each a page's post, in one transaction:
 // - POST .../notes/drafts/{draftId}/sign {version, confirmed, sensitive}: ClinicalNotes.SignAsync. Answers the note's ID.
-// - POST .../notes/drafts/{draftId}/discard: NoteReviews.DiscardDraftAsync, with the Discard page's reads first.
+// - POST .../notes/drafts/{draftId}/discard {version}: NoteReviews.DiscardDraftAsync at the version shown, with the
+//   Discard page's reads first; off-site, never while a recorded visit's transcript is kept (UC 23).
 // - POST .../notes/{noteId}/addenda {text, sensitive}: ClinicalNotes.AddAddendumAsync.
 // - POST .../notes/{noteId}/sensitivity {mark, reason, addendum?, summary?}: ClinicalNotes.ChangeSensitivityAsync.
 // - POST .../notes/{noteId}/summaries {talkedAbout, found, nextSteps, sensitive}: VisitSummaries.ReleaseAndNotifyAsync.
@@ -76,18 +77,18 @@ static class DesktopNotesApi
     static Task<IResult> NotesAsync(
         Guid id, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             var shown = sensitive == true;
             var (signed, hidden) = await phi.SignedNotesAsync(id, shown, cancellationToken);
             var drafts = gate.OnPanel ? await phi.NoteDraftsAsync(id, cancellationToken) : [];
-            return Results.Ok(new NotesAnswer(
+            return copy => Results.Ok(new NotesAnswer(
                 [.. drafts.Select(d => new ListedDraft(d.Id, d.Version))],
                 [.. signed.Select(n => new ListedNote(n.Id, n.SignedAt, n.Sensitive, n.SummaryReleased))],
                 hidden, shown, gate.OnPanel, copy, clinic.Id));
@@ -97,17 +98,17 @@ static class DesktopNotesApi
     static Task<IResult> NoteAsync(
         Guid id, Guid noteId, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, UserContext user, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.HeaderAsync(id, AuditParts.VisitNote, cancellationToken) is null)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             if (await phi.NoteWithAddendaAsync(noteId, id, sensitive == true, cancellationToken) is not var (note, addenda, summaries))
             {
-                return Refused(StatusCodes.Status404NotFound, NoteUnavailable);
+                return _ => Refused(StatusCodes.Status404NotFound, NoteUnavailable);
             }
 
             var sourcesSensitive = note.Sensitive || addenda.SensitiveHidden > 0 || addenda.Shown.Any(a => a.Sensitive);
@@ -128,7 +129,7 @@ static class DesktopNotesApi
                 reason is null || at is null ? null : new SensitivityChange(words(), at.Value, reason);
 
             var me = user.UserId ?? Guid.Empty;
-            return Results.Ok(new NoteAnswer(
+            return copy => Results.Ok(new NoteAnswer(
                 new SignedNote(
                     note.Id, note.DraftId, note.SignedAt, signer, note.Sensitive, Sections(NoteSections.Of(note)),
                     Changed(note.SensitiveReason, note.SensitiveChangedAt, () => Change(note.Sensitive, note.SensitiveMarkedBy)),
@@ -151,37 +152,40 @@ static class DesktopNotesApi
 
     // The Confirm signature and Discard draft pages' reads.
     static Task<IResult> DraftAsync(
-        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, NoteReviews reviews, AuditSource site,
-        ClinicTime clinic, OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        Guid id, Guid draftId, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, NoteReviews reviews,
+        NoteWriteAuthority authority, AuditSource site, ClinicTime clinic, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             if (await phi.ReadDraftAsync(draftId, id, cancellationToken, tracking: false) is not { } draft)
             {
-                return Refused(StatusCodes.Status404NotFound, NoteResult.Missing.Errors);
+                return _ => Refused(StatusCodes.Status404NotFound, NoteResult.Missing.Errors);
             }
 
             if (await phi.SignedDraftAsync(draftId, id, cancellationToken) is not null)
             {
-                return Refused(StatusCodes.Status409Conflict, AlreadySigned);
+                return _ => Refused(StatusCodes.Status409Conflict, AlreadySigned);
             }
 
-            return Results.Ok(new DraftAnswer(
-                draft.Id, draft.Version, Sections(NoteSections.AsSaved(draft)), await notes.SigningProblemsAsync(draft, cancellationToken),
-                await reviews.DraftDiscardProblemsAsync(draftId, cancellationToken), await reviews.HasOpenDictationAsync(draftId, cancellationToken),
-                onPrem.IsReachable, copy, clinic.Id));
+            var signing = await notes.SigningProblemsAsync(draft, cancellationToken);
+            var discarding = await reviews.DraftDiscardProblemsAsync(draftId, cancellationToken);
+            var openDictation = await reviews.HasOpenDictationAsync(draftId, cancellationToken);
+            var atTheClinic = await reviews.DraftWaitsForTheClinicAsync(draftId, ClinicNetwork.AtTheClinic(context.Request, authority), cancellationToken);
+            return copy => Results.Ok(new DraftAnswer(
+                draft.Id, draft.Version, Sections(NoteSections.AsSaved(draft)), signing, discarding, openDictation, atTheClinic, onPrem.IsReachable, copy,
+                clinic.Id));
         }, cancellationToken);
 
     // The Confirm page's post: SignAsync alone, as the page's post calls it.
     static Task<IResult> SignAsync(
         Guid id, Guid draftId, SignDraftRequest request, EhrDbContext db, ChartAccess access, ClinicalNotes notes, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             if (await access.GateAsync(id, cancellationToken) is not { Open: true })
             {
@@ -194,9 +198,9 @@ static class DesktopNotesApi
 
     // The Discard page's post: its reads, as the page makes them before its button does anything, then the discard.
     static Task<IResult> DiscardAsync(
-        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, NoteReviews reviews, OnPremStatus onPrem,
-        CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () =>
+        Guid id, Guid draftId, DiscardDraftRequest request, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, NoteReviews reviews,
+        NoteWriteAuthority authority, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             if (await access.GateAsync(id, cancellationToken) is not { Open: true } || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
             {
@@ -213,9 +217,11 @@ static class DesktopNotesApi
                 return Refused(StatusCodes.Status409Conflict, AlreadySigned);
             }
 
+            var atTheClinic = ClinicNetwork.AtTheClinic(context.Request, authority);
             await reviews.DraftDiscardProblemsAsync(draftId, cancellationToken);
             await reviews.HasOpenDictationAsync(draftId, cancellationToken);
-            var result = await reviews.DiscardDraftAsync(id, draftId, cancellationToken);
+            await reviews.DraftWaitsForTheClinicAsync(draftId, atTheClinic, cancellationToken);
+            var result = await reviews.DiscardDraftAsync(id, draftId, request.Version, atTheClinic, cancellationToken);
             return result.Status == StatusCodes.Status200OK ? Results.Ok(new NoteChanged("Draft discarded.", false)) : Answer(result.Status, result.Errors, "draft");
         }, cancellationToken);
 
@@ -295,7 +301,7 @@ static class DesktopNotesApi
     static Task<IResult> OnNoteAsync(
         Guid id, Guid noteId, string offPanel, EhrDbContext db, PhiReader phi, ChartAccess access, OnPremStatus onPrem, Func<ClinicalNote, Task<IResult>> change,
         CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.HeaderAsync(id, AuditParts.VisitNote, cancellationToken) is null)
@@ -332,24 +338,4 @@ static class DesktopNotesApi
             : Refused(status, errors);
 
     static IResult Refused(int status, IReadOnlyList<string> errors) => Results.Json(new Refusal(string.Join(" ", errors)), statusCode: status);
-
-    // One transaction for a write, committed when the handler returns, as a page's post is (DatabaseTransactionFilter).
-    // Rolled back, by disposal, when the handler throws.
-    static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var result = await write();
-        await transaction.CommitAsync(CancellationToken.None);
-        return result;
-    }
-
-    // One snapshot for the watermark and the reads, as the patients API reads (DesktopPatientsApi.InSnapshotAsync).
-    static async Task<IResult> InSnapshotAsync(EhrDbContext db, AuditSource site, Func<CopyOf, Task<IResult>> read, CancellationToken cancellationToken)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
-        var watermark = await ChangeLog.WatermarkAsync(db, cancellationToken);
-        var result = await read(new CopyOf(site.Name, watermark.ToString(CultureInfo.InvariantCulture)));
-        await transaction.CommitAsync(CancellationToken.None);
-        return result;
-    }
 }

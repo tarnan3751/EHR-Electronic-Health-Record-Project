@@ -66,10 +66,15 @@ public sealed record NoteSummaryEntry(
 // A draft as the Confirm signature and Discard draft pages show it: as last saved, at Version, which signing names.
 // SigningProblems: what stands in the way of signing it now, in the Confirm page's words (none: it can be signed).
 // DiscardProblems: what stands in the way of discarding it, in the Discard page's words. OpenDictation: a dictation
-// waiting on it is discarded with it. CanWrite: the clinic's server can be reached.
+// waiting on it is discarded with it. DiscardAtTheClinic: a recorded visit's review is open on it with its transcript
+// kept, and this request isn't at the clinic: it is discarded only there ("Finish this review at the clinic."), and the
+// page offers no button. CanWrite: the clinic's server can be reached.
 public sealed record DraftAnswer(
     Guid Id, long Version, IReadOnlyList<NoteSectionText> Sections, IReadOnlyList<string> SigningProblems, IReadOnlyList<string> DiscardProblems,
-    bool OpenDictation, bool CanWrite, CopyOf Copy, string ClinicTimeZone);
+    bool OpenDictation, bool DiscardAtTheClinic, bool CanWrite, CopyOf Copy, string ClinicTimeZone);
+
+// "Discard draft": the version shown, so text saved since is never discarded unseen.
+public sealed record DiscardDraftRequest(long Version);
 
 // "Sign note": the version reviewed, the "I have reviewed this note" tick, and "Sensitive".
 public sealed record SignDraftRequest(long Version, bool Confirmed, bool Sensitive);

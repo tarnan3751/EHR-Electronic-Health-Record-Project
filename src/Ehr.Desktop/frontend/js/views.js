@@ -5,35 +5,56 @@
 //      opens) and its link in the app bar's nav (`<a class="sc-appbar__link" href="#…" data-view="…">`).
 //   2. Write its module (a file, or a folder like charts/ for a view with several parts) exporting its entry:
 //        id             the section's id, the same as its link's data-view
-//        clinicianOnly  true when only a clinician's sign-in is offered it (optional)
+//        for            'clinician' or 'admin' when only that role's sign-in is offered it; an account with both
+//                       roles has both (optional: everyone)
+//        start          true when a sign-in opens on it: the first view offered with it, or else the first offered
+//                       (optional)
 //        render(view, signedIn)  called on every redraw with the Rust side's view (main.rs, `view`) (optional)
+//        open()         called as the view comes into sight: shown by a sign-in or the lock opening after one, chosen
+//                       in the app bar, or chosen again there, which shows its own screen again; never by a redraw
+//                       (optional)
+//        close()        called when the views close, at sign-out, to forget what it showed (optional)
 //        leave()        called whenever the view shown changes, whichever it was, to stop what mustn't run out of
 //                       sight (optional)
-//        open()         called when the view comes into sight: chosen in the app bar, or shown by a sign-in or the
-//                       lock opening after one; never by a redraw (optional)
-//   3. Add one line to `views` below, in the order of the links. The first is the one a clinician's sign-in opens on.
-// A view's module imports only what's below it (state.js, tauri.js, dom.js, and its own folder), never views.js or
-// main.js; it asks for a redraw with refresh() from state.js.
+//   3. Add one line to `views` below, in the order of the links.
+// The lock covers the views and none of these is called: unlocked, the view and the screen shown are as they were.
+//
+// A view with screens of its own, such as an account's desktop sign-ins over the staff list, or an emergency access's
+// review over the audit log or the inbox, holds each in its section as `<div data-screen="…">`, the first named
+// "main", and opens them with screens.js, which gives each a way back to where the person was ("Back to …", focus on
+// the screen's h1) and says how. Chosen in the app bar, such a view shows its main screen again (open(), above).
+//
+// A view's module imports only what's below it (screens.js, state.js, tauri.js, dom.js, and its own folder), never
+// views.js or main.js; it asks for a redraw with refresh() from state.js.
 
+import { auditView } from './admin/audit.js';
+import { inboxView } from './admin/inbox.js';
+import { staffView } from './admin/staff.js';
 import { chartsView } from './charts/view.js';
 import { byId } from './dom.js';
 import { patientsView } from './patients/view.js';
 import { quickTextView } from './quick-text.js';
 
+// In the web app bar's order: the clinician's work, then the administrator's, then Quick text on the right.
 export const views = [
   patientsView,
   chartsView,
+  inboxView,
+  staffView,
+  auditView,
   quickTextView,
 ];
 
 const linkFor = (view) => byId('views').querySelector(`a[data-view="${view.id}"]`);
-let currentView = views[0].id;
+const byViewId = (id) => views.find((view) => view.id === id);
+let currentView = null;
 let viewsOpen = false;
-let clinician = true;
+let roles = { clinician: true, admin: false };
 // The view in sight, for open(); none while signed out.
-let inSight = null;
+let shownView = null;
 
-const offered = (view) => !view.clinicianOnly || clinician;
+const offered = (view) => !view.for || roles[view.for];
+const startView = () => (views.find((view) => offered(view) && view.start) ?? views.find(offered)).id;
 
 function renderViews() {
   byId('views').hidden = !viewsOpen;
@@ -45,19 +66,23 @@ function renderViews() {
     else link.removeAttribute('aria-current');
     byId(view.id).hidden = !viewsOpen || !current;
   }
-  const shown = viewsOpen ? currentView : null;
-  if (shown !== inSight) {
-    inSight = shown;
-    views.find((view) => view.id === shown)?.open?.();
+  const showing = viewsOpen ? currentView : null;
+  if (showing !== shownView) {
+    shownView = showing;
+    if (showing) byViewId(showing).open?.();
   }
 }
 
-// Signed out, the page is the sign-in alone: no view, and no links to them. An account that isn't a clinician's, an
-// administrator's, is offered only the views open to everyone, and the page is the first of those.
-export function openViews(signedIn, isClinician) {
-  if (!signedIn) currentView = views[0].id;
-  clinician = isClinician;
-  if (signedIn && !offered(views.find((view) => view.id === currentView))) currentView = views.find(offered).id;
+// Signed out, the page is the sign-in alone: no view, and no links to them. Signed in, each account is offered the
+// views of its roles (LockView's clinician and admin, main.rs), and opens on its start: a clinician's on
+// patients, an administrator's on Staff, as the web app opens on Patients or Staff.
+export function openViews(signedIn, accountRoles) {
+  if (!signedIn) {
+    if (viewsOpen) for (const view of views) view.close?.();
+    currentView = null;
+  }
+  roles = { clinician: accountRoles.clinician, admin: accountRoles.admin };
+  if (signedIn && !(currentView && offered(byViewId(currentView)))) currentView = startView();
   viewsOpen = signedIn;
   renderViews();
 }
@@ -66,10 +91,15 @@ for (const view of views) {
   const link = linkFor(view);
   link.addEventListener('click', (event) => {
     event.preventDefault();
-    if (view.id === currentView) return;
-    for (const each of views) each.leave?.();
-    currentView = view.id;
-    renderViews();
+    if (view.id === currentView) {
+      // Chosen again: a view with screens of its own shows its main one.
+      if (!view.open) return;
+      view.open();
+    } else {
+      for (const each of views) each.leave?.();
+      currentView = view.id;
+      renderViews();
+    }
     byId(currentView).querySelector('h1').focus();
   });
 }
