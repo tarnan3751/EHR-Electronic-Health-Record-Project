@@ -20,16 +20,16 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients.Vitals;
     nameof(TakenAt))]
 public class IndexModel(PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, VitalSigns vitals, Ehr.Domain.Time.ClinicTime clinic) : MessagePage(assignments, breakGlass)
 {
-    // How many sets the flowsheet shows side by side, and how many with "Show earlier sets": as many as a trend draws.
-    public const int Columns = 6;
-    public const int EarlierColumns = Trend.Most;
+    // How many sets the flowsheet shows side by side, and how many with "Show earlier sets" (VitalsFlowsheet).
+    public const int Columns = VitalsFlowsheet.Columns;
+    public const int EarlierColumns = VitalsFlowsheet.EarlierColumns;
 
     // "Show earlier sets" (step 9b): any set a trend draws can be shown, and so corrected.
     [BindProperty(SupportsGet = true)]
     public bool Earlier { get; set; }
 
     // Whether there are sets beyond the ones shown.
-    public bool MoreSets { get; private set; }
+    public bool MoreSets => Flowsheet.MoreSets;
 
     // The values typed, by LOINC code.
     [BindProperty]
@@ -50,40 +50,35 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments, BreakGlas
     [BindProperty(SupportsGet = true)]
     public int? Marked { get; set; }
 
+    // What the flowsheet shows (VitalsFlowsheet), which the desktop's vital signs screen shows too.
+    VitalsFlowsheet Flowsheet { get; set; } = null!;
+
     // How many of the patient's vital signs are marked entered in error.
-    public int InError { get; private set; }
+    public int InError => Flowsheet.InError;
 
     // The entries in error at a time, for the flowsheet when they are shown.
-    public IEnumerable<Observation> ErrorsAt(string code, DateTimeOffset time) =>
-        Vitals.Signs.Where(sign => sign.Code == code && sign.EffectiveAt == time && sign.Status == ObservationStatus.EnteredInError);
+    public IEnumerable<Observation> ErrorsAt(string code, DateTimeOffset time) => Flowsheet.ErrorsAt(code, time);
 
-    public PatientVitals Vitals { get; private set; } = null!;
+    public PatientVitals Vitals => Flowsheet.Vitals;
 
     public IReadOnlyDictionary<string, string> Errors { get; private set; } = new Dictionary<string, string>();
 
     // The latest times a set was taken, newest first, and each sign's value at each.
-    public IReadOnlyList<DateTimeOffset> Times { get; private set; } = [];
+    public IReadOnlyList<DateTimeOffset> Times => Flowsheet.Times;
 
-    public IReadOnlyList<Trend> Trends { get; private set; } = [];
+    public IReadOnlyList<Trend> Trends => Flowsheet.Trends;
 
-    public Observation? At(string code, DateTimeOffset time) =>
-        Vitals.Signs.FirstOrDefault(sign => sign.Code == code && sign.EffectiveAt == time && ObservationStatus.Released.Contains(sign.Status));
+    public Observation? At(string code, DateTimeOffset time) => Flowsheet.At(code, time);
 
     // The blood pressure that stands at a time, its two numbers from one reading (step 9c).
-    public BloodPressure? PressureAt(DateTimeOffset time) => Pressures.FirstOrDefault(pressure => pressure.TakenAt == time && pressure.Stands);
+    public BloodPressure? PressureAt(DateTimeOffset time) => Flowsheet.PressureAt(time);
 
     // The blood pressures entered in error at a time, each its reading's values, systolic first.
-    public IEnumerable<IReadOnlyList<Observation>> PressureErrorsAt(DateTimeOffset time) =>
-        Vitals.Signs.Where(sign => VitalSign.BloodPressure.Contains(sign.Code) && sign.EffectiveAt == time && sign.Status == ObservationStatus.EnteredInError)
-            .GroupBy(sign => sign.ReadingId)
-            .Select(reading => (IReadOnlyList<Observation>)[.. reading.OrderBy(sign => Array.IndexOf(VitalSign.All, sign.Code))]);
-
-    IReadOnlyList<BloodPressure> Pressures { get; set; } = [];
+    public IEnumerable<IReadOnlyList<Observation>> PressureErrorsAt(DateTimeOffset time) => Flowsheet.PressureErrorsAt(time);
 
     // A blood pressure's values in error as one value, "120/80"; a half marked alone before readings existed shows a
     // dash for the other, "120/—".
-    public static string PressureShown(IReadOnlyList<Observation> values) =>
-        string.Join("/", VitalSign.BloodPressure.Select(code => values.FirstOrDefault(value => value.Code == code)?.Value?.ToString("0.#") ?? "—"));
+    public static string PressureShown(IReadOnlyList<Observation> values) => VitalsFlowsheet.PressureShown(values);
 
     public async Task<IActionResult> OnGetAsync(Guid patientId)
     {
@@ -99,53 +94,11 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments, BreakGlas
             return refused;
         }
 
-        DateTimeOffset? taken = DateTime.TryParseExact(TakenAt, ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss"], CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var typed) ? clinic.From(typed) : null;
-        var errors = VitalSigns.Check(Values, taken, out var values);
-        if (taken is null && typed != default && errors.ContainsKey(nameof(TakenAt)))
-        {
-            // A time was typed, and the clinic's clocks skip it that day.
-            errors[nameof(TakenAt)] = "The clocks go forward that day, so that time doesn't exist. Enter another time.";
-        }
-
-        var standing = Vitals.Signs.Where(sign => sign.EffectiveAt == taken && sign.Status == ObservationStatus.Final).ToList();
-        bool Stands((string Code, decimal Value) value) => standing.Any(sign => sign.Code == value.Code && sign.Value == value.Value);
-        // Correcting a set (step 9b): after a reading is marked entered in error, the set is typed again with the right
-        // value. A value that already stands for that moment, the same, is not recorded twice or refused: it is left as
-        // it is. A blood pressure is one reading (step 9c): left when both its numbers are the ones that stand, and
-        // otherwise sent whole, as a new reading.
-        var pressure = values.Where(value => VitalSign.BloodPressure.Contains(value.Code)).ToList();
-        var fresh = values.Where(value => VitalSign.BloodPressure.Contains(value.Code) ? !pressure.All(Stands) : !Stands(value)).ToList();
-        // A different value for a sign that already has one at that moment is refused here, saying what to do (step
-        // 9c). The database refuses it too, whatever visit the patient has since been checked in for.
-        foreach (var (code, _) in fresh.Where(value => value.Code != VitalSign.Diastolic
-            && standing.Any(sign => sign.Code == value.Code || (value.Code == VitalSign.Systolic && sign.Code == VitalSign.Diastolic))))
-        {
-            errors[code] = code == VitalSign.Systolic
-                ? "A blood pressure is already recorded for that time. Mark it as entered in error first."
-                : "A value is already recorded for that time. Mark it as entered in error first.";
-        }
-
+        // The set's rules, words and recording are VitalSigns.RecordTypedAsync's, which the desktop's route calls too.
+        var errors = await vitals.RecordTypedAsync(patientId, Vitals.Signs, Values, TakenAt, clinic, HttpContext.RequestAborted);
         if (errors.Count == 0)
         {
-            // A body mass index when a weight or height is new, the other is typed or already stands, and none stands
-            // for that moment: a weight corrected alone gets its body mass index back.
-            bool Has(string code) => values.Any(value => value.Code == code) || standing.Any(sign => sign.Code == code);
-            var newBodyMassIndex = fresh.Any(value => value.Code is VitalSign.Weight or VitalSign.Height) && Has(VitalSign.Weight) && Has(VitalSign.Height)
-                && !standing.Any(sign => sign.Code == VitalSign.BodyMassIndex);
-            switch (fresh.Count == 0 ? Recorded.AlreadyRecorded : await vitals.RecordAsync(patientId, fresh, taken!.Value, HttpContext.RequestAborted, newBodyMassIndex))
-            {
-                case Recorded.Saved:
-                    return RedirectToPage(new { patientId, saved = true });
-                case Recorded.AlreadyRecorded:
-                    errors[""] = fresh.Count == 0
-                        ? "Vital signs are already recorded for that time."
-                        : "A value is already recorded for one of these signs at that time. Mark it as entered in error first.";
-                    break;
-                default:
-                    errors[""] = "Reload the page and try again.";
-                    break;
-            }
+            return RedirectToPage(new { patientId, saved = true });
         }
 
         Errors = errors;
@@ -165,19 +118,7 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments, BreakGlas
             return NotFound();
         }
 
-        Vitals = read;
-        // A blood pressure entered in error counts once: it is one reading (step 9c).
-        InError = read.Signs.Where(sign => sign.Status == ObservationStatus.EnteredInError).DistinctBy(sign => sign.ReadingId ?? sign.Id).Count();
-        Pressures = BloodPressure.Readings(read.Signs);
-        // The sets shown: those with a value that stands, and, when entries in error are shown, theirs too.
-        var times = read.Signs.Where(sign => ShowErrors ? sign.Status == ObservationStatus.EnteredInError || ObservationStatus.Released.Contains(sign.Status) : ObservationStatus.Released.Contains(sign.Status))
-            .Select(sign => sign.EffectiveAt).Distinct().OrderByDescending(time => time).ToList();
-        // With entries in error shown, the earlier sets are too: an entry in error is never out of reach.
-        var columns = Earlier || ShowErrors ? EarlierColumns : Columns;
-        Times = [.. times.Take(columns)];
-        MoreSets = times.Count > columns;
-        // A blood pressure's two numbers are charted for each whole reading read (step 9c).
-        Trends = Trend.From(BloodPressure.Whole(read.Signs), VitalSign.All);
+        Flowsheet = new VitalsFlowsheet(read, Earlier, ShowErrors);
         return null;
     }
 }

@@ -70,6 +70,137 @@ public sealed class VitalSigns(EhrDbContext db)
         }
     }
 
+    // A set of vital signs as the flowsheet's form sends it (the vital signs page, and the desktop's screen): the values
+    // typed, by LOINC code, and when they were taken, on the clinic's clock as a datetime-local field sends it. Checks it
+    // against the patient's vital signs as just read (`signs`), records what is new, and answers what is wrong, by code
+    // ("" for the whole form, "TakenAt" for the time): empty only when it was saved. A set whose every value already
+    // stands for that moment (the same form sent twice) records nothing and says so: "Vital signs are already recorded
+    // for that time."
+    //
+    // Correcting a set (step 9b): after a reading is marked entered in error, the set is typed again with the right
+    // value. A value that already stands for that moment, the same, is not recorded twice or refused: it is left as it
+    // is. A blood pressure is one reading (step 9c): left when both its numbers are the ones that stand, and otherwise
+    // sent whole, as a new reading. A different value for a sign that already has one at that moment is refused here,
+    // saying what to do (step 9c). The database refuses it too, whatever visit the patient has since been checked in for.
+    public async Task<Dictionary<string, string>> RecordTypedAsync(
+        Guid patient, IReadOnlyList<Observation> signs, IReadOnlyDictionary<string, string?> typedValues, string? takenAt, Time.ClinicTime clinic,
+        CancellationToken cancellationToken)
+    {
+        var parsed = DateTime.TryParseExact(takenAt, ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss"], CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var typed);
+        // A time at the calendar's ends has no moment in every zone (a day either side of them is out of range once the
+        // clinic's offset is applied): far in the future it is refused as the future is; at the start, as no time.
+        var usable = parsed && typed.Year is > 1 and < 9999;
+        DateTimeOffset? taken = usable ? clinic.From(typed) : null;
+        var errors = Check(typedValues, taken, out var values);
+        if (parsed && typed.Year >= 9999)
+        {
+            errors[TakenAtField] = "Taken must not be in the future.";
+        }
+        else if (usable && taken is null)
+        {
+            // A time was typed, and the clinic's clocks skip it that day.
+            errors[TakenAtField] = "The clocks go forward that day, so that time doesn't exist. Enter another time.";
+        }
+
+        var standing = signs.Where(sign => sign.EffectiveAt == taken && sign.Status == ObservationStatus.Final).ToList();
+        bool Stands((string Code, decimal Value) value) => standing.Any(sign => sign.Code == value.Code && sign.Value == value.Value);
+        var pressure = values.Where(value => VitalSign.BloodPressure.Contains(value.Code)).ToList();
+        var fresh = values.Where(value => VitalSign.BloodPressure.Contains(value.Code) ? !pressure.All(Stands) : !Stands(value)).ToList();
+        foreach (var (code, _) in fresh.Where(value => value.Code != VitalSign.Diastolic
+            && standing.Any(sign => sign.Code == value.Code || (value.Code == VitalSign.Systolic && sign.Code == VitalSign.Diastolic))))
+        {
+            errors[code] = code == VitalSign.Systolic
+                ? "A blood pressure is already recorded for that time. Mark it as entered in error first."
+                : "A value is already recorded for that time. Mark it as entered in error first.";
+        }
+
+        if (errors.Count > 0)
+        {
+            return errors;
+        }
+
+        // A body mass index when a weight or height is new, the other is typed or already stands, and none stands for
+        // that moment: a weight corrected alone gets its body mass index back.
+        bool Has(string code) => values.Any(value => value.Code == code) || standing.Any(sign => sign.Code == code);
+        var newBodyMassIndex = fresh.Any(value => value.Code is VitalSign.Weight or VitalSign.Height) && Has(VitalSign.Weight) && Has(VitalSign.Height)
+            && !standing.Any(sign => sign.Code == VitalSign.BodyMassIndex);
+        switch (fresh.Count == 0 ? Recorded.AlreadyRecorded : await RecordAsync(patient, fresh, taken!.Value, cancellationToken, newBodyMassIndex))
+        {
+            case Recorded.Saved:
+                break;
+            case Recorded.AlreadyRecorded:
+                errors[""] = fresh.Count == 0
+                    ? "Vital signs are already recorded for that time."
+                    : "A value is already recorded for one of these signs at that time. Mark it as entered in error first.";
+                break;
+            default:
+                errors[""] = "Reload the page and try again.";
+                break;
+        }
+
+        return errors;
+    }
+
+    // The field the time is checked as.
+    public const string TakenAtField = "TakenAt";
+
+    // A set's moment as its address names it: UTC, to the second, "yyyy-MM-ddTHH:mm:ss". Null when it isn't one.
+    public static DateTimeOffset? SetMoment(string? at) =>
+        DateTime.TryParseExact(at, SetMomentFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment)
+            ? new DateTimeOffset(moment, TimeSpan.Zero)
+            : null;
+
+    public const string SetMomentFormat = "yyyy-MM-ddTHH:mm:ss";
+
+    // The set taken at a moment, as marking it in error lists it: its readings that stand, in the flowsheet's order, a
+    // blood pressure by its systolic value, and the diastolic value of each blood pressure listed, by reading ID (step
+    // 9c). Not the body mass index: it isn't a reading. It follows its weight and height, and the database marks it with
+    // either (ticking it beside them made the second update find it already marked, and the whole set was refused).
+    public static VitalSet SetAt(IReadOnlyList<Observation> signs, DateTimeOffset taken) =>
+        new(
+            taken,
+            [.. signs.Where(sign => sign.EffectiveAt == taken && sign.Status == ObservationStatus.Final && sign.Code is not (VitalSign.BodyMassIndex or VitalSign.Diastolic))
+                .OrderBy(sign => Array.IndexOf(VitalSign.All, sign.Code))],
+            signs.Where(sign => sign.EffectiveAt == taken && sign.Status == ObservationStatus.Final && sign.Code == VitalSign.Diastolic)
+                .ToDictionary(sign => sign.ReadingId!.Value));
+
+    // Marks the readings chosen of a set entered in error, with the reason, after checking them: only readings of this
+    // set, which the read showed to be this patient's. Answers what is wrong, by field ("Chosen", "Reason", or "" for
+    // the whole form), and how many were marked: none unless the answer is empty.
+    public async Task<(Dictionary<string, string> Errors, int Marked)> MarkChosenAsync(
+        VitalSet set, IReadOnlyCollection<Guid> chosen, string? typedReason, CancellationToken cancellationToken)
+    {
+        var errors = new Dictionary<string, string>();
+        var ids = set.Readings.Where(reading => chosen.Contains(reading.Id)).Select(reading => reading.Id).ToList();
+        var reason = typedReason?.Trim();
+        if (ids.Count == 0)
+        {
+            errors["Chosen"] = "Select at least one reading.";
+        }
+
+        if (string.IsNullOrEmpty(reason))
+        {
+            errors["Reason"] = "Reason is required.";
+        }
+        else if (reason.Length > 500)
+        {
+            errors["Reason"] = "Reason must be 500 characters or less.";
+        }
+
+        if (errors.Count == 0)
+        {
+            if (await MarkInErrorAsync(ids, reason!, cancellationToken) == Marked.Done)
+            {
+                return (errors, ids.Count);
+            }
+
+            errors[""] = "Reload the page and try again.";
+        }
+
+        return (errors, 0);
+    }
+
     // What is wrong with what was typed, by code ("" for the whole form, "TakenAt" for the time): empty when it can be sent.
     public static Dictionary<string, string> Check(IReadOnlyDictionary<string, string?> typed, DateTimeOffset? takenAt, out List<(string Code, decimal Value)> values)
     {
@@ -109,11 +240,11 @@ public sealed class VitalSigns(EhrDbContext db)
 
         if (takenAt is null)
         {
-            errors["TakenAt"] = "Taken is required.";
+            errors[TakenAtField] = "Taken is required.";
         }
         else if (takenAt > DateTimeOffset.UtcNow.AddMinutes(1))
         {
-            errors["TakenAt"] = "Taken must not be in the future.";
+            errors[TakenAtField] = "Taken must not be in the future.";
         }
 
         return errors;
@@ -176,6 +307,10 @@ public sealed class VitalSigns(EhrDbContext db)
         }
     }
 }
+
+// One set of vital signs to mark entered in error (VitalSigns.SetAt): when it was taken, its readings that stand, and
+// each blood pressure's diastolic value by its reading ID.
+public sealed record VitalSet(DateTimeOffset Taken, IReadOnlyList<Observation> Readings, IReadOnlyDictionary<Guid, Observation> Diastolic);
 
 public enum Marked
 {
