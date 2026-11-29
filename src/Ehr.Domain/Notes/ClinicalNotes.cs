@@ -88,10 +88,10 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
 
     // Discards the author's own unsigned draft, for good. The database empties the row, sets the time and refuses every
     // later change (db/policies/51-draft-discard.sql); the apps then read it as a draft that isn't there
-    // (PhiReader.ReadDraftAsync). No version is asked for: the author is discarding the draft, whatever was last saved
-    // to it. Never while a dictation's review or one of its proposals waits: the page goes through
-    // NoteReviews.DiscardDraftAsync, which closes an open dictation first and then calls this.
-    public async Task<NoteResult> DiscardAsync(Guid patient, Guid id, CancellationToken cancel)
+    // (PhiReader.ReadDraftAsync). `version` is the draft's as its author last saw it, as for saving and signing: text
+    // saved since then is never discarded unseen. Never while a dictation's review or one of its proposals waits: the
+    // page goes through NoteReviews.DiscardDraftAsync, which closes an open dictation first and then calls this.
+    public async Task<NoteResult> DiscardAsync(Guid patient, Guid id, long version, CancellationToken cancel)
     {
         if (!authority.IsPrimaryHost)
         {
@@ -107,6 +107,11 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
         if (await phi.SignedDraftAsync(id, patient, cancel) is not null)
         {
             return new(409, ["This note is signed."]);
+        }
+
+        if (draft.Version != version)
+        {
+            return NoteResult.DiscardConflict;
         }
 
         if (await DiscardProblemsAsync(draft, cancel) is { Count: > 0 } errors)
@@ -401,6 +406,9 @@ public sealed record NoteResult(int Status, IReadOnlyList<string> Errors, Clinic
 {
     public static NoteResult Missing => new(404, ["This draft isn't available. Check that the patient is in My patients and the draft is yours."]);
     public static NoteResult Conflict => new(409, ["This draft changed elsewhere. Open the saved draft in another tab and compare before saving again."]);
+
+    // Discarding a draft saved again after the page asking was shown: the page shows it again, as it is now.
+    public static NoteResult DiscardConflict => new(409, ["This draft changed elsewhere. It's shown here as it is now. Check it before discarding it."]);
 }
 
 // Host configuration, never supplied by an HTTP request. PostgreSQL additionally refuses replica/read-only writes.

@@ -112,4 +112,23 @@ public class QuickTextExpansionBrowserTests(WebApps apps) : IClassFixture<WebApp
             Assert.Equal(shortcut + " ", await page.InputValueAsync("textarea[name=Objective]"));
         });
     }
+
+    [Fact]
+    public async Task A_phrase_of_several_lines_put_in_before_other_text_leaves_the_caret_just_after_it()
+    {
+        var shortcut = WebApps.NewShortcut();
+        await apps.InsertAsync(shortcut, Phrase);
+        // Kept with a carriage return and a line feed, as a phrase typed in a browser is posted; a textarea holds one
+        // character for each, so counting two put the caret a character further along for each line break.
+        var lines = WebApps.NewShortcut();
+        await apps.InsertAsync(lines, "Line one.\r\nLine two.\r\nLine three.");
+        await InEditorAsync("Dr. Quick Text Lines", shortcut, async (page, _) =>
+        {
+            await page.FillAsync("textarea[name=Plan]", "AAA ZZZ");
+            await page.EvaluateAsync("() => { const plan = document.querySelector('textarea[name=Plan]'); plan.focus(); plan.setSelectionRange(4, 4); }");
+            await page.Keyboard.TypeAsync(lines + " ");
+            await page.Keyboard.TypeAsync("X");
+            Assert.Equal("AAA Line one.\nLine two.\nLine three. XZZZ", await page.InputValueAsync("textarea[name=Plan]"));
+        });
+    }
 }

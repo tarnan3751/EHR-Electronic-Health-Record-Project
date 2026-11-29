@@ -9,7 +9,7 @@ import { stopOrCancelRecording } from './recording.js';
 export const chartsView = {
   id: 'charts-view',
   // An administrator's sign-in has no offline charts: neither the view nor its link.
-  clinicianOnly: true,
+  for: 'clinician',
   leave: stopOrCancelRecording,
   render(view, signedIn) {
     // Only a clinician is told the offline charts can't be opened: no one else is offered them.
