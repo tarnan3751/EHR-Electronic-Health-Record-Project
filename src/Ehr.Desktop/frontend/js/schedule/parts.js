@@ -6,6 +6,7 @@
 import { el, field, tag } from '../dom.js';
 import { plainDate } from '../time.js';
 import { showChart } from '../patients/parts.js';
+import { showView } from '../state.js';
 
 
 // The patients a booking was sent for whose outcome wasn't confirmed (book.js): a later "already booked" for them may
@@ -87,10 +88,11 @@ export function bannerPatient(patient) {
   };
 }
 
-// The patient's chart, in the Patients view, opened by its own function, as a chart chosen from its list: the view is
-// chosen in the app bar first, as the person would.
-export function openPatientChart(patient) {
-  document.querySelector('#views a[data-view="patients-view"]')?.click();
+// The patient's chart, in the Patients view, as the inbox opens one: the app bar keeps Schedule current meanwhile
+// (showView's `current`, state.js), and the chart's head offers `back` ({ words, go }: "Back to appointment") first.
+// Nothing opens if the view on screen keeps the person.
+export async function openPatientChart(patient, back) {
+  if (!(await showView('patients-view', { current: 'schedule' }))) return;
   const { shown } = bannerPatient(patient);
-  showChart({ id: patient.id, name: shown.name, mrn: shown.mrn, born: shown.born });
+  showChart({ id: patient.id, name: shown.name, mrn: shown.mrn, born: shown.born }, { back });
 }

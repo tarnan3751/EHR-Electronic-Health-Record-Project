@@ -31,6 +31,7 @@ registerChartAction({
 registerChartAction({
   id: 'new-order',
   label: 'New order',
+  needsPanel: true,
   // Signed or cancelled, the form goes back to the orders, which say what was done.
   open: (patient, screen) => navigator(patient, screen).under(orders).open(orderForm({})),
 });

@@ -5,7 +5,7 @@ import { answerNotice, asAnswer, button, byId, el, focusAnswer, setText, stated 
 import { locked } from '../state.js';
 import { call, invoke } from '../tauri.js';
 import { clinicTime } from '../time.js';
-import { clearChart, openChart } from './chart.js';
+import { clearChart, listedName, openChart } from './chart.js';
 import { offlineAvailable, selectedPatient, setOfflineAvailable } from './state.js';
 
 const downloadPanel = byId('download-panel');
@@ -52,9 +52,14 @@ async function loadPanel() {
   const list = byId('offline-panel');
   // A redraw keeps the focus where it was: on the patient's button, or on Download my charts.
   const focused = list.contains(document.activeElement) ? document.activeElement.textContent : null;
-  list.replaceChildren(...panel.map((patient) =>
-    el('li', {}, button(`${patient.name} · MRN ${patient.mrn}`, () => openChart(patient.id), 'sc-btn sc-btn--quiet')),
-  ));
+  // By family name where the kept charts name it ("Family, Given"), as the Patients list sorts; Rust lists them by
+  // `name`, given name first.
+  const sorted = [...panel].sort((a, b) => listedName(a).localeCompare(listedName(b)) || a.id.localeCompare(b.id));
+  list.replaceChildren(...sorted.map((patient) => {
+    const open = button(`${listedName(patient)} · MRN ${patient.mrn}`, () => openChart(patient.id), 'sc-btn sc-btn--quiet');
+    open.dataset.patient = patient.id;
+    return el('li', {}, open);
+  }));
   list.hidden = panel.length === 0;
   byId('no-charts').hidden = panel.length > 0;
   if (focused != null) [...list.querySelectorAll('button')].find((each) => each.textContent === focused)?.focus();
@@ -89,6 +94,7 @@ function renderChartsUpdated() {
 // the button is disabled and says so.
 downloadPanel.addEventListener('click', async () => {
   const place = byId('download-answer');
+
   downloadPanel.disabled = true;
   downloadPanel.textContent = 'Downloading…';
   place.replaceChildren();

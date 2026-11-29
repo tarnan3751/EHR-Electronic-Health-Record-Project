@@ -82,4 +82,4 @@ function draw(patient, screen, offered, notices = []) {
   screen.element.replaceChildren(screen.backLink(), title(), form);
 }
 
-registerChartAction({ id: 'book-appointment', label: 'Book appointment', open });
+registerChartAction({ id: 'book-appointment', label: 'Book appointment', open, needsPanel: true });

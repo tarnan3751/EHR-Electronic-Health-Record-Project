@@ -1,4 +1,6 @@
-// One patient's offline chart: opening it, drawing it read-only, and clearing it.
+// One patient's offline chart: opening it, drawing it read-only, and clearing it. It is an inner screen of the view, in
+// the list's place (index.html): the banner directly under the app bar, its name the h1, then "Back to offline charts",
+// which shows the list again, as it was, the focus on the patient's button.
 
 import { byId, el, muted, patientBanner, tag } from '../dom.js';
 import { locked } from '../state.js';
@@ -10,10 +12,15 @@ import { offlineAvailable, selectedPatient, setReopenChart, setSelectedPatient }
 
 let chartRequest = 0;
 
+// The patient as the list and the chart name them: "Family, Given" when the kept chart has the names apart, otherwise its
+// `name` as it came (a chart kept by an older build, or from an older server).
+export const listedName = (patient) => (patient.familyName && patient.givenName ? `${patient.familyName}, ${patient.givenName}` : patient.name);
+
 export function clearChart() {
   chartRequest++;
   setSelectedPatient(null);
   byId('offline-chart').hidden = true;
+  byId('charts-list').hidden = false;
   byId('chart-banner').replaceChildren();
   byId('chart-sections').replaceChildren();
   byId('saved-drafts').replaceChildren();
@@ -24,10 +31,10 @@ export function clearChart() {
   enableDraftSave();
 }
 
-// A part of the chart under its caption (an h3: the view's title is the h1, the patient's name the h2). Each row is
-// its words, or [words, ...more] for a tag after them; with none, the muted line that says so.
+// A part of the chart under its caption (an h2: the patient's name is the h1). Each row is its words, or [words, ...more]
+// for a tag after them; with none, the muted line that says so.
 function chartSection(title, rows, none = 'None recorded.') {
-  return el('section', {}, el('h3', { textContent: title }),
+  return el('section', {}, el('h2', { textContent: title }),
     rows.length ? el('ul', { className: 'sc-list' }, ...rows.map((row) => el('li', {}, ...[row].flat())))
       : muted(none));
 }
@@ -39,11 +46,11 @@ const isHigh = (allergy) => String(allergy.criticality ?? '').toLowerCase() === 
 // Signed notes, read-only, each followed by its addenda in the order they were signed. Sensitive notes and addenda
 // are never kept on this device; the line above the visits says how many items were left out. A note signed in four
 // sections (the expansion plan's step 14) is shown in them; one signed before, in History, Assessment and Plan. A
-// note's parts are under captions, not headings: the outline stops at h3 (docs/brand).
+// note's parts are under captions, not headings.
 function signedNotes(notes, zone) {
   const stamp = (text) => clinicTime(text, zone);
   const part = (title, text) => [el('p', { className: 'desktop-note__label', textContent: title }), el('p', { className: 'sc-note__text', textContent: text })];
-  return el('section', {}, el('h3', { textContent: 'Signed notes' }),
+  return el('section', {}, el('h2', { textContent: 'Signed notes' }),
     ...(notes.length ? notes.map((note) => el('details', { className: 'sc-result desktop-note' },
       el('summary', { textContent: `Signed note · ${stamp(note.signedAt)} · ${note.signer}${note.addenda.length ? ` · ${note.addenda.length} ${note.addenda.length === 1 ? 'addendum' : 'addenda'}` : ''}` }),
       ...(note.subjective != null
@@ -65,12 +72,15 @@ export async function openChart(patient, reset = true) {
   if (!offlineAvailable || request !== chartRequest || !result) return;
   setSelectedPatient(patient);
   const { chart, drafts, recordings } = result;
+  // What the list last answered (Download my charts) is over once a chart opens.
+  byId('download-answer').replaceChildren();
+  byId('charts-list').hidden = true;
   byId('offline-chart').hidden = false;
   // The patient banner, as the web's (_PatientBanner.cshtml): the name, MRN, date of birth and gender, and the
   // allergies, high-criticality ones as a danger chip.
   const banner = patientBanner(
-    { name: chart.name, mrn: chart.mrn, born: plainDate(chart.birthDate), gender: chart.gender },
-    { level: 2, allergies: { items: chart.allergies.map((a) => ({ display: a.display, reaction: a.reaction, high: isHigh(a) })), status: chart.allergyStatus } },
+    { name: listedName(chart), mrn: chart.mrn, born: plainDate(chart.birthDate), gender: chart.gender },
+    { level: 1, allergies: { items: chart.allergies.map((a) => ({ display: a.display, reaction: a.reaction, high: isHigh(a) })), status: chart.allergyStatus } },
   );
   // The patient's name, the chart's heading, takes the focus when the chart is opened, and keeps it across a redraw,
   // so a screen reader says whose chart it is.
@@ -100,8 +110,21 @@ export async function openChart(patient, reset = true) {
   byId('saved-recordings').replaceChildren(...recordings.map(({ problem }) =>
     el('li', { textContent: problem ?? 'Recording · Pending transcription' }),
   ));
-  if (reset || hadFocus) heading.focus();
+  if (reset || hadFocus) {
+    heading.focus();
+    // Opened from the list, scrolled down it: the chart from its top, the banner under the app bar.
+    if (reset) window.scrollTo(0, 0);
+  }
 }
+
+// "Back to offline charts": the list again, as it was, the focus on the button that opened the chart.
+byId('chart-back').addEventListener('click', (event) => {
+  event.preventDefault();
+  const patient = selectedPatient;
+  clearChart();
+  const opener = [...byId('offline-panel').querySelectorAll('button')].find((each) => each.dataset.patient === patient);
+  (opener ?? byId('charts-list').querySelector('h1')).focus();
+});
 
 // The open chart again, as each redraw shows it, keeping what's typed in the draft box.
 export function refreshChart() {

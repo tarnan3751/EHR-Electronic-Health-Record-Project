@@ -52,6 +52,9 @@ export const views = [
 ];
 
 const linkFor = (view) => byId('views').querySelector(`a[data-view="${view.id}"]`);
+// The view's title in sight: the h1 of the screen it shows (an inner screen, such as an offline chart, hides the
+// list's and has its own).
+const titleOf = (id) => [...byId(id).querySelectorAll('h1')].find((heading) => !heading.closest('[hidden]'));
 const byViewId = (id) => views.find((view) => view.id === id);
 let currentView = null;
 let viewsOpen = false;
@@ -97,7 +100,7 @@ export function openViews(signedIn, accountRoles) {
   renderViews();
   // A sign-in lands on its view's heading, as choosing a view in the app bar does. Under the lock the page is inert, and
   // the focus stays with the lock.
-  if (opening) byId(currentView).querySelector('h1')?.focus();
+  if (opening) titleOf(currentView)?.focus();
 }
 
 // While a sign-out is under way (sign-in.js): every view is emptied and hidden before the server is asked, which can
@@ -136,7 +139,7 @@ for (const view of views) {
   const link = linkFor(view);
   link.addEventListener('click', async (event) => {
     event.preventDefault();
-    if (await choose(view)) byId(currentView).querySelector('h1').focus();
+    if (await choose(view)) titleOf(currentView)?.focus();
   });
 }
 

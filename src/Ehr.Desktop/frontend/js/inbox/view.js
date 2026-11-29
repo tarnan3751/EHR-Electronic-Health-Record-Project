@@ -95,7 +95,9 @@ const backToInbox = () => byId('views').querySelector('a[data-view="inbox"]').cl
 // state.js), until the person chooses a view there. Nothing opens if the view on screen keeps the person.
 async function openPatient(item, then = null) {
   if (!(await showView('patients-view', { current: 'inbox' }))) return;
-  showChart({ id: item.patientId, name: item.patientName ?? '', mrn: item.patientMrn ?? '', born: '', onPanel: true });
+  // The chart's head offers "Back to inbox" first, as long as the chart is up, the inbox screen's "Back to chart" included.
+  showChart({ id: item.patientId, name: item.patientName ?? '', mrn: item.patientMrn ?? '', born: '', onPanel: true },
+    { back: { words: 'Back to inbox', go: backToInbox } });
   if (then) openChartAction(then.id, then.params);
 }
 

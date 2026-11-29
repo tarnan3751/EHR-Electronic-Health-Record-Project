@@ -9,4 +9,4 @@ import { openProxies } from './proxies.js';
 // 'forms': the inbox opens a form's answers with openChartAction('forms', { response }).
 registerChartAction({ id: 'forms', label: 'Pre-visit forms', open: openForms });
 registerChartAction({ id: 'proxies', label: 'People who can see this record', open: openProxies });
-registerChartAction({ id: 'portal-enrollment-code', label: 'Issue an enrollment code', open: openEnrollment });
+registerChartAction({ id: 'portal-enrollment-code', label: 'Issue an enrollment code', open: openEnrollment, needsPanel: true });

@@ -184,6 +184,8 @@ function whose(patient) {
 // Shows `content` in place of the chart, as `kind`; a redraw leaves it.
 function showPane(kind, content) {
   pane = kind;
+  // The Reason screen has nothing to refresh: it asks, and "Break the glass" opens the chart.
+  byId('patient-refresh').hidden = kind === 'reason';
   const place = byId('patient-chart');
   // One thing under another, not the chart's columns.
   place.className = 'sc-stack';
@@ -193,6 +195,7 @@ function showPane(kind, content) {
 // The chart's own columns again, for a chart or nothing.
 function chartLayout() {
   byId('patient-chart').className = 'sc-chart';
+  byId('patient-refresh').hidden = false;
 }
 
 // The Reason page in place of the chart, with `above` (a notice that answers what the person did, which then takes the
@@ -488,7 +491,17 @@ new MutationObserver(() => {
 
 byId('patient-refresh').addEventListener('click', () => refreshChart({ person: true }));
 // The patient as the actions see them: off the panel while the chart is open only under emergency access.
-setChartHost({ patient: () => open && { ...open, onPanel: onPanel && !emergency }, refresh: refreshChart });
+// A screen opened over the chart: the answer to Refresh ("Up to date.") is over, as any answer is with the next action;
+// a notice that says how things stand (an older chart shown) stays.
+setChartHost({
+  patient: () => open && { ...open, onPanel: onPanel && !emergency },
+  refresh: refreshChart,
+  opened() {
+    if (!noticeAnswer || !open) return;
+    noticeAnswer = false;
+    drawNotice(open);
+  },
+});
 
 // Another screen wrote to the chart (an allergy saved, vital signs recorded: the chart-editing screens and the others
 // send 'swiftchart:chart-changed' with { patient } after every write that succeeded). The chart behind the screen, and
@@ -543,7 +556,8 @@ function drawHead(patient, chart) {
   const had = document.activeElement;
   const links = byId('patient-links');
   const hadLink = links.contains(had) ? had.textContent : null;
-  const offered = chart ? chartActions().filter((action) => action.id !== LISTS_SCREEN) : [];
+  // Under break-the-glass access, only the screens that read under it (chartActions leaves out those that act).
+  const offered = chart ? chartActions(undefined, { emergency: !!emergency }).filter((action) => action.id !== LISTS_SCREEN) : [];
   links.replaceChildren(...offered.map((action) => action.link()));
   links.hidden = !offered.length;
   if (hadLink !== null) [...links.querySelectorAll('a')].find((a) => a.textContent === hadLink)?.focus();

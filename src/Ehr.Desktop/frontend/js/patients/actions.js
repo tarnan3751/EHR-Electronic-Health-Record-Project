@@ -6,7 +6,7 @@
 // so there is one way back on the page. Imports only dom.js: the chart gives itself as the host (chart.js), so neither
 // imports the other's screens.
 //
-//   registerChartAction({ id, label, open, panel })
+//   registerChartAction({ id, label, open, panel, needsPanel })
 //     id      a name of its own, for openChartAction
 //     label   the link's words, the web chart's for the same thing
 //     open    (patient, screen, params) => …, called when the link is followed: `patient` is { id, name, mrn, onPanel },
@@ -16,6 +16,10 @@
 //             visits), drawn where the web chart has it (in the panel's head, or the vital signs' at its foot); without
 //             one it goes in the chart's page head, with the chart's other screens; a panel the chart doesn't draw
 //             (such as "requests") means no link at all: the screen opens only from another, with openChartAction
+//     needsPanel optional: true for an action that only acts on a patient on the clinician's panel ("New order",
+//             "Book appointment", "Issue an enrollment code"), whose link the web chart leaves out under
+//             break-the-glass access (Chart.cshtml): the chart leaves it out then too. A screen that reads under the
+//             access (Orders, Messages, People who can see this record, Pre-visit forms) has none
 //
 //   screen, the place the action draws in:
 //     element          an empty <div>, shown in place of the chart. Draw there, with a heading (an <h2 tabindex="-1">)
@@ -34,8 +38,9 @@ import { backLink, byId, link, pageHead } from '../dom.js';
 
 const actions = [];
 
-// The chart, as chart.js gives it: the patient open (or null) and asking the server for the chart again.
-let host = { patient: () => null, refresh: async () => {} };
+// The chart, as chart.js gives it: the patient open (or null), asking the server for the chart again, and what the chart
+// does as a screen opens over it (its answers to what was done on it are over).
+let host = { patient: () => null, refresh: async () => {}, opened: () => {} };
 
 // Moves on each time a screen opens or closes, so a screen knows when it is no longer the one shown.
 let shown = 0;
@@ -49,9 +54,10 @@ export function setChartHost(given) {
 }
 
 // The actions of a panel, or, with no panel named, those of the chart's page head, as { id, link(className) }: the link
-// that opens the action's screen, 'sc-btn sc-btn--compact' in a panel's head, plain elsewhere.
-export function chartActions(panel) {
-  return actions.filter((action) => action.panel === panel)
+// that opens the action's screen, 'sc-btn sc-btn--compact' in a panel's head, plain elsewhere. `emergency`: the chart is
+// open only under break-the-glass access, and the actions that need the patient on the panel are left out.
+export function chartActions(panel, { emergency = false } = {}) {
+  return actions.filter((action) => action.panel === panel && !(emergency && action.needsPanel))
     .map((action) => ({ id: action.id, link: (className = '') => link(action.label, () => open(action), className) }));
 }
 
@@ -84,6 +90,7 @@ async function open(action, params) {
   element.replaceChildren();
   // The chart's answer to what was done on it last is over once another screen opens.
   byId('patient-answer').replaceChildren();
+  host.opened?.();
   byId('patient-main').hidden = true;
   byId('patient-head').hidden = true;
   element.hidden = false;

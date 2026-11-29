@@ -73,7 +73,9 @@
       </div>
     </section>
 
-    <form id="sign-in" class="sc-form sc-card desktop-card" hidden>
+    <!-- The page checks the fields itself (novalidate: WebKitGTK draws no validation bubble), each message under its
+         field in the sign-in pages' words (js/sign-in.js). -->
+    <form id="sign-in" class="sc-form sc-card desktop-card" novalidate hidden>
       <p class="sc-brandmark">
         <img class="sc-art--color" src="img/swiftchart-mark.svg" alt="SwiftChart" width="56" height="48">
         <img class="sc-art--reversed" src="img/swiftchart-mark-reversed.svg" alt="SwiftChart" width="56" height="48">
@@ -84,16 +86,19 @@
       <p id="sign-in-notice" class="sc-notice sc-notice--warning" hidden></p>
       <div class="sc-field">
         <label class="sc-field__label" for="sign-in-email">Email <span>(required)</span></label>
-        <input class="sc-field__input" id="sign-in-email" name="email" type="email" autocomplete="username" required>
+        <input class="sc-field__input" id="sign-in-email" name="email" type="email" autocomplete="username" required aria-describedby="sign-in-email-error">
+        <p class="sc-field__error" id="sign-in-email-error" data-for="email"></p>
       </div>
       <div class="sc-field">
         <label class="sc-field__label" for="sign-in-password">Password <span>(required)</span></label>
-        <input class="sc-field__input" id="sign-in-password" name="password" type="password" autocomplete="current-password" required>
+        <input class="sc-field__input" id="sign-in-password" name="password" type="password" autocomplete="current-password" required aria-describedby="sign-in-password-error">
+        <p class="sc-field__error" id="sign-in-password-error" data-for="password"></p>
       </div>
       <div class="sc-field">
         <label class="sc-field__label" for="sign-in-code">Code <span>(required)</span></label>
-        <input class="sc-field__input sc-field__input--mono" id="sign-in-code" name="code" autocomplete="one-time-code" required aria-describedby="sign-in-code-hint">
+        <input class="sc-field__input sc-field__input--mono" id="sign-in-code" name="code" autocomplete="one-time-code" required aria-describedby="sign-in-code-hint sign-in-code-error">
         <p class="sc-field__hint" id="sign-in-code-hint">From your authenticator app, or a recovery code.</p>
+        <p class="sc-field__error" id="sign-in-code-error" data-for="code"></p>
       </div>
       <!-- The answer to signing in: it takes the focus (js/sign-in.js), so it isn't a live region. -->
       <p id="sign-in-problem" class="sc-notice sc-notice--danger" tabindex="-1" data-focus hidden></p>
@@ -138,10 +143,13 @@
         <section id="patient-banner" class="sc-banner" aria-label="Patient" hidden>
           <h1 id="patient-name" class="sc-banner__name" tabindex="-1"></h1>
         </section>
-        <!-- The chart's one page head under it: the way back ("/" goes back to the search, as on the web), then, on
-             the right, the chart's other screens as links, "Add to my patients" or "Remove from my patients", and
-             Refresh. Hidden while a screen opened from the chart shows its own head (js/patients/actions.js). -->
+        <!-- The chart's one page head under it: the ways back (to where the chart was opened from, "Back to inbox" or
+             "Back to appointment", first when it was opened from another view; then the list: "/" goes back to the
+             search, as on the web), then, on the right, the chart's other screens as links, "Add to my patients" or
+             "Remove from my patients", and Refresh. Hidden while a screen opened from the chart shows its own head
+             (js/patients/actions.js). -->
         <div id="patient-head" class="sc-pagehead">
+          <p id="patient-from-line" hidden><a href="#patients" id="patient-from" class="sc-back"></a></p>
           <p><a href="#patients" id="patient-back" class="sc-back" aria-keyshortcuts="/">Back to patients</a></p>
           <div class="sc-actions">
             <span id="patient-links" class="sc-list__actions" hidden></span>
@@ -185,38 +193,48 @@
       <div data-screen="appointment" hidden></div>
     </section>
 
-    <!-- Offline charts: its title with the way to the web app beside it, which is offered while a
-         server answers (main.rs, open_in_browser). -->
+    <!-- Offline charts: the list of charts kept on this computer, and one chart, an inner screen of the view in its place
+         (js/charts/), as the Patients view's chart is: the banner directly under the app bar, then the way back. -->
     <section id="charts-view" hidden>
-      <div class="sc-titlebar">
-        <h1 tabindex="-1">Offline charts</h1>
-        <button type="button" id="open-browser" class="sc-btn" hidden>Open in browser</button>
-      </div>
-      <p class="sc-lede">Read your patients' charts and write drafts offline. For everything else, use Patients.</p>
-      <div id="offline-charts" hidden>
-        <!-- One line: when the charts were downloaded (nothing refreshes them but Download my charts, the expansion plan's
-             step 19a), and how many drafts and recordings are waiting, when any are (js/charts/). -->
-        <p class="sc-status"><span id="charts-updated"></span> <span id="clinical-waiting" role="status"></span></p>
-        <div class="sc-actions">
-          <button type="button" id="download-panel" class="sc-btn">Download my charts</button>
+      <div id="charts-list">
+        <!-- Its title with the way to the web app beside it, which is offered while a server answers (main.rs,
+             open_in_browser). -->
+        <div class="sc-titlebar">
+          <h1 tabindex="-1">Offline charts</h1>
+          <button type="button" id="open-browser" class="sc-btn" hidden>Open in browser</button>
         </div>
-        <!-- The answer to Download my charts, which takes the focus (js/charts/panel.js). -->
-        <div id="download-answer" class="desktop-answer"></div>
-        <ul id="offline-panel" class="sc-list desktop-panel" hidden></ul>
-        <p id="no-charts" class="sc-empty" hidden>No charts downloaded.</p>
-        <!-- The open chart: the patient banner (js/charts/chart.js, its name the h2 under the view's h1), then the chart
-             in a panel, each part under an h3. -->
-        <section id="offline-chart" aria-label="Offline chart" hidden>
-          <div id="chart-banner"></div>
-          <div class="sc-panel">
+        <p class="sc-lede">Read your patients' charts and write drafts offline. For everything else, use Patients.</p>
+        <div id="offline-charts" hidden>
+          <!-- One line: when the charts were downloaded (nothing refreshes them but Download my charts, the expansion
+               plan's step 19a), and how many drafts and recordings are waiting, when any are (js/charts/). -->
+          <p class="sc-status"><span id="charts-updated"></span> <span id="clinical-waiting" role="status"></span></p>
+          <div class="sc-actions">
+            <button type="button" id="download-panel" class="sc-btn">Download my charts</button>
+          </div>
+          <!-- The answer to Download my charts, which takes the focus (js/charts/panel.js). -->
+          <div id="download-answer" class="desktop-answer"></div>
+          <ul id="offline-panel" class="sc-list desktop-panel" hidden></ul>
+          <p id="no-charts" class="sc-empty" hidden>No charts downloaded.</p>
+        </div>
+        <p id="offline-sign-in" class="sc-notice sc-notice--info" hidden>Offline charts unavailable. Sign out and sign in again.</p>
+      </div>
+      <!-- The open chart, in the list's place: the patient banner (js/charts/chart.js, its name the h1), the way back,
+           then the chart in a panel, each part under an h2. -->
+      <section id="offline-chart" aria-label="Offline chart" hidden>
+        <div id="chart-banner"></div>
+        <div class="sc-pagehead">
+          <p><a href="#charts" id="chart-back" class="sc-back">Back to offline charts</a></p>
+        </div>
+        <div class="sc-panel">
           <div id="chart-sections" class="desktop-summary"></div>
           <!-- What the clinician adds here: a draft and a recording on the left, what's saved on the right. -->
           <div class="desktop-work">
             <div>
-              <form id="clinical-draft" class="sc-form">
+              <form id="clinical-draft" class="sc-form" novalidate>
                 <div class="sc-field sc-field--wide">
                   <label id="draft-label" class="sc-field__label" for="draft-body">New draft <span>(required)</span></label>
-                  <textarea class="sc-field__input" id="draft-body" name="body" rows="5" required></textarea>
+                  <textarea class="sc-field__input" id="draft-body" name="body" rows="5" required aria-describedby="draft-body-error"></textarea>
+                  <p class="sc-field__error" id="draft-body-error" data-for="body"></p>
                 </div>
                 <!-- The answer to Save draft, beside the form it answers; it takes the focus (js/charts/drafts.js). -->
                 <div id="draft-answer" class="desktop-answer"></div>
@@ -225,7 +243,7 @@
                   <button type="button" id="cancel-draft-edit" class="sc-btn sc-btn--quiet" hidden>Cancel</button>
                 </div>
               </form>
-              <h3>Dictation</h3>
+              <h2>Dictation</h2>
               <div class="sc-actions">
                 <button type="button" id="record-audio" class="sc-btn">Record audio</button>
               </div>
@@ -234,15 +252,13 @@
               <ul id="saved-recordings" class="sc-list"></ul>
             </div>
             <div>
-              <h3>Saved drafts</h3>
+              <h2>Saved drafts</h2>
               <ul id="saved-drafts" class="sc-list" hidden></ul>
               <p id="no-drafts" class="sc-muted" hidden>No saved drafts.</p>
             </div>
           </div>
-          </div>
-        </section>
-      </div>
-      <p id="offline-sign-in" class="sc-notice sc-notice--info" hidden>Offline charts unavailable. Sign out and sign in again.</p>
+        </div>
+      </section>
     </section>
 
     <!-- The administrator's views (js/admin/), as the web's pages for them: each asks the server whenever it's shown,
@@ -303,7 +319,8 @@
             <li>Break-the-glass access is flagged until reviewed.</li>
           </ul>
         </details>
-        <!-- The page's filters; the choices of the first three come from the server (js/admin/audit.js). -->
+        <!-- The page's filters, four to a row (app.css), the related ones together: the four choices (the first three's
+             from the server, js/admin/audit.js), then the patient and the dates, then the flag and Show. -->
         <form id="audit-filters" class="sc-filters sc-audit__filters">
           <div class="sc-field">
             <label class="sc-field__label" for="audit-action">Action</label>
@@ -316,6 +333,14 @@
           <div class="sc-field">
             <label class="sc-field__label" for="audit-actor">Staff account</label>
             <select class="sc-field__input" id="audit-actor" name="actor"><option value="">Anyone</option></select>
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="audit-review">Review</label>
+            <select class="sc-field__input" id="audit-review" name="review">
+              <option value="">Any</option>
+              <option value="waiting">Waiting for review</option>
+              <option value="not-appropriate">Not appropriate</option>
+            </select>
           </div>
           <div class="sc-field sc-audit__patient">
             <label class="sc-field__label" for="audit-patient">Patient ID</label>
@@ -330,14 +355,6 @@
             <input class="sc-field__input" id="audit-to" name="to" type="date">
           </div>
           <label class="sc-check"><input name="flagged" type="checkbox"> Break the glass only</label>
-          <div class="sc-field">
-            <label class="sc-field__label" for="audit-review">Review</label>
-            <select class="sc-field__input" id="audit-review" name="review">
-              <option value="">Any</option>
-              <option value="waiting">Waiting for review</option>
-              <option value="not-appropriate">Not appropriate</option>
-            </select>
-          </div>
           <button class="sc-btn sc-btn--primary">Show</button>
         </form>
         <div id="audit-log"></div>
@@ -391,7 +408,7 @@
        inert and out of sight (js/lock.js, app.css), kept exactly as they were, and this fills the window. Its words are set
        by js/lock.js from what the Rust side says (src-tauri/src/lock.rs). -->
   <div id="lock" class="desktop-lock" role="dialog" aria-modal="true" aria-labelledby="lock-title" hidden>
-    <form id="lock-form" class="sc-form sc-card desktop-card desktop-lock__form">
+    <form id="lock-form" class="sc-form sc-card desktop-card desktop-lock__form" novalidate>
       <p class="sc-brandmark">
         <img class="sc-art--color" src="img/swiftchart-mark.svg" alt="SwiftChart" width="56" height="48">
         <img class="sc-art--reversed" src="img/swiftchart-mark-reversed.svg" alt="SwiftChart" width="56" height="48">
@@ -402,7 +419,8 @@
       <p id="lock-charts" class="sc-status" hidden></p>
       <div class="sc-field">
         <label class="sc-field__label" for="lock-password">Password <span>(required)</span></label>
-        <input class="sc-field__input" id="lock-password" name="password" type="password" autocomplete="current-password" required>
+        <input class="sc-field__input" id="lock-password" name="password" type="password" autocomplete="current-password" required aria-describedby="lock-password-error">
+        <p class="sc-field__error" id="lock-password-error" data-for="password"></p>
       </div>
       <div class="sc-field" id="lock-code-field" hidden>
         <label class="sc-field__label" for="lock-code">Code</label>
