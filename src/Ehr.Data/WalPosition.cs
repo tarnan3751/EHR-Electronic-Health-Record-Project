@@ -16,6 +16,16 @@ public static class WalPosition
         db.Database.SqlQuery<string>($"SELECT pg_current_wal_lsn()::text AS \"Value\"")
             .SingleAsync(cancellationToken);
 
+    // How far this copy has got: the primary's WAL insert position, or, on a standby, how far it has replayed (null
+    // while it has replayed nothing). The CASE, not coalesce: pg_current_wal_insert_lsn() raises on a standby, and
+    // pg_last_wal_replay_lsn() still answers, stale, on a standby promoted to primary. It touches no table. Every role
+    // may call these functions (PUBLIC, as PostgreSQL ships them; Ehr.Security.Tests checks it for the app's roles).
+    public const string OfThisCopySql =
+        "SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_insert_lsn() END)::text AS \"Value\"";
+
+    public static Task<string?> OfThisCopyAsync(EhrDbContext db, CancellationToken cancellationToken) =>
+        db.Database.SqlQueryRaw<string?>(OfThisCopySql).SingleAsync(cancellationToken);
+
     // Whether this database has everything up to position: a replica once it has replayed that far, a primary once
     // its WAL has got there.
     public static Task<bool> HasReachedAsync(EhrDbContext db, string position, CancellationToken cancellationToken) =>

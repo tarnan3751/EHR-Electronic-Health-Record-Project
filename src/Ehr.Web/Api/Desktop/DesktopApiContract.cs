@@ -15,7 +15,11 @@ public sealed record SignInResponse(string Token, DateTimeOffset ExpiresAt, stri
 // Why a sign-in, an unlock or a request was refused, in words for the person. Code: a stable name for the refusal, for
 // the desktop to act on rather than the words, given only where one is said here (RefusalCodes); absent otherwise, so
 // every other refusal is as it was.
-public sealed record Refusal(string Problem, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null);
+// Copy: the copy that refused, where the refusal depends on what that copy holds (the chart's), so the desktop drops what
+// it keeps only when this copy would replace it (CopyOf.Position); absent otherwise.
+public sealed record Refusal(
+    string Problem, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Code = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CopyOf? Copy = null);
 
 public static class RefusalCodes
 {
@@ -77,9 +81,11 @@ public sealed record PatientList(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClinicTimeZone = null);
 
 // The patients route's chart, and which copy answered. EmergencyAccess: set when the chart is open only under the
-// clinician's emergency access, absent for a chart on their panel. Such a chart is shown and never kept: the desktop
-// draws it while it is open and writes none of it to its store, so it never enters the offline copy (which the
-// server's offline panel never includes either), and it asks again for each view, so the access's end closes it.
+// clinician's emergency access, absent for a chart on their panel. Such a chart is answered only to a request that says
+// it will show it and never keep it (emergencyAccess=true): the desktop draws it while it is open and writes none of it
+// to its store, so it never enters the offline copy (which the server's offline panel never includes either), and it
+// asks again for each view, so the access's end closes it. A build that doesn't send the parameter keeps every chart it
+// is answered, and is never answered one under emergency access.
 public sealed record ChartAnswer(
     CachedChart Chart, CopyOf Copy,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EmergencyAccess? EmergencyAccess = null);
@@ -99,11 +105,15 @@ public sealed record EmergencyAccessStarted(DateTimeOffset Until, string ClinicT
 public sealed record PanelChange(
     bool OnPanel, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EmergencyAccess? EmergencyAccess = null);
 
-// Which copy answered (the audit source names for on-prem and cloud) and that snapshot's watermark, as text
-// (ChangeLog.WatermarkAsync). The watermark only orders answers: the cloud's copy replays the clinic database's own
-// transactions, so a copy that lags answers with a watermark no higher than a newer one's, and the desktop need not
-// let it overwrite what it keeps.
-public sealed record CopyOf(string Site, string Watermark);
+// Which copy answered (the audit source names for on-prem and cloud), that snapshot's watermark as text
+// (ChangeLog.WatermarkAsync), kept for the builds that read it, and Position, a PostgreSQL WAL position as text
+// ("16/B374D848", WalPosition.OfThisCopyAsync), which is what decides: the watermark moves with transactions that touch
+// nothing the answer holds, so it is no version. On the clinic's server Position is read after the answer's reads, an
+// upper bound on what it holds, and an answer from there always replaces a kept one; on the cloud's copy it is read
+// before the snapshot is taken, a lower bound on what the replica's snapshot holds, and a cloud answer replaces a kept
+// one only when its Position is at least the kept one's. Absent when unknown (a standby that has replayed nothing).
+public sealed record CopyOf(
+    string Site, string Watermark, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Position = null);
 
 // History: the note's History as signed or, for a note signed in Subjective, Objective, Assessment and Plan (step 14),
 // its Subjective and Objective, each under its heading, so a build that knows only History shows all of it.

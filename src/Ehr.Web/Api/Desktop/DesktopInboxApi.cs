@@ -146,7 +146,7 @@ public static class DesktopInboxApi
             if (!ClinicianMessages.Opens(gate, writing: false)
                 || await phi.ThreadsAsync(id, asPatient: false, ChartThreads, cancellationToken) is not { } threads)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             return Results.Ok(new PatientConversations(
@@ -164,7 +164,7 @@ public static class DesktopInboxApi
             var gate = await messages.GateAsync(id, cancellationToken);
             if (!ClinicianMessages.Opens(gate, writing: false))
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             if (await phi.ThreadAsync(thread, id, asPatient: false, cancellationToken) is not { } detail)
