@@ -102,7 +102,7 @@ function entry(nav, order, filedCount) {
   form.append(collected, el('div', { className: 'sc-actions' }, file));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const values = Object.fromEntries(order.waiting.map((test) => [test.code, form.elements[test.code].value]).filter(([, value]) => value.trim() !== ''));
+    const values = Object.fromEntries(order.waiting.map((test) => [test.code, form.elements.namedItem(test.code).value]).filter(([, value]) => value.trim() !== ''));
     await busy(file, async () => {
       const { value, failed } = await ask('orders_file_results', {
         patient: nav.patient.id, order: order.orderId, values, collectedAt: form.elements.collectedAt.value,

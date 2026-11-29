@@ -245,7 +245,7 @@ export function showFields(form, fields = {}) {
     const messages = fields[name] ?? [];
     place.textContent = messages.join(' ');
     if (messages.length) placed.add(name);
-    const control = form.elements[name];
+    const control = form.elements.namedItem(name);
     if (control instanceof Element) {
       if (messages.length) control.setAttribute('aria-invalid', 'true');
       else control.removeAttribute('aria-invalid');
