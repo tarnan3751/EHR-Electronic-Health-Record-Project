@@ -9,11 +9,12 @@ import { button, byId, el, field, notice } from '../dom.js';
 // How long an access lasts, as the Reason page says it (BreakGlass.Duration).
 const HOURS = 4;
 
-// The place for the banner of a chart under emergency access, above the chart's actions.
+// The place for the banner of a chart under emergency access: under the patient's banner, outside the chart's own
+// part (#patient-main), so it stays in sight above every screen an action opens over the chart.
 const banner = el('div', { id: 'patient-emergency', hidden: true });
 // Announced when it appears: the chart is open under emergency access.
 banner.setAttribute('role', 'status');
-byId('patient-main').prepend(banner);
+byId('patient-banner').after(banner);
 
 // The chart's "Break the glass. Not one of your patients. Access is audited until …" on the clinic's clock, or none.
 export function showEmergencyBanner(until, write) {

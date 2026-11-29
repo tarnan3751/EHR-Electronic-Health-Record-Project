@@ -49,6 +49,8 @@
 /* The Patients view's chart: the banner and the notices apart from what follows; a signed note, a card set in on its
    panel, its parts under small captions. */
 #patient-banner,
+#patient-emergency,
+#patient-actions,
 #patients-notice,
 #patient-notice,
 #patient-sensitive {
