@@ -89,7 +89,8 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
 
         using (var done = await PostAsync(apps.OnPrem, $"{Inbox}/{byApi}/done", token, null))
         {
-            Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+            Assert.Equal(byApi, (await done.Content.ReadFromJsonAsync<InboxItemDone>(JsonSerializerOptions.Web, Cancel))!.Id);
             Assert.Equal("no-store", done.Headers.CacheControl?.ToString());
         }
 
