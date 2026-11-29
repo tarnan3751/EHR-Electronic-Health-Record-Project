@@ -48,7 +48,8 @@
     </div>
   </header>
   <main id="page" class="sc-page">
-    <!-- Why the last sync round didn't happen: a passive alert (js/status.js), never focused. -->
+    <!-- Why the last sync round didn't happen, when the app bar's status doesn't already say it: a passive alert
+         (js/status.js), never focused, and not shown signed out, when the sign-in card is all there is. -->
     <p id="sync-problem" class="sc-notice sc-notice--warning" role="alert" hidden></p>
 
     <!-- An update, offered only while the window is unlocked and nothing is recording (the expansion plan's step 20;
@@ -56,9 +57,10 @@
     <section id="update" aria-label="Update" hidden>
       <p id="update-text" class="sc-notice sc-notice--info" role="status"></p>
       <div class="sc-actions">
-        <button type="button" id="update-accept" class="sc-btn sc-btn--primary">Download update</button>
+        <!-- Secondary, as "Restart now" is: the view under the notice has the page's one primary button. -->
+        <button type="button" id="update-accept" class="sc-btn">Download update</button>
         <button type="button" id="update-dismiss" class="sc-btn sc-btn--quiet">Not now</button>
-        <button type="button" id="update-restart" class="sc-btn sc-btn--primary">Restart now</button>
+        <button type="button" id="update-restart" class="sc-btn">Restart now</button>
       </div>
     </section>
 
@@ -77,9 +79,8 @@
         <img class="sc-art--reversed" src="img/swiftchart-mark-reversed.svg" alt="SwiftChart" width="56" height="48">
       </p>
       <h1>Sign in</h1>
-      <!-- Where the password goes: the servers this build was made for (src-tauri/src/sync.rs). -->
-      <p id="sign-in-servers" class="sc-muted"></p>
-      <!-- Why the kept sign-in was forgotten as the app started, when it was (src-tauri/src/main.rs, starting_lock). -->
+      <!-- Why the kept sign-in was forgotten as the app started, when it was (src-tauri/src/main.rs, starting_lock): a
+           standing notice, drawn with the card (js/sign-in.js). -->
       <p id="sign-in-notice" class="sc-notice sc-notice--warning" hidden></p>
       <div class="sc-field">
         <label class="sc-field__label" for="sign-in-email">Email <span>(required)</span></label>
@@ -193,13 +194,14 @@
       </div>
       <p class="sc-lede">Read your patients' charts and write drafts offline. For everything else, use Patients.</p>
       <div id="offline-charts" hidden>
-        <!-- When the charts were last downloaded: nothing refreshes them but Download my charts (the expansion plan's step 19a). -->
-        <p id="charts-updated" class="sc-status"></p>
+        <!-- One line: when the charts were downloaded (nothing refreshes them but Download my charts, the expansion plan's
+             step 19a), and how many drafts and recordings are waiting, when any are (js/charts/). -->
+        <p class="sc-status"><span id="charts-updated"></span> <span id="clinical-waiting" role="status"></span></p>
         <div class="sc-actions">
           <button type="button" id="download-panel" class="sc-btn">Download my charts</button>
         </div>
-        <p id="clinical-waiting" class="sc-status" role="status"></p>
-        <p id="offline-message" class="sc-status" role="status"></p>
+        <!-- The answer to Download my charts, which takes the focus (js/charts/panel.js). -->
+        <div id="download-answer" class="desktop-answer"></div>
         <ul id="offline-panel" class="sc-list desktop-panel" hidden></ul>
         <p id="no-charts" class="sc-empty" hidden>No charts downloaded.</p>
         <!-- The open chart: the patient banner (js/charts/chart.js, its name the h2 under the view's h1), then the chart
@@ -211,11 +213,13 @@
           <!-- What the clinician adds here: a draft and a recording on the left, what's saved on the right. -->
           <div class="desktop-work">
             <div>
-              <form id="clinical-draft" class="sc-form sc-form--wide">
+              <form id="clinical-draft" class="sc-form">
                 <div class="sc-field sc-field--wide">
                   <label id="draft-label" class="sc-field__label" for="draft-body">New draft <span>(required)</span></label>
                   <textarea class="sc-field__input" id="draft-body" name="body" rows="5" required></textarea>
                 </div>
+                <!-- The answer to Save draft, beside the form it answers; it takes the focus (js/charts/drafts.js). -->
+                <div id="draft-answer" class="desktop-answer"></div>
                 <div class="sc-actions">
                   <button class="sc-btn">Save draft</button>
                   <button type="button" id="cancel-draft-edit" class="sc-btn sc-btn--quiet" hidden>Cancel</button>
@@ -350,12 +354,17 @@
         <ul id="conflict-list" class="sc-quicktexts"></ul>
       </section>
 
+      <!-- The answer to saving a phrase, or to choosing in a conflict, which takes the focus (js/quick-text.js). -->
+      <div id="phrases-answer" class="desktop-answer"></div>
+
       <!-- The phrases, and the form that adds one, in one panel. -->
       <div class="sc-panel desktop-phrases">
         <form id="add-quick-text" class="sc-quicktext-form">
+          <!-- Why the phrase wasn't added (js/quick-text.js). -->
+          <div id="add-answer" class="desktop-answer"></div>
           <div class="sc-field">
             <label class="sc-field__label" for="add-shortcut">Shortcut</label>
-            <input class="sc-field__input sc-field__input--mono" id="add-shortcut" name="shortcut" autocomplete="off" placeholder=".nad" aria-describedby="add-shortcut-error">
+            <input class="sc-field__input sc-field__input--mono" id="add-shortcut" name="shortcut" autocomplete="off" placeholder=".abc" aria-describedby="add-shortcut-error">
             <span class="sc-field__error" id="add-shortcut-error" data-for="shortcut"></span>
           </div>
           <div class="sc-field">

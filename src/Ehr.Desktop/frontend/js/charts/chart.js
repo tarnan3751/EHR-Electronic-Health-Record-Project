@@ -68,10 +68,16 @@ export async function openChart(patient, reset = true) {
   byId('offline-chart').hidden = false;
   // The patient banner, as the web's (_PatientBanner.cshtml): the name, MRN, date of birth and gender, and the
   // allergies, high-criticality ones as a danger chip.
-  byId('chart-banner').replaceChildren(patientBanner(
+  const banner = patientBanner(
     { name: chart.name, mrn: chart.mrn, born: plainDate(chart.birthDate), gender: chart.gender },
     { level: 2, allergies: { items: chart.allergies.map((a) => ({ display: a.display, reaction: a.reaction, high: isHigh(a) })), status: chart.allergyStatus } },
-  ));
+  );
+  // The patient's name, the chart's heading, takes the focus when the chart is opened, and keeps it across a redraw,
+  // so a screen reader says whose chart it is.
+  const heading = banner.querySelector('.sc-banner__name');
+  heading.tabIndex = -1;
+  const hadFocus = byId('chart-banner').contains(document.activeElement);
+  byId('chart-banner').replaceChildren(banner);
   const details = (main, ...parts) => [main, ...parts.filter(Boolean)].join(' · ');
   byId('chart-sections').replaceChildren(
     // "No known allergies" was asked and recorded; it isn't the same as nothing recorded.
@@ -85,7 +91,7 @@ export async function openChart(patient, reset = true) {
       : []),
     chartSection('Recent visits', chart.visits.map((v) => details(clinicDay(v.periodStart, chart.clinicTimeZone), v.reason,
       v.systolicMmHg != null && v.diastolicMmHg != null ? `${v.systolicMmHg}/${v.diastolicMmHg} mmHg` : '',
-      v.heartRatePerMinute != null ? `${v.heartRatePerMinute} bpm` : ''))),
+      v.heartRatePerMinute != null ? `${v.heartRatePerMinute}/min` : ''))),
     signedNotes(chart.notes ?? [], chart.clinicTimeZone),
   );
   byId('saved-drafts').replaceChildren(...drafts.map((draft) => renderDraft(patient, draft)));
@@ -94,6 +100,7 @@ export async function openChart(patient, reset = true) {
   byId('saved-recordings').replaceChildren(...recordings.map(({ problem }) =>
     el('li', { textContent: problem ?? 'Recording · Pending transcription' }),
   ));
+  if (reset || hadFocus) heading.focus();
 }
 
 // The open chart again, as each redraw shows it, keeping what's typed in the draft box.

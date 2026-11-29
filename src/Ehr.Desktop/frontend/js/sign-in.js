@@ -1,21 +1,42 @@
 // Signing in, with both factors, and signing out, from the app bar or the lock.
 
-import { byId, fillNotice, focusAnswer, show } from './dom.js';
+import { byId, fillNotice, focusAnswer } from './dom.js';
 import { renderOfflineAccess, setOfflineSigningOut } from './charts/panel.js';
 import { applyLock } from './lock.js';
 import { setPatientsSigningOut } from './patients/view.js';
 import { refresh } from './state.js';
-import { host } from './status.js';
+import { setUnsaved } from './status.js';
 import { call, invoke, setSignedOut } from './tauri.js';
 import { setViewsSigningOut } from './views.js';
 
-// Why the kept sign-in was forgotten, if it was, and the servers the password goes to.
+const signInForm = byId('sign-in');
+let cardShown = false;
+
+// Why the kept sign-in was forgotten, if it was ("Signed out. The servers changed since you signed in."), as a notice
+// with its state. As the card comes into sight (at start, or at a sign-out), the cursor goes to Email, the first
+// field (docs/brand: "focus starts in the first field"), unless the person has put it somewhere already.
 export function renderSignIn(view) {
-  show(byId('sign-in-notice'), view.signedOutBecause);
-  byId('sign-in-servers').textContent = `Signs in to: ${view.servers.map(host).join(', ')}`;
+  fillNotice(byId('sign-in-notice'), 'Signed out.', view.signedOutBecause, 'warning');
+  showCard();
 }
 
-const signInForm = byId('sign-in');
+function showCard() {
+  const shown = !signInForm.hidden;
+  if (shown && !cardShown && (document.activeElement === document.body || document.activeElement == null)) {
+    byId('sign-in-email').focus();
+  }
+  cardShown = shown;
+}
+
+// The app couldn't start (the Rust side's view failed before anything was shown, such as this computer's data that
+// can't be read): the sign-in card, with the Rust side's words under the state "Not signed in.", in place of a bare
+// alert and nothing else. Signing in may still work; if not, it says why the same way.
+export function renderStartFailure(words) {
+  signInForm.hidden = false;
+  fillNotice(byId('sign-in-problem'), 'Not signed in.', words, 'danger');
+  showCard();
+}
+
 signInForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const { email, password, code } = signInForm.elements;
@@ -42,6 +63,7 @@ signInForm.addEventListener('submit', async (event) => {
 // Signing out closes the offline charts, and anything typed on them goes. The lock offers it too. Every view is cleared
 // and hidden (views.js) before the server is asked, which can take a while, and so before the lock is taken away.
 async function signOut() {
+  setUnsaved(false);
   setOfflineSigningOut(true);
   renderOfflineAccess(false, false);
   setPatientsSigningOut(true);
