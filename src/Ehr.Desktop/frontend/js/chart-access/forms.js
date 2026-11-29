@@ -1,7 +1,5 @@
-// "Pre-visit forms", a chart action: the patient's pre-visit forms as the web's forms page shows them
-// (Areas/Clinical/Pages/Patients/Forms/Index.cshtml), asking for another before an upcoming appointment, and one form's
-// answers (Forms/Response.cshtml). Every form is a sensitive item: the screen shows only how many there are until the
-// clinician asks, and the server records the asking. Asked of the server each time it's shown; nothing is kept.
+// "Pre-visit forms", a chart action, as the web's (Patients/Forms/Index.cshtml, Forms/Response.cshtml). Every form is a
+// sensitive item: only counted until the clinician asks, and the server records the asking. Nothing is kept.
 
 import { ask } from '../tauri.js';
 import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, pageHead, sensitiveNotice, sheet, showFields, tag, title, trendFigure } from '../dom.js';
@@ -22,9 +20,8 @@ export function openForms(patient, screen, params) {
   return drawForms(patient, screen, { sensitive: false });
 }
 
-// Draws the forms list, asking the server for it. `state.sensitive`: whether to show the forms; `state.notice`: a
-// notice that answers the person's action, such as "Form asked for.", which takes the focus; `state.focus`: what takes
-// the focus instead (the toggle that drew the list again, a form's Answers).
+// Draws the forms list. `state.sensitive`: show the forms; `state.notice`: the answer, focused; `state.focus`: a
+// selector to focus instead.
 async function drawForms(patient, screen, state) {
   if (!screen.element.childElementCount) draw(screen, [...head(screen, 'Pre-visit forms'), loading()], false);
   const { value: forms, failed } = await ask('chart_forms', { patient: patient.id, sensitive: state.sensitive });

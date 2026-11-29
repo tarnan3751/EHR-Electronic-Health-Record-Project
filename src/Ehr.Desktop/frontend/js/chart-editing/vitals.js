@@ -1,7 +1,5 @@
-// The vital signs screens, opened from the chart's Vital signs panel, as the web's pages show them (Vitals/Index.cshtml,
-// Vitals/Error.cshtml, _Trend.cshtml): recording a set, the flowsheet, the trends' values, and marking a set entered in
-// error. The server holds every rule and word (DesktopChartEditingApi); a field's message comes back by its LOINC code
-// and is shown beside it. Nothing is kept here.
+// The vital signs screens, as the web's (Vitals/Index.cshtml, Vitals/Error.cshtml). The server holds every rule and
+// word; a field's message comes back by its LOINC code. Nothing is kept here.
 
 import { answerNotice, asAnswer, busy, el, failureNotice, field, focusAnswer, loading, muted, notice, refuseFields, screenTitle, sheet, showFields, stated, tag, trendFigure } from '../dom.js';
 import { clinicTime } from '../time.js';

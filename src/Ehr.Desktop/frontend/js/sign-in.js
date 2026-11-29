@@ -12,9 +12,8 @@ import { setViewsSigningOut } from './views.js';
 const signInForm = byId('sign-in');
 let cardShown = false;
 
-// Why the kept sign-in was forgotten, if it was ("Signed out. The servers changed since you signed in."), as a notice
-// with its state. As the card comes into sight (at start, or at a sign-out), the cursor goes to Email, the first
-// field (docs/brand: "focus starts in the first field"), unless the person has put it somewhere already.
+// Why the kept sign-in was forgotten, if it was. As the card comes into sight the cursor goes to Email, unless the
+// person has put it somewhere already.
 export function renderSignIn(view) {
   fillNotice(byId('sign-in-notice'), 'Signed out.', view.signedOutBecause, 'warning');
   showCard();
@@ -28,17 +27,15 @@ function showCard() {
   cardShown = shown;
 }
 
-// The app couldn't start (the Rust side's view failed before anything was shown, such as this computer's data that
-// can't be read): the sign-in card, with the Rust side's words under the state "Not signed in.", in place of a bare
-// alert and nothing else. Signing in may still work; if not, it says why the same way.
+// The app couldn't start (the first view failed): the sign-in card, with Rust's words under "Not signed in.". Signing
+// in may still work.
 export function renderStartFailure(words) {
   signInForm.hidden = false;
   fillNotice(byId('sign-in-problem'), 'Not signed in.', words, 'danger');
   showCard();
 }
 
-// The fields left empty, in the sign-in pages' words (the web's Credentials and Code pages): each message under its
-// field, and the cursor in the first. Returns whether there were any.
+// The fields left empty, in the web's sign-in pages' words, the cursor in the first. Returns whether there were any.
 const SIGN_IN_MESSAGES = { email: 'Enter your email address.', password: 'Enter your password.', code: 'Enter the code.' };
 
 function emptyFields(form, messages) {

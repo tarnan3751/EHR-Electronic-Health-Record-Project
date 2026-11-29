@@ -1,17 +1,12 @@
-// A view's own screens (views.js): a screen it opens over the one shown, such as an account's desktop sign-ins over
-// the staff list, with a way back to where the person was. Imports only dom.js.
-//
-// In index.html, the view's section holds each screen as `<div data-screen="…">`, the first named "main" and shown,
-// the others hidden; each screen has an `<h1 tabindex="-1">`, in the HTML or drawn by its module. The view's module
-// makes `screens(section, returned)` once, then:
-//   open(name, draw)  draws the screen named, with `await draw(element)`, and shows it in place of the one shown, the
-//                     focus on its h1. The screen it covered is kept as it was, filters, what was typed and all.
-//   back()            shows the screen covered again, scrolled where it was, the focus on its h1, then calls
-//                     `returned(name)` so the view can bring it up to date where it stands (a list reloaded, its filters
-//                     kept).
-//   main()            shows the main screen, forgetting the ways back: when the view is chosen in the app bar.
-//   backLink(words)   the way back for a screen's head (docs/brand: sc-back), "Back to …" in the words of the screen
-//                     it returns to.
+// A view's own screens (views.js): screens opened over the one shown, each with a way back. In index.html each is a
+// `<div data-screen="…">` in the view's section, the first "main", each with an `<h1 tabindex="-1">`.
+// `screens(section, returned)`, then:
+//   open(name, draw)  `await draw(element)`, then shows it over the one shown, the focus on its h1. The screen covered
+//                     is kept as it was.
+//   back()            shows the screen covered again, scrolled where it was, the focus on its h1, then `returned(name)`
+//                     so the view can bring it up to date.
+//   main()            shows the main screen, forgetting the ways back.
+//   backLink(words)   the way back, for a screen's head.
 
 import { backLink, pageHead } from './dom.js';
 

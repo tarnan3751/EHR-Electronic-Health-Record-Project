@@ -26,8 +26,7 @@ export function setAccount(value) {
   account = value;
 }
 
-// Redraws the page from the Rust side's view. main.js gives the redraw at start; anything below it that changed
-// something asks for one here, so no module imports main.js.
+// Redraws the page from the Rust side's view (main.js gives it), so no module imports main.js.
 let redraw = async () => {};
 
 export function setRefresh(fn) {

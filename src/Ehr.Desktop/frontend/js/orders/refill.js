@@ -1,8 +1,5 @@
-// A refill request (Refills/Review.cshtml): the medication asked for as the chart has it now, who asked, when and with
-// what note, and the two answers: "Approve request…", which opens the order form for it with every check of an order,
-// and "Decline request", which needs a message for the patient. Once answered, how, by whom and when. The server says
-// whether it can be approved, and why not, in the page's words. Opened from the inbox, its way back to the inbox sits
-// beside the chart's (common.js, navigator).
+// A refill request (Refills/Review.cshtml): "Approve request…" opens the order form with every check of an order;
+// "Decline request" needs a message for the patient. The server says whether it can be approved.
 
 import { busy, el, loading, muted, notice as standing, screenTitle, tag } from '../dom.js';
 import { focusFirst, read, refusal, textField, when } from './common.js';

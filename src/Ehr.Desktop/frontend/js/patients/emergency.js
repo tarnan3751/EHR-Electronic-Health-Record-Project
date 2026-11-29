@@ -1,7 +1,5 @@
-// What the chart offers for a patient off the clinician's panel, and for the panel itself, as the web chart does
-// (Chart.cshtml, Reason.cshtml): the Reason screen that starts break-the-glass access ("Break the glass"), the notice of
-// a chart open under it, and "Add to my patients" / "Remove from my patients". The rules and the words of a refusal are
-// the server's (src-tauri/src/patients.rs).
+// Break the glass (Reason.cshtml) and "Add/Remove from my patients", as the web chart. The rules and words are the
+// server's (patients.rs).
 
 import { ask } from '../tauri.js';
 import { asAnswer, busy, button, byId, el, failureNotice, field, focusAnswer, notice, showFields, title } from '../dom.js';

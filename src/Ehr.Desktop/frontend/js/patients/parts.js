@@ -50,9 +50,8 @@ export function setChartScreen(given) {
   openChartScreen = given;
 }
 
-// Opens `patient`'s chart. `back`, for a chart opened from another view ({ words: "Back to inbox", go }): its page head
-// offers that way back first, beside the way to the list. The caller shows the Patients view first (showView, state.js),
-// keeping its own view current in the app bar while the chart is up.
+// Opens `patient`'s chart. `back` ({ words, go }), from another view, is offered first in its head. The caller shows
+// the Patients view first (showView).
 export function showChart(patient, { back = null } = {}) {
   openChartScreen(patient, { back });
 }

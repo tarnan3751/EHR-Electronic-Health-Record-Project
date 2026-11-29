@@ -1,6 +1,5 @@
-// "Issue an enrollment code", a chart action as on the web chart (Chart.cshtml, Patient portal), opening the screen
-// "Enrollment code": a code for the patient to register in the portal. The code is shown once, here, and never kept: closing the screen
-// empties it (patients/actions.js).
+// "Issue an enrollment code", a chart action as on the web chart. The code is shown once and never kept: closing the
+// screen, or the lock, empties it.
 
 import { asAnswer, busy, button, el, failureNotice, focusAnswer, muted } from '../dom.js';
 import { ask, listen } from '../tauri.js';
