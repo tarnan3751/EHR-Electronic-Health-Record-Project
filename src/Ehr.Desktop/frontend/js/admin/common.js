@@ -47,7 +47,7 @@ export function failureNotice(failed, state, retry) {
     case 'stopped':
       return null;
     case 'unreachable': {
-      const offline = announced(notice('Offline.', `This needs the clinic's server or the cloud server. ${failed.words}`), 'warning');
+      const offline = announced(notice(state, 'Offline.'), 'warning');
       if (!retry) return offline;
       const again = button('Try again', () => busy(again, retry));
       return el('div', { className: 'desktop-notice' }, offline, el('div', { className: 'sc-actions' }, again));
