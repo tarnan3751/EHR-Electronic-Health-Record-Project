@@ -85,16 +85,36 @@
     }
   }
 
-  /* An account with both roles has seven links: in a window under 64rem the account's name is out of sight too (read
-     by a screen reader; the lock names the account), so they fit beside the status. */
-  @media (max-width: 64rem) {
+  .desktop-logo--mark {
+    display: none;
+  }
+
+  /* Under 60rem the mark stands for the lockup for every account (docs/brand: the mark alone where space is tight), so
+     the links and the inbox count fit on one row from 900px. */
+  @media (max-width: 60rem) {
+    #app-bar .desktop-logo--lockup {
+      display: none;
+    }
+
+    #app-bar .desktop-logo--mark {
+      display: block;
+    }
+  }
+
+  /* An account with both roles has seven links: in a window under 66rem the mark stands for the lockup (docs/brand:
+     the mark alone where space is tight), and the account's name is cut shorter, growing with the window, so the
+     links and the inbox count fit beside it and the status from 900px. */
+  @media (max-width: 66rem) {
+    #app-bar:has(a[data-view="staff"]:not([hidden])):has(a[data-view="patients-view"]:not([hidden])) .desktop-logo--lockup {
+      display: none;
+    }
+
+    #app-bar:has(a[data-view="staff"]:not([hidden])):has(a[data-view="patients-view"]:not([hidden])) .desktop-logo--mark {
+      display: block;
+    }
+
     #app-bar:has(a[data-view="staff"]:not([hidden])):has(a[data-view="patients-view"]:not([hidden])) .sc-appbar__user {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      white-space: nowrap;
+      max-width: clamp(3.75rem, 100vw - 52.5rem, 8rem);
     }
   }
 

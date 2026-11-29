@@ -113,6 +113,8 @@ export function renderAccount(account, lock) {
   setAccount(account);
   byId('account').hidden = !signedIn;
   byId('account-name').textContent = account ?? '';
+  // Read in full where the bar cuts it short.
+  byId('account-name').title = account ?? '';
   byId('sign-in').hidden = signedIn;
   openViews(signedIn, { clinician: lock.clinician, admin: lock.admin });
 }
