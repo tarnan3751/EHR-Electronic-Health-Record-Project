@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A status for `FakeServer` to close the connection without answering.
@@ -99,8 +100,13 @@ pub fn read_request(stream: &TcpStream) -> Request {
     )
 }
 
-/// An address where nothing is listening.
+/// An address where nothing is listening: one of a few low ports no test binds and nothing serves on a developer's
+/// machine or a CI runner, a different one each time so one test can name several. Never a port taken from the system
+/// and given back: the tests run side by side, and another test's `FakeServer` can be handed that port the moment it
+/// is free (Windows reuses them at once), so that "nothing there" then answers.
 pub fn nothing_there() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}", listener.local_addr().unwrap())
+    const PORTS: [u16; 6] = [1, 2, 3, 4, 5, 6];
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let port = PORTS[NEXT.fetch_add(1, Ordering::Relaxed) % PORTS.len()];
+    format!("http://127.0.0.1:{port}")
 }
