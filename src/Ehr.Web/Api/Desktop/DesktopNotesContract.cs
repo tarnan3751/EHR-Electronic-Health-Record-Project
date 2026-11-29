@@ -1,3 +1,6 @@
+using System.Text.Json;
+using Ehr.Web.Api.Dictation;
+
 namespace Ehr.Web.Api.Desktop;
 
 // The JSON that DesktopNotesApi receives and sends (camelCase on the wire): what the web's note pages show, field for
@@ -139,11 +142,17 @@ public sealed record VitalsOffer(string? Text, string? Day, bool Today);
 // review at the clinic."), TranscriptGone (gone from a review still open: reject, or edit into your own words; never
 // accept as offered). Transcript: the words to show, or, in TranscriptNote, what the page says in their place. Fields: the
 // proposed fields in the page's order. ChartProposals: the orders and allergies it proposes. Saved: the draft as saved.
-// Copy: the copy a read came from; none in a change's answer, read by the clinic's server with the change.
+// Copy: the copy a read came from; none in a change's answer, read by the clinic's server with the change. Result: the
+// dictation's result exactly as the page's snapshot has it (each field's warnings, sources and who said them, what was
+// left empty and why, the instructions not carried over, the transcript's unclear passages), for the screen to show what
+// the page shows before Accept; a recorded visit's without its transcript, as the page's. Conversation: a recorded
+// visit's transcript as stored (its segments, who said each, the unclear ones), read at the clinic, as the page has it
+// beside its snapshot; none in a change's answer, as the page's decision answers have none.
 public sealed record ReviewAnswer(
     Guid Id, Guid DraftId, long Version, string State, bool Ambient, bool Signed, bool Translated, bool TranscriptKept, bool DecideAtTheClinic,
     bool TranscriptGone, string? Transcript, string? TranscriptNote, DateTimeOffset CreatedAt, IReadOnlyList<ReviewField> Fields,
-    IReadOnlyList<ReviewChartProposal> ChartProposals, IReadOnlyList<NoteSectionText> Saved, bool CanWrite, CopyOf? Copy, string ClinicTimeZone);
+    IReadOnlyList<ReviewChartProposal> ChartProposals, IReadOnlyList<NoteSectionText> Saved, bool CanWrite, CopyOf? Copy, string ClinicTimeZone,
+    DictationResult? Result = null, JsonElement? Conversation = null);
 
 // A proposed field: its heading as the page shows it, its proposal (none: "No usable suggestion"), its state and the
 // page's words for it, the value proposed, the value approved, and, dictated in Spanish, each sentence beside the Spanish.

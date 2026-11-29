@@ -28,6 +28,9 @@ const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5]
 // nothing in the way; `openDiscard()` the screen that discards it; `sectionsOf` draws a draft as saved (notes.js).
 export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, sectionsOf }) {
   return async (holder, extra) => {
+    // The editor this replaces registers its last save as it leaves the page (its observer, a moment later): waited for
+    // after that moment, so the draft is never read while that save is on its way.
+    await new Promise((resolve) => setTimeout(resolve));
     await flushing.get(draftId);
     if (!nav.isOpen()) return;
     const answer = await ask('notes_editor', { patient: nav.patient.id, draftId });
@@ -114,7 +117,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     if (pending) await pending;
     if (revision !== savedRevision) await save(false);
     return revision === savedRevision ? version : null;
-  }, closedNow: () => closed, openReview }));
+  }, closedNow: () => closed, openReview, setReadOnly }));
 
   // As the web editor: each change saved 750 ms after typing stops, one save at a time, each with the version the one
   // before had acknowledged; a refusal for the version (or a draft gone) stops saving until the clinician acts; a save
@@ -127,6 +130,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   let reviewing = false;
   let conflict = false;
   let closed = false;
+  let dictating = false;
   // Left without saving (the choice below): what was typed since the last save is not sent.
   let abandoned = false;
   const setStatus = (text) => { status.textContent = text; };
@@ -226,8 +230,10 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     schedule();
   }
 
-  // Saved elsewhere since this editor opened it: the text typed here stays, and the draft as saved can be shown beside
-  // it, read-only, to compare. Save draft sends what is here over it.
+  // Saved elsewhere since this editor opened it: the text typed here stays, and nothing is saved over the other until the
+  // clinician chooses. "Show the saved draft" shows it beside, read-only, and adopts nothing; then "Keep mine" saves
+  // what is here at the version just shown, and "Keep the saved one" puts the saved draft in the editor, dropping what
+  // was typed here.
   function showConflict() {
     const saved = el('div');
     const show = el('button', { type: 'button', className: 'sc-btn', textContent: 'Show the saved draft' });
@@ -235,14 +241,40 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
       show.disabled = true;
       const fresh = await ask('notes_editor', { patient: nav.patient.id, draftId: draft.id });
       show.disabled = false;
-      saved.replaceChildren(fresh.value
-        ? el('details', { open: true }, el('summary', { textContent: 'The saved draft' }), sectionsOf(fresh.value.saved))
-        : (failureNotice(fresh.failed, 'Not shown.') ?? ''));
-      if (fresh.value) version = fresh.value.version;
-      conflict = false;
+      if (closed) return;
+      if (!fresh.value) {
+        saved.replaceChildren(failureNotice(fresh.failed, 'Not shown.') ?? '');
+        return;
+      }
+      const theirs = fresh.value;
+      const mine = el('button', { type: 'button', className: 'sc-btn sc-btn--primary', textContent: 'Keep mine' });
+      const keepSaved = el('button', { type: 'button', className: 'sc-btn', textContent: 'Keep the saved one' });
+      mine.addEventListener('click', async () => {
+        version = theirs.version;
+        conflict = false;
+        revision++;
+        showErrors([]);
+        await save(false);
+      });
+      keepSaved.addEventListener('click', () => {
+        for (const [, key] of SECTIONS) areas[key].value = theirs[key] ?? '';
+        visitType.value = theirs.noteTemplateCode ?? '';
+        showPrompts();
+        version = theirs.version;
+        conflict = false;
+        savedRevision = ++revision;
+        showErrors([]);
+        setStatus('Saved');
+        areas.subjective.focus();
+      });
+      saved.replaceChildren(el('details', { open: true }, el('summary', { textContent: 'The saved draft' }), sectionsOf(theirs.saved)),
+        el('p', { textContent: 'Keep mine saves the text in the editor over the saved draft. Keep the saved one puts the saved draft in the editor, and what you typed goes.' }),
+        el('div', { className: 'sc-actions' }, mine, keepSaved));
+      show.hidden = true;
+      mine.focus();
     });
     errors.replaceChildren(el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
-      ' This draft was saved elsewhere since you opened it. Your text is still here. Compare it with the saved draft, then save yours.'),
+      ' This draft was saved elsewhere since you opened it. Your text is still here. Show the saved draft to compare, then keep one.'),
     el('div', { className: 'sc-actions' }, show), saved);
     errors.hidden = false;
   }
@@ -259,8 +291,16 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   });
 
   const buttons = (disabled) => {
-    for (const each of [saveButton, signButton, discardButton]) each.disabled = disabled;
+    for (const each of [saveButton, signButton, discardButton]) each.disabled = disabled || dictating;
   };
+  // While a dictation is recorded and sent (from Dictate until it is staged or discarded) the draft can't change: the
+  // dictation is staged at the version it started with, which a save would move on.
+  function setReadOnly(value) {
+    dictating = value;
+    for (const area of Object.values(areas)) area.readOnly = value;
+    visitType.disabled = value;
+    buttons(reviewing);
+  }
   // "Save draft", and Ctrl+S or Cmd+S as on the web: what was typed since the last save, now.
   const saveNow = async () => {
     if (reviewing) return;
@@ -284,12 +324,13 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   // "Sign note…": saved, then checked for signing; with nothing in the way, the sign screen, at the saved version.
   signButton.addEventListener('click', async () => {
     if (reviewing) return;
+    const fresh = nav.ticket();
     reviewing = true;
     buttons(true);
     try {
       const saved = await save(true);
-      // Only from the editor still shown: an answer after Back opens nothing.
-      if (closed || !form.isConnected || !nav.isOpen()) return;
+      // Only from the editor still shown and not being left: an answer after Back opens nothing.
+      if (closed || !form.isConnected || !fresh()) return;
       if (saved && saved.problems.length === 0 && revision === savedRevision) {
         openSign();
         return;
@@ -314,25 +355,37 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   nav.guard = () => {
     choosing ??= (async () => {
       clearTimeout(timer);
-      if (pending) await pending;
-      if (revision === savedRevision) return true;
-      await save(false);
-      if (revision === savedRevision || closed) return true;
-      return chooseToLeave();
+      if (revision === savedRevision && !pending) return true;
+      // A save that takes more than a few seconds doesn't hold the person: the choice is offered while it goes on, and
+      // a save that lands meanwhile lets them go as they asked.
+      const saving = (async () => {
+        if (pending) await pending;
+        if (revision !== savedRevision && !conflict) await save(false);
+        return revision === savedRevision;
+      })();
+      const slow = new Promise((resolve) => { setTimeout(() => resolve('slow'), 3000); });
+      const first = await Promise.race([saving, slow]);
+      if (first === true || closed) return true;
+      return chooseToLeave(first === 'slow' ? saving : null);
     })().finally(() => { choosing = null; });
     return choosing;
   };
 
-  function chooseToLeave() {
+  // "Stay" or "Leave without saving", in the editor, by keyboard as by mouse. `saving`: a save still on its way, which,
+  // landing, lets the person go; failing, leaves the choice with its words.
+  function chooseToLeave(saving) {
     return new Promise((resolve) => {
       const stay = el('button', { type: 'button', className: 'sc-btn sc-btn--primary', textContent: 'Stay' });
       const leave = el('button', { type: 'button', className: 'sc-btn sc-btn--danger', textContent: 'Leave without saving' });
-      const choice = el('div', { className: 'sc-notice sc-notice--warning', tabIndex: -1 },
-        el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
-          ' What you typed since the last save isn\'t on the clinic\'s server. Stay to keep it here, or leave without saving it.'),
-        el('div', { className: 'sc-actions' }, stay, leave));
+      const words = el('p', {}, el('span', { className: 'sc-notice__state', textContent: saving ? 'Still saving.' : 'Not saved.' }),
+        saving ? ' The clinic\'s server hasn\'t answered yet. Stay to keep your text here, or leave without saving it: what you typed since the last save may be lost.'
+          : ' What you typed since the last save isn\'t on the clinic\'s server. Stay to keep it here, or leave without saving it: it will be lost.');
+      const choice = el('div', { className: 'sc-notice sc-notice--warning', tabIndex: -1 }, words, el('div', { className: 'sc-actions' }, stay, leave));
       choice.setAttribute('role', 'alert');
+      let over = false;
       const done = (value) => {
+        if (over) return;
+        over = true;
         gone.disconnect();
         choice.remove();
         resolve(value);
@@ -340,6 +393,13 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
       // The editor closed meanwhile (a sign-out): nothing more to choose, and nothing to open.
       const gone = new MutationObserver(() => { if (!form.isConnected) done(false); });
       gone.observe(document.body, { childList: true, subtree: true });
+      void saving?.then((landed) => {
+        if (landed) done(true);
+        else if (!over) {
+          words.replaceChildren(el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
+            ' What you typed since the last save isn\'t on the clinic\'s server. Stay to keep it here, or leave without saving it: it will be lost.');
+        }
+      });
       stay.addEventListener('click', () => {
         done(false);
         areas.subjective.focus();
@@ -434,7 +494,7 @@ function vitalsHelper(nav, draft, objective) {
 // it, and stages the result; and the review opens. Left before it is sent, the recording goes, unsent.
 const DICTATION_SECONDS = 180;
 
-function dictation(nav, draft, { saveFirst, closedNow, openReview }) {
+function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }) {
   const control = el('button', { type: 'button', className: 'sc-btn', textContent: 'Dictate into this draft' });
   const status = el('p', { className: 'sc-status' });
   status.setAttribute('role', 'status');
@@ -442,6 +502,11 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview }) {
   const place = el('div');
   let recorder = null;
   let cancelled = false;
+  const reset = () => {
+    control.textContent = 'Dictate into this draft';
+    control.disabled = false;
+    setReadOnly(false);
+  };
 
   control.addEventListener('click', async () => {
     if (recorder?.state === 'recording') {
@@ -450,68 +515,93 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview }) {
     }
     control.disabled = true;
     place.replaceChildren();
+    status.textContent = '';
     const version = await saveFirst();
     if (version == null) {
       control.disabled = false;
       place.replaceChildren(announced(notice('Not dictated.', 'Save the draft first.', 'danger'), 'danger'));
       return;
     }
-    let stream;
+    // From here until the dictation is staged or given up, the draft can't change (setReadOnly).
+    setReadOnly(true);
+    cancelled = false;
+    let stream = null;
+    let lockWatch = null;
+    let timer = null;
+    // The microphone released, and the lock no longer held off, on every way this ends.
+    const release = () => {
+      clearTimeout(timer);
+      clearInterval(lockWatch);
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
+      holdLock(false);
+    };
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      control.disabled = false;
-      status.textContent = 'Microphone unavailable. Check the microphone permission.';
-      return;
-    }
-    const parts = [];
-    recorder = new MediaRecorder(stream);
-    recorder.addEventListener('dataavailable', ({ data }) => {
-      if (data.size) parts.push(data);
-    });
-    let timer;
-    recorder.addEventListener('stop', async () => {
-      clearTimeout(timer);
-      stream.getTracks().forEach((track) => track.stop());
-      holdLock(false);
-      const type = parts[0]?.type || recorder.mimeType;
-      recorder = null;
-      if (cancelled || closedNow() || !control.isConnected) return;
-      control.disabled = true;
-      control.textContent = 'Dictate into this draft';
-      const audio = new Blob(parts, { type });
-      if (audio.size === 0) {
+      const parts = [];
+      const made = new MediaRecorder(stream);
+      recorder = made;
+      made.addEventListener('dataavailable', ({ data }) => {
+        if (data.size) parts.push(data);
+      });
+      made.addEventListener('stop', async () => {
+        release();
+        const type = parts[0]?.type || made.mimeType;
+        recorder = null;
+        if (cancelled || closedNow() || !control.isConnected) {
+          if (control.isConnected) reset();
+          return;
+        }
+        control.disabled = true;
+        control.textContent = 'Dictate into this draft';
+        const audio = new Blob(parts, { type });
+        if (audio.size === 0) {
+          reset();
+          place.replaceChildren(announced(notice('Not dictated.', 'The recording is empty.', 'danger'), 'danger'));
+          return;
+        }
+        status.textContent = 'Sending the dictation…';
+        const fresh = nav.ticket();
+        const bytes = Array.from(new Uint8Array(await audio.arrayBuffer()));
+        const done = await ask('notes_dictate', { patient: nav.patient.id, draftId: draft.id, version, mediaType: type, audio: bytes });
+        // Only for the editor still shown and not being left: an answer after Back, or for another draft, does nothing.
+        if (!fresh() || !control.isConnected) return;
         status.textContent = '';
-        place.replaceChildren(announced(notice('Not dictated.', 'The recording is empty.', 'danger'), 'danger'));
-        control.disabled = false;
-        return;
-      }
-      status.textContent = 'Sending the dictation…';
-      const bytes = Array.from(new Uint8Array(await audio.arrayBuffer()));
-      const done = await ask('notes_dictate', { patient: nav.patient.id, draftId: draft.id, version, mediaType: type, audio: bytes });
-      status.textContent = '';
-      if (done.value) return openReview(done.value.reviewId);
+        reset();
+        if (done.value) return openReview(done.value.reviewId);
+        // Not confirmed, or stopped part way: the draft drawn again says where it got to ("Dictation not reviewed").
+        if (done.failed.kind === 'unknown' || done.failed.kind === 'problem') return nav.redraw({ warning: failureNotice(done.failed, 'Not dictated.') });
+        place.replaceChildren(failureNotice(done.failed, 'Not dictated.') ?? '');
+      });
+      // The editor closed while recording: the recording goes, unsent.
+      const watch = new MutationObserver(() => {
+        if (control.isConnected) return;
+        watch.disconnect();
+        cancelled = true;
+        if (recorder?.state === 'recording') recorder.stop();
+      });
+      watch.observe(document.body, { childList: true, subtree: true });
+      made.start();
+      holdLock(true);
+      timer = setTimeout(() => {
+        if (recorder?.state === 'recording') recorder.stop();
+      }, DICTATION_SECONDS * 1000);
+      // The lock taken while recording (by hand, or the sign-in ending): the recording stops there and goes, unsent.
+      lockWatch = setInterval(() => {
+        if (!locked || recorder?.state !== 'recording') return;
+        cancelled = true;
+        recorder.stop();
+        place.replaceChildren(announced(notice('Not dictated.', 'The window locked, so the recording was discarded.', 'warning'), 'warning'));
+      }, 250);
+      control.textContent = 'Stop and send';
       control.disabled = false;
-      // Not confirmed, or stopped part way: the draft drawn again says where it got to ("Dictation not reviewed").
-      if (done.failed.kind === 'unknown' || done.failed.kind === 'problem') return nav.redraw({ warning: failureNotice(done.failed, 'Not dictated.') });
-      place.replaceChildren(failureNotice(done.failed, 'Not dictated.') ?? '');
-    });
-    // The editor closed while recording: the recording goes, unsent.
-    const watch = new MutationObserver(() => {
-      if (control.isConnected) return;
-      watch.disconnect();
-      cancelled = true;
-      if (recorder?.state === 'recording') recorder.stop();
-    });
-    watch.observe(document.body, { childList: true, subtree: true });
-    recorder.start();
-    holdLock(true);
-    timer = setTimeout(() => {
-      if (recorder?.state === 'recording') recorder.stop();
-    }, DICTATION_SECONDS * 1000);
-    control.textContent = 'Stop and send';
-    control.disabled = false;
-    status.textContent = 'Dictating. Stops at 3 minutes.';
+      status.textContent = 'Dictating. Stops at 3 minutes.';
+    } catch {
+      release();
+      recorder = null;
+      reset();
+      status.textContent = 'Microphone unavailable. Check the microphone permission.';
+    }
   });
   // Listening to a visit stays in the web app, at the clinic (its consent and who each voice is): said in words here.
   const listening = el('p', { className: 'sc-field__hint', textContent: 'To listen to the visit, use the web app at the clinic.' });

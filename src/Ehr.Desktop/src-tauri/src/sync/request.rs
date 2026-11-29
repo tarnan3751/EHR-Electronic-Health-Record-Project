@@ -47,7 +47,7 @@ pub enum Failure {
     /// server's when its 5xx gave any (the cloud app's "Not saved. The clinic's server can't be reached."), or say to
     /// check.
     Unknown(String),
-    /// The server refused this request for a reason of its own (400, 403, 404 or 409), and did nothing: `problem` is the
+    /// The server refused this request for a reason of its own (400, 403, 404, 409 or 422), and did nothing: `problem` is the
     /// words to show, a `Refusal`'s, or a ValidationProblem's field messages together, or else the status; `fields` is
     /// each field's messages, when the server sent them by field; `copy`, the copy that refused, when the body named
     /// one beside `problem`, as the patients API's refusal of a chart does (none from anything else).
@@ -337,6 +337,7 @@ impl Sync {
                 | StatusCode::FORBIDDEN
                 | StatusCode::NOT_FOUND
                 | StatusCode::CONFLICT
+                | StatusCode::UNPROCESSABLE_ENTITY
         ) {
             return Err(refused(doing, status, response).await);
         }
@@ -665,6 +666,12 @@ mod tests {
                 )
             } else if request.0.contains("conflict") {
                 (409, "{}".to_owned())
+            } else if request.0.contains("unprocessable") {
+                (
+                    422,
+                    json!({ "error": "review_exists", "message": "Resume or discard the existing dictation review before dictating again." })
+                        .to_string(),
+                )
             } else {
                 (429, "{}".to_owned())
             }
@@ -697,6 +704,16 @@ mod tests {
         assert_eq!(
             String::from(post("/conflict").await.unwrap_err()),
             "Couldn't save. The server answered 409 Conflict."
+        );
+        assert_eq!(
+            post("/unprocessable").await.unwrap_err(),
+            Failure::Refused {
+                status: 422,
+                problem: "Resume or discard the existing dictation review before dictating again."
+                    .to_owned(),
+                fields: BTreeMap::new(),
+                copy: None
+            }
         );
         assert_eq!(
             post("/busy").await.unwrap_err(),

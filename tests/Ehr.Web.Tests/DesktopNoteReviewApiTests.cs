@@ -82,6 +82,30 @@ public class DesktopNoteReviewApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.NotFound, elsewhere.StatusCode);
     }
 
+    // Everything the Review page's snapshot has before "Accept" is in the API's review too: each field's warnings (the
+    // stub's possible correction and passage near an unclear one), what was left empty and why, the instructions not
+    // carried over, and the transcript's unclear passages, the page's result to the letter.
+    [Fact]
+    public async Task A_review_carries_every_warning_the_pages_snapshot_does()
+    {
+        var d = await DictationProposalTests.DictateAsync(apps);
+        var token = await apps.DesktopTokenAsync();
+        var html = await d.Session.Client.GetStringAsync(d.ReviewPath, Cancel);
+        var at = html.IndexOf("data-review-snapshot>", StringComparison.Ordinal) + "data-review-snapshot>".Length;
+        var snapshot = System.Text.Json.Nodes.JsonNode.Parse(System.Net.WebUtility.HtmlDecode(html[at..html.IndexOf("</script>", at, StringComparison.Ordinal)]))!;
+        using var answer = await SendAsync(apps.OnPrem, HttpMethod.Get, Review(d.Patient, d.Draft, d.Review), token, null);
+        var api = System.Text.Json.Nodes.JsonNode.Parse(await answer.Content.ReadAsStringAsync(Cancel))!;
+
+        var pageResult = snapshot["result"]!;
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(pageResult, api["result"]), $"{pageResult.ToJsonString()}\n{api["result"]?.ToJsonString()}");
+        // What the stub's dictation holds, so the comparison isn't of two empty results.
+        var codes = pageResult["fields"]!["assessment"]!["warnings"]!.AsArray().Select(w => (string)w!["code"]!).ToList();
+        Assert.Equal(["possible_correction", "near_unclear_passage"], codes);
+        Assert.Equal(["order", "allergy_change"], pageResult["notCarriedOver"]!.AsArray().Select(n => (string)n!["reason"]!));
+        Assert.Contains(pageResult["transcript"]!["segments"]!.AsArray(), s => (string?)s!["unclear"] == "too_noisy");
+        Assert.Equal("empty", (string)pageResult["fields"]!["objective"]!["status"]!);
+    }
+
     // A recorded visit's review with its transcript kept: read off-site without it and decided at the clinic only.
     [Fact]
     public async Task A_recorded_visits_review_is_decided_at_the_clinic_only()
@@ -98,12 +122,19 @@ public class DesktopNoteReviewApiTests(WebApps apps) : IClassFixture<WebApps>
             new { version = away.Version, proposalId = pending.ProposalId, decisionKey = Guid.NewGuid(), decision = "rejected" }),
             "review", "Finish this review at the clinic.");
 
+        Assert.Null(away.Conversation);
         var here = await DesktopPatientsApiTests.ReadAsync<ReviewAnswer>(apps.OnPrem, path, token);
         Assert.False(here.DecideAtTheClinic);
         Assert.False(string.IsNullOrEmpty(here.Transcript));
+        // The visit's transcript as stored, beside the result, as the page has it; the result's own has no words.
+        Assert.Equal(here.Transcript, here.Conversation!.Value.GetProperty("text").GetString());
+        Assert.NotNull(here.Result);
+        Assert.Null(here.Result!.Transcript);
         var decided = await AnswerAsync<ReviewChanged>(await PostAsync(path + "/decide", token,
             new { version = here.Version, proposalId = pending.ProposalId, decisionKey = Guid.NewGuid(), decision = "rejected" }));
         Assert.Equal("Rejected", decided.Review!.Fields.Single(f => f.ProposalId == pending.ProposalId).StateWords);
+        // A decision's answer has no transcript, as the page's: the screen keeps the one it shows.
+        Assert.Null(decided.Review.Conversation);
     }
 
     // Dictated from the desktop into a draft it started: the dictation API's routes for the desktop (its token), as the

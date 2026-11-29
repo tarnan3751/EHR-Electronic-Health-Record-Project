@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Text.Json;
 using Ehr.Data;
 using Ehr.Data.Audit;
 using Ehr.Data.Patients;
@@ -452,8 +453,20 @@ static class DesktopNotesApi
                     p.Row.Id, p.IsOrder, p.KindWords, p.StateWords, p.Waiting, p.Before, p.Words, p.After, p.HeardAfter,
                     p.Waiting ? [.. p.Warnings.Select(w => $"Check. {ProposedFromDictation.WarningWords(w.Code)} “{w.Said}”")] : [],
                     p.Row.DecidedAt, p.Row.OrderId, p.Row.AllergyId))],
-                Sections(NoteSections.AsSaved(draft)), onPrem.IsReachable, null, clinic.Id), null);
+                Sections(NoteSections.AsSaved(draft)), onPrem.IsReachable, null, clinic.Id, result, Conversation(transcript?.Transcript)), null);
         }, cancellationToken);
+    }
+
+    // A recorded visit's transcript as stored, parsed, as the page puts it beside its snapshot (ReviewModel.ConversationJson).
+    static JsonElement? Conversation(string? stored)
+    {
+        if (stored is null)
+        {
+            return null;
+        }
+
+        using var parsed = JsonDocument.Parse(stored);
+        return parsed.RootElement.Clone();
     }
 
     // A proposal's state, and a field's heading, in the Review page's words (Review.cshtml's StateWords and FieldLabel).

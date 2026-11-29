@@ -302,6 +302,13 @@ pub struct ReviewAnswer {
     pub can_write: bool,
     pub copy: Option<CopyOf>,
     pub clinic_time_zone: String,
+    /// The dictation's result as the page's snapshot has it (each field's warnings, what was left empty, the instructions
+    /// not carried over, the unclear passages), passed on as it came for the screen to show before Accept.
+    #[serde(default)]
+    pub result: Option<serde_json::Value>,
+    /// A recorded visit's transcript as stored, read at the clinic; none in a change's answer.
+    #[serde(default)]
+    pub conversation: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -735,8 +742,9 @@ pub struct Dictated {
 
 /// A recording made on this computer, in the web view's own format (`media_type`, never a fixed one: the server
 /// normalizes it), dictated into `draft` at `version`: started as a review of that draft, sent in the service's chunk
-/// size, stopped, and staged as a review once the service has sorted it. Each request is a write sent once; one that
-/// fails leaves the dictation where it got to, which the draft's editor then shows ("Dictation not reviewed").
+/// size, stopped, and staged as a review once the service has sorted it. Each request is a write sent once; when one
+/// fails after the dictation started, its review is discarded (the editor's text can't change meanwhile: it is
+/// read-only while dictating, so the version staged at is the draft's).
 async fn dictate(
     sync: &Sync,
     (patient, draft): (Uuid, Uuid),
@@ -774,7 +782,35 @@ async fn dictate(
             words: "The dictation's answer wasn't understood.".to_owned(),
         });
     }
-    let session = bound.session_id;
+    let sent = send_and_stage(
+        sync,
+        (patient, draft, review_id),
+        version,
+        &bound,
+        media_type,
+        audio,
+    )
+    .await;
+    if sent.is_err() {
+        // Anything after the dictation started that didn't end in its review: the review discarded, once, through its
+        // route, so that the draft isn't left with a dictation that can't go on and the clinician can dictate again.
+        // If that can't be done either, the editor shows the dictation as not reviewed, with its review to discard.
+        let _ = discard_review(sync, (patient, draft, review_id)).await;
+    }
+    sent
+}
+
+/// The recording sent in the service's chunk size, the dictation stopped, and staged as a review once the service has
+/// sorted it.
+async fn send_and_stage(
+    sync: &Sync,
+    (patient, _draft, review_id): (Uuid, Uuid, Uuid),
+    version: i64,
+    bound: &Bound,
+    media_type: &str,
+    audio: &[u8],
+) -> Result<Dictated, Failed> {
+    let session = &bound.session_id;
     for (seq, chunk) in audio
         .chunks(bound.max_chunk_bytes.min(MAX_CHUNK_BYTES))
         .enumerate()
@@ -1656,6 +1692,53 @@ mod tests {
             Err(Failed::Problem { .. })
         ));
         assert!(empty.requests().is_empty(), "nothing sent");
+    }
+
+    /// A dictation that fails after it started (here, its staging refused) is discarded through its review's route, so
+    /// that the draft can be dictated into again; the failure is the one returned.
+    #[tokio::test]
+    async fn a_dictation_that_fails_after_it_started_is_discarded() {
+        let server = FakeServer::start(|request| {
+            let path = request.0.split_once(' ').unwrap().1;
+            if path.contains("/for-note") {
+                let sent: Value = serde_json::from_str(&request.2).unwrap();
+                (201, json!({ "sessionId": "synthetic-session-0002", "maxSeconds": 180, "maxChunkBytes": 64,
+                    "reviewId": sent["reviewId"], "draftId": DRAFT, "version": 2, "state": "recording" }).to_string())
+            } else if path.contains("/stage") {
+                (409, json!({ "error": "draft_changed", "message": "The draft changed since dictation started." }).to_string())
+            } else if path.ends_with("/discard") {
+                (
+                    200,
+                    json!({ "done": true, "version": 2, "review": null }).to_string(),
+                )
+            } else {
+                (200, json!({ "receivedSeq": 0 }).to_string())
+            }
+        });
+        let failed = dictate(
+            &clinician(&[&server.url]),
+            (uuid(PATIENT), uuid(DRAFT)),
+            2,
+            "audio/webm",
+            b"abc",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            failed,
+            Failed::Refused {
+                words: "The draft changed since dictation started.".to_owned(),
+                fields: BTreeMap::new(),
+            }
+        );
+        let requests = server.requests();
+        let last = &requests.last().unwrap().0;
+        assert!(
+            last.starts_with(&format!(
+                "POST /api/desktop/patients/{PATIENT}/notes/drafts/{DRAFT}/reviews/"
+            )) && last.ends_with("/discard"),
+            "{last}"
+        );
     }
 
     /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in

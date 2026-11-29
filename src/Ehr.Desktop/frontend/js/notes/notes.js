@@ -39,59 +39,79 @@ registerChartAction({
 function navigator(patient, screen) {
   const stack = [];
   let requests = 0;
+  // Each way between screens counts here as it starts, before the screen shown is asked whether it may be left: an
+  // answer to something asked from a screen (its ticket, below) acts only while no way has started since.
+  let moves = 0;
+  // One way at a time: a second click while one is on its way (a slow save before Back) does nothing.
+  let moving = false;
   const nav = {
     patient,
     zone: 'UTC',
-    // What the screen shown asks before the person leaves it: the editor saves what is typed first, and says why when it
-    // can't, staying where it is (editor.js). Each screen drawn sets its own, or none. Asked too before the chart action
-    // itself closes (screen.beforeClose, patients/actions.js): the chart's Back, another view, another chart.
+    // What the screen shown asks before the person leaves it: the editor saves what is typed first, and when it can't,
+    // asks whether to stay or leave without saving (editor.js). Each screen drawn sets its own, or none. Asked too before
+    // the chart action itself closes (screen.beforeClose, patients/actions.js): the chart's Back, another view, another
+    // chart.
     guard: null,
     isOpen: () => screen.isOpen(),
     backToChart: () => screen.backLink(),
+    // Taken when a screen asks something: true while it is still the screen shown and no way to another has started
+    // since, so a late answer never acts on another screen (or this one, being left).
+    ticket() {
+      const at = moves;
+      const shown = requests;
+      return () => screen.isOpen() && at === moves && shown === requests;
+    },
     // A screen over the one shown.
-    async open(draw) {
-      if (!screen.isOpen() || !(await leaving())) return;
+    open: (draw) => move(() => {
       stack.push(draw);
       return show(draw);
-    },
+    }),
     // The screen shown, drawn again (asked of the server again), with `extra` for it: what was just done, or a notice.
-    redraw(extra) {
-      if (!screen.isOpen()) return undefined;
-      return show(stack.at(-1), extra);
-    },
+    // Left first, as any way out is, so typed text is saved before the editor is drawn again.
+    redraw: (extra) => move(() => show(stack.at(-1), extra)),
     // In place of the screen shown, as when a draft just signed becomes its note.
-    async replace(draw, extra) {
-      if (!screen.isOpen() || !(await leaving())) return;
+    replace: (draw, extra) => move(() => {
       stack[stack.length - 1] = draw;
       return show(draw, extra);
-    },
+    }),
     // The list again, with `draw` over it when given: once a draft is signed or discarded, the screens that showed it
     // as a draft are gone from the way back.
-    async fromList(draw, extra, list) {
-      if (!screen.isOpen() || !(await leaving())) return;
+    fromList: (draw, extra, list) => move(() => {
       if (list) stack.splice(0, stack.length, list);
       stack.length = 1;
       if (draw) stack.push(draw);
       return show(stack.at(-1), extra);
-    },
+    }),
     // Back to the screen this one was opened from, drawn again with `extra`; from the first, back to the chart.
-    async back(extra) {
-      if (!screen.isOpen() || !(await leaving())) return;
+    back: (extra) => move(() => {
       stack.pop();
       if (!stack.length) {
         nav.guard = null;
         return screen.close({ refresh: true });
       }
       return show(stack.at(-1), extra);
-    },
+    }),
     // The way back to the screen this one was opened from, in its words.
     backLink(words) {
       return el('div', { className: 'sc-pagehead' }, el('p', {}, link(words, () => nav.back(), 'sc-back')));
     },
   };
 
+  async function move(then) {
+    if (!screen.isOpen() || moving) return undefined;
+    moving = true;
+    try {
+      if (!(await leaving())) return undefined;
+      if (!screen.isOpen()) return undefined;
+    } finally {
+      moving = false;
+    }
+    return then();
+  }
+
   // Whether the screen shown may be left now (its guard), and the guard gone once it may.
   async function leaving() {
+    moves++;
     if (nav.guard && !(await nav.guard())) return false;
     nav.guard = null;
     return true;

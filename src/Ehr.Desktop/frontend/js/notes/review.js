@@ -9,6 +9,7 @@ import { ask, announced, busy, failureNotice } from '../admin/common.js';
 import { button, el, notice } from '../dom.js';
 import { openChartAction } from '../patients/actions.js';
 import { clinicTime } from '../patients/parts.js';
+import { fieldNotes, notCarriedOver, sortMessage, transcriptView } from './transcript.js';
 
 const tag = (text, tone = '') => el('span', { className: `sc-tag${tone ? ` sc-tag--${tone}` : ''}`, textContent: text });
 const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
@@ -26,6 +27,8 @@ const tone = (state) => (state === 'pending' ? 'warning' : state === 'accepted' 
 // The review of `reviewId` on `draftId`, in the notes screens' navigator. `sectionsOf` draws the saved note (notes.js).
 export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back to draft' }) {
   let given = null;
+  // The review drawn last, whose transcript a recorded visit's change keeps.
+  let shown = null;
   return async (holder, extra) => {
     const ids = { patient: nav.patient.id, draftId, reviewId };
     let review = given;
@@ -40,15 +43,23 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
       }
       review = answer.value;
     }
+    shown = review;
     draw(holder, review, extra);
   };
 
   // A change's answer: finished, back to the draft, drawn again; otherwise the review as it now stands, from the answer.
+  // Only for this review still shown and not being left (its ticket): an answer after "Back to draft" does nothing. A
+  // recorded visit's answer has no transcript, as the page's decision answers have none: the one shown stays.
   async function change(command, args, place, state) {
+    const fresh = nav.ticket();
     const done = await ask(command, { patient: nav.patient.id, draftId, reviewId, ...args });
+    if (!fresh()) return undefined;
     if (done.value?.finished) return nav.back({});
     if (done.value) {
-      given = done.value.review;
+      const next = done.value.review;
+      given = next.ambient && shown?.ambient && next.transcript == null && next.transcriptKept && !next.decideAtTheClinic
+        ? { ...next, transcript: shown.transcript, conversation: shown.conversation }
+        : next;
       return nav.redraw({});
     }
     if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, state) });
@@ -92,16 +103,24 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     progress.setAttribute('role', 'status');
     holder.append(progress);
 
-    // The transcript, or what is said in its place.
+    // The transcript, as the page draws it (its unclear passages marked, and a visit's speakers), or what is said in its
+    // place; then how the fields were proposed, and what wasn't carried over.
+    const source = review.transcript == null ? null
+      : review.ambient ? review.conversation : review.result?.transcript;
+    const view = source ? transcriptView(source, review.translated) : null;
     holder.append(el('section', { className: 'sc-transcript' },
       el('div', { className: 'sc-transcript__head' }, el('h3', { className: 'sc-transcript__title', textContent: review.translated ? 'Original transcript, in Spanish' : 'Original transcript' })),
-      el('div', { className: 'sc-transcript__body' }, review.transcript != null
+      view ? view.body : el('div', { className: 'sc-transcript__body' }, review.transcript != null
         ? Object.assign(el('p', { textContent: review.transcript }), review.translated ? { lang: 'es' } : {})
-        : el('p', { className: 'sc-transcript__placeholder', textContent: review.transcriptNote ?? '' }))));
+        : el('p', { className: 'sc-transcript__placeholder', textContent: review.transcriptNote ?? '' })),
+      ...(view ? [view.unclearNote] : [])));
+    if (review.result) holder.append(el('p', { className: 'sc-status', textContent: sortMessage(review.result) }));
+    const notCarried = notCarriedOver(review.result, view, { spanish: review.translated, wordsAtTheClinic: review.decideAtTheClinic });
+    if (notCarried) holder.append(notCarried);
 
     // The proposed fields.
     const list = el('dl', { className: 'sc-proposals' });
-    for (const field of review.fields) list.append(fieldItem(review, field, open, place));
+    for (const field of review.fields) list.append(fieldItem(review, field, open, place, view));
     holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Proposed fields' }), list));
 
     if (review.chartProposals.length) {
@@ -134,7 +153,7 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
 
   // One proposed field: its value (each translated sentence beside its Spanish), and, while it waits, Accept, Reject and
   // Edit; then what was approved.
-  function fieldItem(review, field, open, place) {
+  function fieldItem(review, field, open, place, view) {
     const item = el('div', { className: 'sc-proposal' });
     item.dataset.field = field.field;
     item.append(el('dt', { className: 'sc-proposal__head' }, el('span', { className: 'sc-proposal__field', textContent: field.label }), ' ', tag(field.stateWords, tone(field.state))));
@@ -144,6 +163,9 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
         el('p', { className: 'sc-translation__english', textContent: s.english }),
         el('p', { className: 'sc-translation__spanish' }, 'You said: ', el('span', { lang: 'es', textContent: `“${s.spanish}”` })))))
       : (field.originalValue ?? '')));
+    // What the page shows before the buttons: who said it, each warning, or why it was left empty.
+    const notes = fieldNotes(review.result?.fields?.[field.field], view);
+    if (notes.length) item.append(el('dd', {}, ...notes));
     if (field.state === 'pending' && open) {
       // One key for this field's decision while it is shown: a retry is the same decision.
       const key = newKey();

@@ -7,7 +7,7 @@
 //   main.js, sign-in.js, lock.js, status.js, views.js,
 //   orders/view.js, orders/refill.js, orders/form.js, orders/discontinue.js, orders/results.js, orders/common.js,
 //   inbox/view.js, inbox/messages.js,
-//   notes/notes.js, notes/editor.js, notes/review.js, notes/forms.js,
+//   notes/notes.js, notes/editor.js, notes/review.js, notes/transcript.js, notes/forms.js,
 //   patients/view.js, patients/list.js, patients/chart.js, chart-editing/vitals.js, chart-editing/lists.js,
 //   chart-editing/flow.js, patients/actions.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
