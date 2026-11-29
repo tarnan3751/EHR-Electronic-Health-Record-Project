@@ -1,0 +1,33 @@
+// "Portal enrollment code", a chart action: the web chart's "Issue an enrollment code" (Chart.cshtml, Patient portal),
+// for the patient to register in the portal. The code is shown once, here, and never kept: closing the screen
+// empties it (patients/actions.js).
+
+import { announced, ask, busy, failureNotice } from '../admin/common.js';
+import { button, el } from '../dom.js';
+import { draw, head } from './common.js';
+
+const TITLE = 'Portal enrollment code';
+
+export function openEnrollment(patient, screen) {
+  const place = el('div');
+  const issue = button('Issue an enrollment code', () => busy(issue, () => issueCode(patient, screen, place, issue)), 'sc-btn sc-btn--primary');
+  draw(screen, [...head(screen, TITLE), place, el('div', { className: 'sc-actions' }, issue)]);
+}
+
+async function issueCode(patient, screen, place, issue) {
+  const { value: code, failed } = await ask('chart_enrollment_code', { patient: patient.id });
+  if (!screen.isOpen()) return;
+  if (!code) {
+    const why = failureNotice(failed, 'Not issued.');
+    if (why) place.replaceChildren(why);
+    return;
+  }
+  const shown = announced(el('section', { className: 'sc-notice sc-notice--info', tabIndex: -1 },
+    el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Enrollment code.' }),
+      ` Shown only once. Single use, valid for ${code.validDays} days.`),
+    el('p', { className: 'mono-code', textContent: code.code })), 'info');
+  place.replaceChildren(shown);
+  // As on the chart: once shown, the button is gone; another code needs the screen opened again.
+  issue.closest('.sc-actions').remove();
+  shown.focus();
+}
