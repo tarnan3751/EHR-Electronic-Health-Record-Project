@@ -331,40 +331,16 @@ pub async fn chart_codes(
 
 #[cfg(test)]
 mod tests {
-    use keyring_core::api::CredentialStoreApi;
-    use keyring_core::mock;
     use serde_json::json;
 
     use super::*;
     use crate::asking::{NOT_CLINICIAN, SIGNED_OUT, answered};
-    use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
+    use crate::test_support::{
+        FakeServer, HANG_UP, REVOKED_STATUS, clinician, nothing_there, signed_in,
+    };
 
-    const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
     const PATIENT: &str = "018f0000-0000-7000-8000-0000000000d1";
     const ENTRY: &str = "018f0000-0000-7000-8000-0000000000e1";
-
-    fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
-        let credentials = mock::Store::new().unwrap();
-        let entry = credentials
-            .build(crate::key::SERVICE, "server-session", None)
-            .unwrap();
-        if let Some(roles) = roles {
-            let session = json!({ "token": "the-token", "displayName": "Dr. Example",
-                "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
-                "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
-            entry.set_password(&session.to_string()).unwrap();
-        }
-        Sync::new(
-            servers.iter().map(|server| (*server).to_owned()).collect(),
-            entry,
-            "0.2.0",
-        )
-        .unwrap()
-    }
-
-    fn clinician_session(servers: &[&str]) -> Sync {
-        signed_in(servers, Some(&["Clinician"]))
-    }
 
     fn patient() -> Uuid {
         PATIENT.parse().unwrap()
@@ -379,7 +355,7 @@ mod tests {
     #[tokio::test]
     async fn each_request_is_the_one_the_api_expects() {
         let server = FakeServer::start(the_api);
-        let sync = clinician_session(&[&server.url]);
+        let sync = clinician(&[&server.url]);
         let patient = patient();
         let entry_id: Uuid = ENTRY.parse().unwrap();
         let values = BTreeMap::from([
@@ -503,7 +479,7 @@ mod tests {
     #[tokio::test]
     async fn what_the_api_would_refuse_is_never_sent() {
         let server = FakeServer::start(the_api);
-        let sync = clinician_session(&[&server.url]);
+        let sync = clinician(&[&server.url]);
         assert!(matches!(
             entry(&sync, patient(), "../admin", None).await,
             Err(Failed::Refused { .. })
@@ -541,7 +517,7 @@ mod tests {
     async fn each_failure_reaches_the_page_as_its_kind() {
         let address = nothing_there();
         let Failed::Unreachable { words } =
-            vitals(&clinician_session(&[&address]), patient(), false, false)
+            vitals(&clinician(&[&address]), patient(), false, false)
                 .await
                 .unwrap_err()
         else {
@@ -557,7 +533,7 @@ mod tests {
             )
         });
         assert_eq!(
-            no_known_allergies(&clinician_session(&[&not_saved.url]), patient())
+            no_known_allergies(&clinician(&[&not_saved.url]), patient())
                 .await
                 .unwrap_err(),
             Failed::Unknown {
@@ -588,7 +564,7 @@ mod tests {
                 (429, "{}".to_owned())
             }
         });
-        let sync = clinician_session(&[&refuses.url]);
+        let sync = clinician(&[&refuses.url]);
         assert_eq!(
             record_vitals(&sync, patient(), &BTreeMap::new(), "")
                 .await
@@ -628,7 +604,7 @@ mod tests {
         );
 
         let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
-        let sync = clinician_session(&[&revoked.url]);
+        let sync = clinician(&[&revoked.url]);
         assert!(matches!(
             history(&sync, patient(), false).await.unwrap_err(),
             Failed::Stopped { .. }
@@ -646,7 +622,7 @@ mod tests {
         let next = FakeServer::start(the_api);
         for status in [503, HANG_UP] {
             let first = FakeServer::start(move |_| (status, "{}".to_owned()));
-            let sync = clinician_session(&[&first.url, &next.url]);
+            let sync = clinician(&[&first.url, &next.url]);
             let values = BTreeMap::from([("8867-4".to_owned(), "70".to_owned())]);
             for write in [
                 record_vitals(&sync, patient(), &values, "2026-11-29T09:30").await,
@@ -668,7 +644,7 @@ mod tests {
         assert!(next.requests().is_empty(), "never to the next server");
         // A read passes over a server that answers 503 to the next.
         let busy = FakeServer::start(|_| (503, "{}".to_owned()));
-        let sync = clinician_session(&[&busy.url, &next.url]);
+        let sync = clinician(&[&busy.url, &next.url]);
         lists(&sync, patient(), false).await.unwrap();
         assert_eq!(next.requests().len(), 1);
     }
@@ -703,7 +679,7 @@ mod tests {
                     crate::store::Store::open(std::path::Path::new(":memory:"), &[7; 32]).unwrap();
                 let app = App {
                     store: Ok(Mutex::new(store)),
-                    sync: Ok(clinician_session(&[&server.url])),
+                    sync: Ok(clinician(&[&server.url])),
                     status: Mutex::new(crate::Status::default()),
                     wake: Notify::new(),
                     lock: Mutex::new(lock),

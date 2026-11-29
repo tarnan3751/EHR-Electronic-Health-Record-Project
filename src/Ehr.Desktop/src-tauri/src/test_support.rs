@@ -1,10 +1,15 @@
-//! What more than one module's tests use: a fake HTTP server on a free local port, and an address where nothing
-//! listens. Built for the tests only (main.rs).
+//! What more than one module's tests use: a fake HTTP server on a free local port, an address where nothing listens,
+//! and a signed-in sync client. Built for the tests only (main.rs).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+use keyring_core::api::CredentialStoreApi;
+use keyring_core::mock;
+
+use crate::sync::Sync;
 
 /// A status for `FakeServer` to close the connection without answering.
 pub const HANG_UP: u16 = 0;
@@ -133,4 +138,35 @@ pub fn nothing_there() -> String {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let port = PORTS[NEXT.fetch_add(1, Ordering::Relaxed) % PORTS.len()];
     format!("http://127.0.0.1:{port}")
+}
+
+/// The account the screens' tests sign in as.
+pub const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
+
+/// A sync client for `servers`, signed in as ACCOUNT with `roles`, or signed out.
+pub fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
+    let credentials = mock::Store::new().unwrap();
+    let entry = credentials
+        .build(crate::key::SERVICE, "server-session", None)
+        .unwrap();
+    if let Some(roles) = roles {
+        let session = serde_json::json!({ "token": "the-token", "displayName": "Dr. Example",
+            "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
+            "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
+        entry.set_password(&session.to_string()).unwrap();
+    }
+    Sync::new(
+        servers.iter().map(|server| (*server).to_owned()).collect(),
+        entry,
+        "0.2.0",
+    )
+    .unwrap()
+}
+
+pub fn clinician(servers: &[&str]) -> Sync {
+    signed_in(servers, Some(&["Clinician"]))
+}
+
+pub fn admin(servers: &[&str]) -> Sync {
+    signed_in(servers, Some(&["Admin"]))
 }

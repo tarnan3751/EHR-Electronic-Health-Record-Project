@@ -468,40 +468,15 @@ pub async fn admin_inbox(
 mod tests {
     use std::collections::BTreeMap;
 
-    use keyring_core::api::CredentialStoreApi;
-    use keyring_core::mock;
     use serde_json::{Value, json};
 
     use super::*;
     use crate::asking::{NOT_ADMIN, NOT_CLINICIAN, SIGNED_OUT, answered};
-    use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
+    use crate::test_support::{
+        ACCOUNT, FakeServer, HANG_UP, REVOKED_STATUS, admin, nothing_there, signed_in,
+    };
 
-    const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
     const ACCESS: &str = "018f0000-0000-7000-8000-0000000000b1";
-
-    /// A sync client for `servers`, signed in with `roles`, or signed out.
-    fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
-        let credentials = mock::Store::new().unwrap();
-        let entry = credentials
-            .build(crate::key::SERVICE, "server-session", None)
-            .unwrap();
-        if let Some(roles) = roles {
-            let session = json!({ "token": "the-token", "displayName": "Admin Example",
-                "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
-                "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
-            entry.set_password(&session.to_string()).unwrap();
-        }
-        Sync::new(
-            servers.iter().map(|server| (*server).to_owned()).collect(),
-            entry,
-            "0.2.0",
-        )
-        .unwrap()
-    }
-
-    fn admin(servers: &[&str]) -> Sync {
-        signed_in(servers, Some(&["Admin"]))
-    }
 
     fn id() -> Uuid {
         ACCOUNT.parse().unwrap()

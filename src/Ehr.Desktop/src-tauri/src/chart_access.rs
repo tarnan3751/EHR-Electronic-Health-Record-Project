@@ -392,41 +392,16 @@ pub async fn chart_enrollment_code(
 mod tests {
     use std::collections::BTreeMap;
 
-    use keyring_core::api::CredentialStoreApi;
-    use keyring_core::mock;
     use serde_json::{Value, json};
 
     use super::*;
     use crate::asking::{NOT_CLINICIAN, SIGNED_OUT, answered};
-    use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
+    use crate::test_support::{
+        FakeServer, HANG_UP, REVOKED_STATUS, clinician, nothing_there, signed_in,
+    };
 
-    const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
     const PATIENT: &str = "018f0000-0000-7000-8000-0000000000c1";
     const OTHER: &str = "018f0000-0000-7000-8000-0000000000d1";
-
-    /// A sync client for `servers`, signed in with `roles`, or signed out.
-    fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
-        let credentials = mock::Store::new().unwrap();
-        let entry = credentials
-            .build(crate::key::SERVICE, "server-session", None)
-            .unwrap();
-        if let Some(roles) = roles {
-            let session = json!({ "token": "the-token", "displayName": "Dr. Example",
-                "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
-                "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
-            entry.set_password(&session.to_string()).unwrap();
-        }
-        Sync::new(
-            servers.iter().map(|server| (*server).to_owned()).collect(),
-            entry,
-            "0.2.0",
-        )
-        .unwrap()
-    }
-
-    fn clinician_session(servers: &[&str]) -> Sync {
-        signed_in(servers, Some(&["Clinician"]))
-    }
 
     fn patient() -> Uuid {
         PATIENT.parse().unwrap()
@@ -492,7 +467,7 @@ mod tests {
     #[tokio::test]
     async fn each_request_is_the_one_the_api_expects() {
         let server = FakeServer::start(the_api);
-        let sync = clinician_session(&[&server.url]);
+        let sync = clinician(&[&server.url]);
 
         let listed = forms(&sync, patient(), false).await.unwrap();
         assert_eq!(listed.ask, "yes");
@@ -614,10 +589,9 @@ mod tests {
     #[tokio::test]
     async fn each_failure_reaches_the_page_as_its_kind() {
         let address = nothing_there();
-        let Failed::Unreachable { words } =
-            forms(&clinician_session(&[&address]), patient(), false)
-                .await
-                .unwrap_err()
+        let Failed::Unreachable { words } = forms(&clinician(&[&address]), patient(), false)
+            .await
+            .unwrap_err()
         else {
             panic!("reached");
         };
@@ -631,7 +605,7 @@ mod tests {
             )
         });
         assert_eq!(
-            enrollment_code(&clinician_session(&[&not_saved.url]), patient())
+            enrollment_code(&clinician(&[&not_saved.url]), patient())
                 .await
                 .unwrap_err(),
             Failed::Unknown {
@@ -664,7 +638,7 @@ mod tests {
                 (429, "{}".to_owned())
             }
         });
-        let sync = clinician_session(&[&refuses.url]);
+        let sync = clinician(&[&refuses.url]);
         assert_eq!(
             give_access(&sync, patient(), "", "record", Some(7))
                 .await
@@ -708,7 +682,7 @@ mod tests {
         );
 
         let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
-        let sync = clinician_session(&[&revoked.url]);
+        let sync = clinician(&[&revoked.url]);
         assert!(matches!(
             forms(&sync, patient(), true).await.unwrap_err(),
             Failed::Stopped { .. }
@@ -726,7 +700,7 @@ mod tests {
         let next = FakeServer::start(the_api);
         for status in [503, HANG_UP] {
             let first = FakeServer::start(move |_| (status, "{}".to_owned()));
-            let sync = clinician_session(&[&first.url, &next.url]);
+            let sync = clinician(&[&first.url, &next.url]);
 
             for write in [
                 ask_form(&sync, patient(), Some(other()), "44249-1")
@@ -775,7 +749,7 @@ mod tests {
                     crate::store::Store::open(std::path::Path::new(":memory:"), &[7; 32]).unwrap();
                 let app = App {
                     store: Ok(Mutex::new(store)),
-                    sync: Ok(clinician_session(&[&server.url])),
+                    sync: Ok(clinician(&[&server.url])),
                     status: Mutex::new(crate::Status::default()),
                     wake: Notify::new(),
                     lock: Mutex::new(lock),
