@@ -127,7 +127,9 @@
             })();
         }
         // Only what was typed is expanded: never pasted text, a deletion or an undo. The phrase goes in as typing does
-        // where the browser lets it, so one undo brings the shortcut back; then this listener is called again, and waits.
+        // where the browser lets it, so undo still works in the field afterwards: in Chromium one undo brings the
+        // shortcut back; how far one goes is the browser's choice. Put in directly, the phrase left undo doing nothing
+        // in the desktop app's web view. Putting it in calls this listener again, which waits.
         fields.forEach(field => field.addEventListener('input', event => {
             if (expanding || event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
             if (field.selectionStart !== field.selectionEnd) return;
