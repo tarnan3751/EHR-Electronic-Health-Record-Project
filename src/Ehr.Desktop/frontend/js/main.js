@@ -65,7 +65,8 @@ async function refresh() {
     // Each view draws its part, in the registry's order (views.js).
     for (const each of views) each.render?.(view, signedIn);
     // The app bar's inbox count, asked again on every redraw: a sign-in, the lock opening, each sync round's "changed".
-    if (signedIn) countInbox();
+    // Offline, none is shown: the last number may no longer be true.
+    if (signedIn && view.status.server != null) countInbox();
     else clearInboxCount();
   }
 }
