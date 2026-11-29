@@ -79,6 +79,7 @@ namespace Ehr.Migrations
                 DROP TRIGGER IF EXISTS break_glass_accesses_review_items ON ehr.break_glass_accesses;
                 DROP FUNCTION IF EXISTS ehr.deliver_emergency_access_review();
                 DROP FUNCTION IF EXISTS ehr.emergency_access_for_review(uuid);
+                DROP FUNCTION IF EXISTS ehr.emergency_access_in_force_until(uuid);
                 DROP FUNCTION IF EXISTS ehr.emergency_access_reviewers(uuid);
                 DROP TRIGGER IF EXISTS emergency_access_reviews_guard ON ehr.emergency_access_reviews;
                 DROP TRIGGER IF EXISTS emergency_access_reviews_immutable ON ehr.emergency_access_reviews;

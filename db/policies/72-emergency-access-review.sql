@@ -140,6 +140,24 @@ CREATE OR REPLACE TRIGGER emergency_access_reviews_close_items
     AFTER INSERT ON ehr.emergency_access_reviews
     FOR EACH ROW EXECUTE FUNCTION ehr.close_emergency_access_review_items();
 
+-- Until when an emergency access is still in force, for an administrator; NULL once it has ended, for an access that
+-- doesn't exist, and to anyone else. An access is reviewed only once it has ended (above), so until then its item in an
+-- administrator's inbox isn't yet theirs to act on: the app leaves it out of the app bar's count and says on the list
+-- until when it runs (PhiReader.InboxCountAsync, ReadInboxAsync). Runs as its owner, through the owner's policy on
+-- ehr.break_glass_accesses (30-rls.sql); its search_path is pinned, and only the runtime roles may call it.
+CREATE OR REPLACE FUNCTION ehr.emergency_access_in_force_until(access_id uuid) RETURNS timestamptz
+    LANGUAGE sql
+    STABLE
+    SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT b.expires_at
+    FROM ehr.break_glass_accesses b
+    WHERE b.id = access_id AND b.expires_at > now() AND (SELECT ehr.is_admin())
+$$;
+REVOKE ALL ON FUNCTION ehr.emergency_access_in_force_until(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ehr.emergency_access_in_force_until(uuid) TO ehr_app, ehr_read;
+
 -- What an administrator reviewing an emergency access sees of it: the patient, by ID, the clinician who used it, the
 -- reason they gave, and when it began and ended; the break_glass audit event already shows them all but the end. For an
 -- administrator only, the one access asked for; nothing to anyone else. Runs as its owner, through the owner's policy

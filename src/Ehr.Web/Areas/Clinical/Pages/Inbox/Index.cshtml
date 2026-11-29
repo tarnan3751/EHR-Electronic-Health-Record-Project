@@ -132,6 +132,11 @@ else
                                 @* Step 13e: the item is the way to the answers only while it is open (PhiReader.FormAnswersAsync). *@
                                 <p class="sc-muted" id="done-@item.Id" data-inbox-done-note>Once done, the answers open only from the chart.</p>
                             }
+                            @if (item.InForceUntil is { } until)
+                            {
+                                @* Step 18: an access is reviewed once it has ended; until then it isn't in the app bar's count. *@
+                                <p class="sc-muted" data-inbox-in-force-note>@IndexModel.InForce(Clinic, until)</p>
+                            }
                             @if (item.Kind == InboxItemKind.UnroutedResult && item.SourceTable == "orders" && item.DoneAt is null)
                             {
                                 @* Step 18a: what an administrator can do. Only a clinician adds a patient to their own patients, and

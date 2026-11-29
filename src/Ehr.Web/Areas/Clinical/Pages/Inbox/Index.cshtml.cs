@@ -15,6 +15,9 @@ public class IndexModel(PhiReader phi, StaffInbox inbox, PatientAssignments assi
 {
     public const int Limit = 50;
 
+    // Beside an emergency access still in force, which is reviewed once it has ended: until when it runs.
+    public static string InForce(Ehr.Domain.Time.ClinicTime clinic, DateTimeOffset until) => $"In force until {clinic.Format(until)}.";
+
     // The items done, instead of those that need action.
     [BindProperty(SupportsGet = true)]
     public bool Done { get; set; }
