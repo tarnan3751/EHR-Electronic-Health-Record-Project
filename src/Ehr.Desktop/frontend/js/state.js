@@ -4,7 +4,8 @@
 export let locked = false;
 
 // Called with true as the lock (or the remote wipe's screen) covers the window, with false as the lock opens: what must
-// not stay under it goes at once, before any event from the Rust side.
+// not stay under it goes at once. In a microtask, as the body observers these replace were: after the lock has kept or
+// restored the focus, and before any answer from the Rust side.
 const lockWatchers = [];
 
 export function onLockChange(fn) {
@@ -13,7 +14,9 @@ export function onLockChange(fn) {
 
 export function setLocked(value) {
   locked = value;
-  for (const watcher of lockWatchers) watcher(value);
+  queueMicrotask(() => {
+    for (const watcher of lockWatchers) watcher(value);
+  });
 }
 
 // Who is signed in, as the app bar names them (status.js sets it), or null.
