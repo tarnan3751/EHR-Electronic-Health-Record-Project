@@ -3,7 +3,7 @@
 // error. The server holds every rule and word (DesktopChartEditingApi); a field's message comes back by its LOINC code
 // and is shown beside it. Nothing is kept here.
 
-import { el } from '../dom.js';
+import { el, trendFigure } from '../dom.js';
 import { ask, busy, failureNotice, loading, showFields } from '../admin/common.js';
 import { registerChartAction } from '../patients/actions.js';
 import { Flow, action, done, focused, heading, when } from './flow.js';
@@ -168,52 +168,14 @@ function more(sheet, again) {
   return parts;
 }
 
-// Each trend's sentence and every value, as the page's table under its chart lists them.
+// Each trend's sentence and every value, as the page's table under its chart lists them (dom.js trendFigure).
 function trends(sheet) {
   if (!sheet.trends.length) return [];
-  return [el('h3', { textContent: 'Trends' }), el('div', { className: 'sc-trends' }, ...sheet.trends.map((trend) => {
-    const figure = el('figure', { className: 'sc-trend' },
-      el('figcaption', { className: 'sc-trend__title', textContent: `${trend.title}${trend.unit ? ` (${trend.unit})` : ''}` }),
-      ...(trend.chart ? [chart(trend)] : []),
-      el('p', { className: 'sc-trend__summary' }, trend.summary,
-        ...(trend.shapes ? [el('span', { className: 'sc-visually-hidden', textContent: ` ${trend.shapes}` })] : [])),
-      el('details', { className: 'sc-trend__values' }, el('summary', { textContent: 'The values as a table' }),
-        el('div', { className: 'sc-table-wrap' }, el('table', { className: 'sc-table' },
-          el('thead', {}, el('tr', {}, el('th', { scope: 'col', textContent: `Taken (${sheet.clockName})` }), el('th', { scope: 'col', textContent: 'Value' }))),
-          el('tbody', {}, ...trend.values.map((value) => el('tr', {},
-            el('td', { className: 'sc-table__mono', textContent: when(value.takenAt, sheet.clinicTimeZone) }),
-            el('td', { className: 'sc-table__mono', textContent: `${value.shown}${value.flag ? `, ${value.flag}` : ''}` }))))))));
-    figure.dataset.trend = trend.code;
-    return figure;
-  }))];
-}
-
-// A trend's chart as the page draws it (_Trend.cshtml), in its coordinates, which the server works out: the reference
-// range as a band behind the line, each value a circle, or a diamond when flagged, so a shape says it as well as a
-// color. Colored by the stylesheet's trend components; the sentence and the table under it say every number.
-const SVG = 'http://www.w3.org/2000/svg';
-
-function svg(tag, attributes) {
-  const element = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
-  return element;
-}
-
-function chart(trend) {
-  const { width, height, band, line, points } = trend.chart;
-  const drawing = svg('svg', {
-    class: 'sc-trend__chart', viewBox: `0 0 ${width} ${height}`, role: 'img',
-    'aria-label': `Chart of ${trend.title.toLowerCase()}, described under it`, focusable: 'false',
-  });
-  if (band) drawing.append(svg('rect', { class: 'sc-trend__range', x: '0', y: band.y, width: String(width), height: band.height }));
-  drawing.append(svg('polyline', { class: 'sc-trend__line', points: line }));
-  for (const point of points) {
-    const [x, y] = [Number(point.x), Number(point.y)];
-    drawing.append(point.outside
-      ? svg('rect', { class: 'sc-trend__point sc-trend__point--outside', x: String(x - 4), y: String(y - 4), width: '8', height: '8', transform: `rotate(45 ${point.x} ${point.y})` })
-      : svg('circle', { class: 'sc-trend__point', cx: point.x, cy: point.y, r: '3.5' }));
-  }
-  return drawing;
+  return [el('h3', { textContent: 'Trends' }), el('div', { className: 'sc-trends' }, ...sheet.trends.map((trend) => trendFigure({
+    code: trend.code, title: trend.title, unit: trend.unit, chart: trend.chart, summary: trend.summary, note: trend.shapes,
+    clockName: sheet.clockName,
+    rows: trend.values.map((value) => [when(value.takenAt, sheet.clinicTimeZone), `${value.shown}${value.flag ? `, ${value.flag}` : ''}`]),
+  })))];
 }
 
 // Marking readings of one set entered in error, with a reason.

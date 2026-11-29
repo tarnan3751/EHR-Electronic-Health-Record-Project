@@ -8,15 +8,14 @@
 //   chart-access/proxies.js, chart-access/enrollment.js, chart-access/common.js,
 //   orders/view.js, orders/refill.js, orders/form.js, orders/discontinue.js, orders/results.js, orders/common.js,
 //   inbox/view.js, inbox/messages.js, schedule/book.js, schedule/view.js, schedule/appointment.js, schedule/parts.js,
+//   notes/notes.js, notes/editor.js, notes/review.js, notes/transcript.js, notes/forms.js,
 //   patients/view.js, patients/list.js, patients/chart.js, patients/emergency.js, chart-editing/vitals.js,
 //   chart-editing/lists.js, chart-editing/flow.js, patients/actions.js, patients/parts.js,
-//   inbox/view.js, inbox/messages.js,
-//   notes/notes.js, notes/editor.js, notes/review.js, notes/transcript.js, notes/forms.js,
-//   patients/view.js, patients/list.js, patients/chart.js, chart-editing/vitals.js, chart-editing/lists.js,
-//   chart-editing/flow.js, patients/actions.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
-//   charts/state.js, charts/clock.js, state.js, tauri.js, dom.js
+//   charts/state.js, state.js, tauri.js, time.js, dom.js
+// The screens build their elements with dom.js (notices, page heads, fields, tags, tables, the banner and the trend
+// chart: its head comment lists them) and write dates and times with time.js.
 // Nothing imports main.js: a module that needs a redraw calls refresh() from state.js, which runs the one below, and
 // charts/drafts.js and charts/recording.js show the chart again with reopenChart() from charts/state.js.
 
@@ -52,7 +51,7 @@ async function refresh() {
     // exactly as it is, for the same clinician to come back to.
     if (locked || view.lock.sessionOver) return;
     const signedIn = view.status.account != null;
-    renderStatus(view.status, view.waiting);
+    renderStatus(view.status, view.waiting, view.chartsUpdated?.clinicTimeZone);
     renderVersion(view.version);
     renderUpdate(view.update);
     renderAccount(view.status.account, view.lock);

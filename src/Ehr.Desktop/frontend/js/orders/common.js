@@ -4,21 +4,22 @@
 // kept on this computer, so with no server a screen says it needs one. The words on screen are the web pages' and the
 // server's; nothing here works out a warning, a flag or a rule. Imports only modules after it (main.js).
 
-import { el } from '../dom.js';
-import { clinicTime } from '../patients/parts.js';
-import { announced, ask, failureNotice } from '../admin/common.js';
+import { answerNotice, asAnswer, el, backLink, failureNotice, field, focusAnswer, pageHead, title } from '../dom.js';
+import { clinicDay, clinicTime } from '../time.js';
+import { ask } from '../admin/common.js';
 
-export { announced, ask, busy, failureNotice, link, loading, showFields } from '../admin/common.js';
+export { ask } from '../admin/common.js';
+export { asLive as announced, busy, failureNotice, link, loading, showFields } from '../dom.js';
 
 // The clinic's time zone, as the server's last answer named it, to write its times in.
-let zone = 'UTC';
+let zone = null;
 
 export function setZone(given) {
   if (given) zone = given;
 }
 
 export const when = (at) => clinicTime(at, zone);
-export const day = (at) => clinicTime(at, zone, false);
+export const day = (at) => clinicDay(at, zone);
 
 // The screens of one chart action, inside the chart's screen (patients/actions.js): `open(draw)` draws a screen over the
 // one shown, `back(notice)` draws the one before again (asked of the server again, with a notice of what was just
@@ -53,13 +54,7 @@ export function navigator(patient, screen) {
     },
     backLink() {
       if (stack.length <= 1) return screen.backLink('Back to chart');
-      const words = stack.at(-2).backWords ?? 'Back';
-      const link = el('a', { className: 'sc-back', href: '#', textContent: words });
-      link.addEventListener('click', (event) => {
-        event.preventDefault();
-        nav.back();
-      });
-      return el('div', { className: 'sc-pagehead' }, el('p', {}, link));
+      return pageHead(backLink(stack.at(-2).backWords ?? 'Back', () => nav.back()));
     },
   };
 
@@ -74,29 +69,22 @@ export function navigator(patient, screen) {
 }
 
 // A screen's heading, which takes the focus when the screen opens (patients/actions.js: an h2, under the banner's h1).
-export function heading(words) {
-  return el('h2', { tabIndex: -1, textContent: words });
-}
+export const heading = (words) => title(2, words);
 
-// A success notice of what was just done, or a failure's, announced, to put at the top of a screen. `notice` is
-// { state, words, tone } or a failure from ask().
+// What was just done, or why it wasn't, at the top of a screen: the answer to the person's action (dom.js
+// answerNotice), so it takes the focus and isn't also announced. `notice` is { state, words, tone } or a failure from
+// ask().
 export function topNotice(notice) {
   if (!notice) return null;
-  if (notice.kind) return failureNotice(notice, 'Not saved.');
-  const element = el('p', { className: `sc-notice sc-notice--${notice.tone ?? 'success'}`, tabIndex: -1 },
-    el('span', { className: 'sc-notice__state', textContent: notice.state }), notice.words ? ` ${notice.words}` : '');
-  return announced(element, notice.tone ?? 'success');
+  if (notice.kind) return asAnswer(failureNotice(notice, 'Not saved.'));
+  return answerNotice(notice.state, notice.words ?? '', notice.tone ?? 'success');
 }
 
 // Draws `notice` first, then focuses it, or the heading when there is none.
 export function focusFirst(place, head, notice) {
   const shown = topNotice(notice);
-  if (shown) {
-    head.after(shown);
-    (shown.matches('[tabindex]') ? shown : head).focus();
-  } else {
-    head.focus();
-  }
+  if (shown) head.after(shown);
+  if (!focusAnswer(shown)) head.focus();
 }
 
 // Reads a screen's answer: `{ value }`, or draws why there's none in `body` and returns null. "Try again" asks again.
@@ -112,26 +100,16 @@ export async function read(nav, mine, body, command, args, retry) {
   return value;
 }
 
-// A labeled text field with its place for an error (dom.js's field, with "(required)" as the page marks it).
+// A labeled text field with its place for an error and "(required)" where it is (dom.js field).
 let fields = 0;
 
 export function textField(label, name, { required = false, value = '', multiline = false, maxLength, readOnly = false, type = 'text', list } = {}) {
-  const id = `orders-field-${++fields}`;
   const control = multiline ? el('textarea', { rows: 2 }) : el('input', { type, autocomplete: 'off' });
-  control.id = id;
-  control.name = name;
-  control.className = 'sc-field__input';
   control.value = value ?? '';
-  control.required = required;
   control.readOnly = readOnly;
   if (maxLength) control.maxLength = maxLength;
   if (list) control.setAttribute('list', list);
-  control.setAttribute('aria-describedby', `${id}-error`);
-  const error = el('p', { className: 'sc-field__error', id: `${id}-error` });
-  error.dataset.for = name;
-  const labelElement = el('label', { htmlFor: id, textContent: label });
-  if (required) labelElement.append(' ', el('span', { textContent: '(required)' }));
-  return el('div', { className: 'sc-field' }, labelElement, control, error);
+  return field(label, name, control, { required, id: `orders-field-${++fields}` });
 }
 
 // The first field marked invalid, to take the focus after a refusal.

@@ -129,7 +129,7 @@ function navigator(patient, screen) {
     if (!screen.isOpen()) return;
     const mine = ++requests;
     nav.guard = null;
-    const holder = el('div', { className: 'desktop-notes' });
+    const holder = el('div');
     screen.element.replaceChildren(loading());
     await draw(holder, extra, nav);
     if (!screen.isOpen() || mine !== requests || stack.at(-1) !== draw) return;

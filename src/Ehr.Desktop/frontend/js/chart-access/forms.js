@@ -4,7 +4,7 @@
 // clinician asks, and the server records the asking. Asked of the server each time it's shown; nothing is kept.
 
 import { announced, ask, busy, failureNotice, loading, showFields } from '../admin/common.js';
-import { button, el, field, notice } from '../dom.js';
+import { button, el, field, notice, trendFigure } from '../dom.js';
 import { clinicTime } from '../patients/parts.js';
 import { draw, head, muted, select, sheet, tag } from './common.js';
 
@@ -107,7 +107,7 @@ function askSheet(patient, screen, forms, state, again) {
 function shownForms(patient, screen, forms, zone, state) {
   const content = [];
   if (forms.trends.length) {
-    content.push(el('h3', { textContent: 'Scores over time' }), el('div', { className: 'sc-trends' }, ...forms.trends.map(trendFigure)));
+    content.push(el('h3', { textContent: 'Scores over time' }), el('div', { className: 'sc-trends' }, ...forms.trends.map(trend)));
   }
   content.push(el('h3', { textContent: 'Forms by visit' }));
   if (!forms.forms.length) content.push(el('p', { className: 'sc-empty', textContent: 'No pre-visit forms.' }));
@@ -204,34 +204,8 @@ async function openAnswers(patient, screen, response, state) {
 // One questionnaire's scores over time, as the page draws it (_Trend.cshtml, docs/brand: sc-trend), every place on the
 // chart the server's: the band under the follow-up value, the line, each score (a diamond when it needs follow-up), the
 // sentence that says what it shows, and every score in a table, so the chart is never the only way to read them.
-const SVG = 'http://www.w3.org/2000/svg';
-
-function svg(tag, attributes) {
-  const element = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
-  return element;
-}
-
-function trendFigure(trend) {
-  const chart = svg('svg', {
-    class: 'sc-trend__chart', viewBox: `0 0 ${trend.width} ${trend.height}`, role: 'img', focusable: 'false',
-    'aria-label': `Chart of ${trend.title.toLowerCase()}, described under it`,
-  });
-  if (trend.band) chart.append(svg('rect', { class: 'sc-trend__range', x: 0, y: trend.band.y, width: trend.width, height: trend.band.height }));
-  chart.append(svg('polyline', { class: 'sc-trend__line', points: trend.line }));
-  for (const point of trend.points) {
-    const [x, y] = [Number(point.x), Number(point.y)];
-    chart.append(point.outside
-      ? svg('rect', { class: 'sc-trend__point sc-trend__point--outside', x: x - 4, y: y - 4, width: 8, height: 8, transform: `rotate(45 ${point.x} ${point.y})` })
-      : svg('circle', { class: 'sc-trend__point', cx: point.x, cy: point.y, r: 3.5 }));
-  }
-  const summary = el('p', { className: 'sc-trend__summary', textContent: trend.summary });
-  if (trend.note) summary.append(el('span', { className: 'sc-visually-hidden', textContent: ` ${trend.note}` }));
-  const rows = trend.rows.map((row) => el('tr', {}, el('td', { className: 'sc-table__mono', textContent: row.taken }), el('td', { className: 'sc-table__mono', textContent: row.value })));
-  const figure = el('figure', { className: 'sc-trend' }, el('figcaption', { className: 'sc-trend__title', textContent: trend.title }), chart, summary,
-    el('details', { className: 'sc-trend__values' }, el('summary', { textContent: 'The values as a table' }), el('div', { className: 'sc-table-wrap' },
-      el('table', { className: 'sc-table' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col', textContent: `Taken (${trend.clockName})` }), el('th', { scope: 'col', textContent: 'Value' }))),
-        el('tbody', {}, ...rows)))));
-  figure.dataset.trend = trend.code;
-  return figure;
-}
+const trend = (shown) => trendFigure({
+  code: shown.code, title: shown.title, unit: null, summary: shown.summary, note: shown.note, clockName: shown.clockName,
+  chart: { width: shown.width, height: shown.height, band: shown.band, line: shown.line, points: shown.points },
+  rows: shown.rows.map((row) => [row.taken, row.value]),
+});

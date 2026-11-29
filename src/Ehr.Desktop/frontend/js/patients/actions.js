@@ -26,7 +26,7 @@
 //     beforeClose(ask) `ask()` is awaited before the screen closes by the chart's Back, another view or another
 //                      action (mayCloseChartAction); a false keeps the screen. A sign-out doesn't ask
 
-import { button, byId, el } from '../dom.js';
+import { backLink, button, byId, pageHead } from '../dom.js';
 
 const actions = [];
 
@@ -83,12 +83,7 @@ async function open(action, params) {
     element,
     isOpen: () => mine === shown,
     backLink(words = 'Back to chart') {
-      const link = el('a', { className: 'sc-back', href: '#', textContent: words });
-      link.addEventListener('click', (event) => {
-        event.preventDefault();
-        screen.close();
-      });
-      return el('div', { className: 'sc-pagehead' }, el('p', {}, link));
+      return pageHead(backLink(words, () => screen.close()));
     },
     // `ask` is awaited before this screen closes, by the ways out above; false keeps it.
     beforeClose(ask) {

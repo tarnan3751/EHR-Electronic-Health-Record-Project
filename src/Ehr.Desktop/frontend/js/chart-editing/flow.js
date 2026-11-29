@@ -8,9 +8,8 @@
 // under its heading. `back(notices)` draws the screen before again, fresh from the server, or, from the first, goes back
 // to the chart, which is asked of the server again when anything was written (`changed`).
 
-import { el } from '../dom.js';
-import { announced } from '../admin/common.js';
-import { clinicTime } from '../patients/parts.js';
+import { answerNotice, asAnswer, backLink, el, focusAnswer, link, pageHead, title } from '../dom.js';
+import { clinicTime } from '../time.js';
 
 export class Flow {
   constructor(patient, screen) {
@@ -56,50 +55,33 @@ export class Flow {
 
   // The way back, for a screen's head: "Back to chart" from the first screen, else `words`.
   backLink(words) {
-    const link = el('a', { className: 'sc-back', href: '#', textContent: this.first ? 'Back to chart' : words });
-    link.addEventListener('click', (event) => {
-      event.preventDefault();
-      this.back();
-    });
-    return el('div', { className: 'sc-pagehead' }, el('p', {}, link));
+    return pageHead(backLink(this.first ? 'Back to chart' : words, () => this.back()));
   }
 
   // Shows `content` in the flow's place, the focus on the first notice that asks for it, else the heading.
   show(...content) {
     this.element.replaceChildren(...content);
-    (this.element.querySelector('[data-focus]') ?? this.element.querySelector('h2'))?.focus();
+    if (!focusAnswer(this.element)) this.element.querySelector('h2')?.focus();
   }
 }
 
 // A screen's heading, which takes the focus when it opens.
-export const heading = (text) => el('h2', { tabIndex: -1, textContent: text });
+export const heading = (text) => title(2, text);
 
-// A notice that says what a write did ("Saved."), announced, and given the focus when its screen is drawn.
-export function done(state, text = '') {
-  const shown = el('p', { className: 'sc-notice sc-notice--success', tabIndex: -1 }, el('span', { className: 'sc-notice__state', textContent: state }), text ? ` ${text}` : '');
-  shown.dataset.focus = '';
-  return announced(shown, 'success');
-}
+// A notice that says what a write did ("Saved."): the answer to the person's action (dom.js answerNotice), given the
+// focus when its screen is drawn, and not also announced.
+export const done = (state, text = '') => answerNotice(state, text, 'success');
 
-// A failure notice (admin/common.js, failureNotice) that takes the focus when its screen is drawn.
-export function focused(shown) {
-  if (shown) {
-    shown.tabIndex = -1;
-    shown.dataset.focus = '';
-  }
-  return shown;
-}
+// A failure notice (dom.js failureNotice) as the answer to the person's action: it takes the focus when its screen is
+// drawn, and isn't also announced (dom.js asAnswer).
+export const focused = asAnswer;
 
 // A moment on the clinic's clock, as the staff pages write it.
 export const when = (moment, zone) => clinicTime(moment, zone);
 
 // A link that acts on the page.
 export function action(words, onClick, hidden = '') {
-  const link = el('a', { href: '#', textContent: words });
-  if (hidden) link.append(el('span', { className: 'sc-visually-hidden', textContent: hidden }));
-  link.addEventListener('click', (event) => {
-    event.preventDefault();
-    onClick();
-  });
-  return link;
+  const shown = link(words, () => onClick());
+  if (hidden) shown.append(el('span', { className: 'sc-visually-hidden', textContent: hidden }));
+  return shown;
 }
