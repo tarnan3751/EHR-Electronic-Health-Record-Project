@@ -1,11 +1,11 @@
 // The note editor, online: a draft as the web's Edit page opens it, its four sections saved on the server as the
 // clinician types (src/Ehr.Design/wwwroot/js/note-editor.js does the same on the web), with the visit type's prompts,
 // the vital signs for Objective, quick text in each section, and "Sign note…", which saves, checks the draft for
-// signing and opens the sign screen (notes.js). Nothing of it is kept on this computer: the text is in the page and on
+// signing and opens the sign screen (notes.js), and "Resume dictation review" for a dictation waiting on it (review.js). Nothing of it is kept on this computer: the text is in the page and on
 // the server. The offline draft box in Offline charts is another thing, unchanged; a draft it last saved opens here with
 // all its text in Subjective, as on the web. Imports only what is after it in main.js's list.
 
-import { ask, announced, failureNotice } from '../admin/common.js';
+import { ask, announced, failureNotice, link } from '../admin/common.js';
 import { el, notice } from '../dom.js';
 import { signingOut } from '../patients/parts.js';
 import { expandTyped } from '../quick-text.js';
@@ -15,7 +15,7 @@ const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5]
 
 // The editor for `draftId`, in the notes screens' navigator. `openSign()` opens the sign screen once "Sign note…" finds
 // nothing in the way; `openDiscard()` the screen that discards it; `sectionsOf` draws a draft as saved (notes.js).
-export function editorScreen(nav, draftId, { openSign, openDiscard, sectionsOf }) {
+export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, sectionsOf }) {
   return async (holder, extra) => {
     const answer = await ask('notes_editor', { patient: nav.patient.id, draftId });
     const heading = el('h2', { tabIndex: -1 }, 'Clinical note ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Draft · unsigned' }));
@@ -33,7 +33,11 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, sectionsOf }
       holder.append(notice('Read-only.', 'Saving needs the clinic\'s server.', 'warning'), sectionsOf(draft.saved));
       return;
     }
-    if (draft.dictationWaiting) holder.append(notice('Dictation not reviewed.', 'Review it in the web app before signing.', 'warning'));
+    // A dictation waiting on the draft: its review, from here.
+    if (draft.dictationWaiting) {
+      holder.append(el('p', { className: 'sc-notice sc-notice--warning' }, el('span', { className: 'sc-notice__state', textContent: 'Dictation not reviewed.' }), ' ',
+        ...(draft.activeReviewId ? [link('Resume dictation review', () => openReview(draft.activeReviewId))] : [])));
+    }
     if (draft.waitingProposals > 0) {
       const one = draft.waitingProposals === 1;
       holder.append(notice('Awaiting review.', `${one ? 'An order or allergy' : `${draft.waitingProposals} orders or allergies`} proposed from dictation.`, 'warning'));

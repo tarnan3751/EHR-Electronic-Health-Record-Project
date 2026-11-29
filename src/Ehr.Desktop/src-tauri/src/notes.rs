@@ -214,6 +214,9 @@ pub struct EditorAnswer {
     pub can_write: bool,
     pub copy: CopyOf,
     pub clinic_time_zone: String,
+    /// The dictation waiting on it, to resume its review.
+    #[serde(default)]
+    pub active_review_id: Option<Uuid>,
 }
 
 /// A visit type with its prompts for the four sections, as the page shows them.
@@ -271,6 +274,102 @@ struct SaveDraft<'a> {
     #[serde(flatten)]
     written: &'a Written,
     review: bool,
+}
+
+/// A dictation's review, as the Review page shows it. Passed to the page as it came: the screen draws it.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewAnswer {
+    pub id: Uuid,
+    pub draft_id: Uuid,
+    pub version: i64,
+    pub state: String,
+    pub ambient: bool,
+    pub signed: bool,
+    pub translated: bool,
+    pub transcript_kept: bool,
+    pub decide_at_the_clinic: bool,
+    pub transcript_gone: bool,
+    pub transcript: Option<String>,
+    pub transcript_note: Option<String>,
+    pub created_at: String,
+    pub fields: Vec<ReviewField>,
+    pub chart_proposals: Vec<ReviewChartProposal>,
+    pub saved: Vec<Section>,
+    pub can_write: bool,
+    pub copy: Option<CopyOf>,
+    pub clinic_time_zone: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewField {
+    pub field: String,
+    pub label: String,
+    pub proposal_id: Option<Uuid>,
+    pub state: Option<String>,
+    pub state_words: String,
+    pub original_value: Option<String>,
+    pub approved_value: Option<String>,
+    pub statements: Vec<TranslatedSentence>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslatedSentence {
+    pub english: String,
+    pub spanish: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewChartProposal {
+    pub id: Uuid,
+    pub is_order: bool,
+    pub kind_words: String,
+    pub state_words: String,
+    pub waiting: bool,
+    pub before: String,
+    pub words: String,
+    pub after: String,
+    pub heard_after: String,
+    pub warnings: Vec<String>,
+    pub decided_at: Option<String>,
+    pub order_id: Option<Uuid>,
+    pub allergy_id: Option<Uuid>,
+}
+
+/// A review change done: finished (the note goes on in the editor), or the review as it now stands.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewChanged {
+    pub finished: bool,
+    pub review: Option<ReviewAnswer>,
+}
+
+/// A decision on one proposed field, its key made by the screen so a retry is the same decision.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    pub proposal_id: Uuid,
+    pub decision_key: Uuid,
+    pub decision: String,
+    pub edited_value: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct DecideBody<'a> {
+    version: i64,
+    #[serde(flatten)]
+    decision: &'a Decision,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct FinishBody {
+    version: i64,
+    append: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -499,6 +598,87 @@ async fn vitals(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<VitalsOffer, 
     get(sync, "load the vital signs", &path).await
 }
 
+fn review_path(patient: Uuid, draft: Uuid, review: Uuid) -> String {
+    format!("{}/drafts/{draft}/reviews/{review}", notes_path(patient))
+}
+
+async fn review(
+    sync: &Sync,
+    patient: Uuid,
+    draft: Uuid,
+    review: Uuid,
+) -> Result<ReviewAnswer, Failed> {
+    get(
+        sync,
+        "load the review",
+        &review_path(patient, draft, review),
+    )
+    .await
+}
+
+async fn decide(
+    sync: &Sync,
+    (patient, draft, review): (Uuid, Uuid, Uuid),
+    version: i64,
+    decision: &Decision,
+) -> Result<ReviewChanged, Failed> {
+    let path = format!("{}/decide", review_path(patient, draft, review));
+    let body = DecideBody { version, decision };
+    post(sync, "save the decision", &path, &body).await
+}
+
+/// "reject-all" or "complete", with the version shown.
+async fn finish(
+    sync: &Sync,
+    (patient, draft, review): (Uuid, Uuid, Uuid),
+    how: &str,
+    version: i64,
+    append: bool,
+) -> Result<ReviewChanged, Failed> {
+    let path = format!("{}/{how}", review_path(patient, draft, review));
+    post(
+        sync,
+        "finish the review",
+        &path,
+        &FinishBody { version, append },
+    )
+    .await
+}
+
+async fn discard_review(
+    sync: &Sync,
+    (patient, draft, review): (Uuid, Uuid, Uuid),
+) -> Result<ReviewChanged, Failed> {
+    let path = format!("{}/discard", review_path(patient, draft, review));
+    asking::post(
+        sync,
+        Role::Clinician,
+        "discard the dictation",
+        &path,
+        crate::sync::request::NO_BODY,
+    )
+    .await
+}
+
+async fn dismiss(
+    sync: &Sync,
+    (patient, draft, review): (Uuid, Uuid, Uuid),
+    proposal: Uuid,
+) -> Result<ReviewChanged, Failed> {
+    let path = format!(
+        "{}/proposals/{proposal}/dismiss",
+        review_path(patient, draft, review)
+    );
+    asking::post(
+        sync,
+        Role::Clinician,
+        "dismiss the proposal",
+        &path,
+        crate::sync::request::NO_BODY,
+    )
+    .await
+}
+
 // The commands, one per request, each through `asked!` (asking.rs): the lock checked before and after, the answer only
 // for the session that asked.
 
@@ -669,6 +849,95 @@ pub async fn notes_vitals(
     draft_id: Uuid,
 ) -> Result<VitalsOffer, Failed> {
     asked!(app, handle, |sync| vitals(sync, patient, draft_id))
+}
+
+#[tauri::command]
+pub async fn notes_review(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    review_id: Uuid,
+) -> Result<ReviewAnswer, Failed> {
+    asked!(app, handle, |sync| review(
+        sync, patient, draft_id, review_id
+    ))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn notes_decide(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    review_id: Uuid,
+    version: i64,
+    decision: Decision,
+) -> Result<ReviewChanged, Failed> {
+    asked!(app, handle, |sync| decide(
+        sync,
+        (patient, draft_id, review_id),
+        version,
+        &decision
+    ))
+}
+
+/// `how`: "complete" or "reject-all"; anything else is refused here, unsent.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn notes_finish_review(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    review_id: Uuid,
+    how: String,
+    version: i64,
+    append: bool,
+) -> Result<ReviewChanged, Failed> {
+    if how != "complete" && how != "reject-all" {
+        return Err(Failed::Problem {
+            words: "Not a way to finish a review.".to_owned(),
+        });
+    }
+    asked!(app, handle, |sync| finish(
+        sync,
+        (patient, draft_id, review_id),
+        &how,
+        version,
+        append
+    ))
+}
+
+#[tauri::command]
+pub async fn notes_discard_review(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    review_id: Uuid,
+) -> Result<ReviewChanged, Failed> {
+    asked!(app, handle, |sync| discard_review(
+        sync,
+        (patient, draft_id, review_id)
+    ))
+}
+
+#[tauri::command]
+pub async fn notes_dismiss_proposal(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    review_id: Uuid,
+    proposal_id: Uuid,
+) -> Result<ReviewChanged, Failed> {
+    asked!(app, handle, |sync| dismiss(
+        sync,
+        (patient, draft_id, review_id),
+        proposal_id
+    ))
 }
 
 #[cfg(test)]
@@ -1015,6 +1284,122 @@ mod tests {
             Failed::Unknown { .. }
         ));
         assert_eq!(lost.requests().len(), 1, "sent once");
+    }
+
+    /// The review's requests: reading it, a decision with its key, completing and rejecting everything with the version,
+    /// discarding the dictation and dismissing a proposed order or allergy, each as the API expects.
+    #[tokio::test]
+    async fn the_reviews_requests_are_the_ones_the_api_expects() {
+        let answer = json!({ "id": OTHER, "draftId": DRAFT, "version": 5, "state": "pending", "ambient": false,
+            "signed": false, "translated": false, "transcriptKept": false, "decideAtTheClinic": false,
+            "transcriptGone": false, "transcript": "Synthetic dictation.", "transcriptNote": null,
+            "createdAt": "2026-11-29T09:00:00+00:00",
+            "fields": [{ "field": "subjective", "label": "Subjective", "proposalId": NOTE, "state": "pending",
+                "stateWords": "Awaiting review", "originalValue": "Cough.", "approvedValue": null, "statements": [] }],
+            "chartProposals": [{ "id": NOTE, "isOrder": true, "kindWords": "Order", "stateWords": "Awaiting review",
+                "waiting": true, "before": "", "words": "Order a chest x-ray.", "after": "", "heardAfter": "",
+                "warnings": [], "decidedAt": null, "orderId": null, "allergyId": null }],
+            "saved": [], "canWrite": true, "copy": null, "clinicTimeZone": "UTC" });
+        let shown = answer.clone();
+        let server = FakeServer::start(move |request| {
+            let body = if request.0.starts_with("GET") {
+                shown.clone()
+            } else if request.0.ends_with("/complete")
+                || request.0.ends_with("/reject-all")
+                || request.0.ends_with("/discard")
+            {
+                json!({ "finished": true, "review": null })
+            } else {
+                json!({ "finished": false, "review": shown })
+            };
+            (200, body.to_string())
+        });
+        let sync = clinician(&[&server.url]);
+        let ids = (uuid(PATIENT), uuid(DRAFT), uuid(OTHER));
+
+        let read = review(&sync, ids.0, ids.1, ids.2).await.unwrap();
+        assert_eq!(
+            (read.version, read.fields[0].state_words.as_str()),
+            (5, "Awaiting review")
+        );
+        let decision = Decision {
+            proposal_id: uuid(NOTE),
+            decision_key: uuid(ACCOUNT),
+            decision: "edited".to_owned(),
+            edited_value: Some("Cough, edited.".to_owned()),
+        };
+        assert!(!decide(&sync, ids, 5, &decision).await.unwrap().finished);
+        assert!(
+            finish(&sync, ids, "complete", 6, true)
+                .await
+                .unwrap()
+                .finished
+        );
+        assert!(
+            finish(&sync, ids, "reject-all", 6, false)
+                .await
+                .unwrap()
+                .finished
+        );
+        assert!(discard_review(&sync, ids).await.unwrap().finished);
+        assert!(
+            dismiss(&sync, ids, uuid(NOTE))
+                .await
+                .unwrap()
+                .review
+                .is_some()
+        );
+
+        let at = format!("/api/desktop/patients/{PATIENT}/notes/drafts/{DRAFT}/reviews/{OTHER}");
+        let expected = [
+            (format!("GET {at}"), None),
+            (
+                format!("POST {at}/decide"),
+                Some(
+                    json!({ "version": 5, "proposalId": NOTE, "decisionKey": ACCOUNT, "decision": "edited",
+                    "editedValue": "Cough, edited." }),
+                ),
+            ),
+            (
+                format!("POST {at}/complete"),
+                Some(json!({ "version": 6, "append": true })),
+            ),
+            (
+                format!("POST {at}/reject-all"),
+                Some(json!({ "version": 6, "append": false })),
+            ),
+            (format!("POST {at}/discard"), None),
+            (format!("POST {at}/proposals/{NOTE}/dismiss"), None),
+        ];
+        let requests = server.requests();
+        assert_eq!(requests.len(), expected.len());
+        for (request, (path, body)) in requests.iter().zip(expected) {
+            assert_eq!(request.0, path);
+            let sent: Option<Value> =
+                (!request.2.is_empty()).then(|| serde_json::from_str(&request.2).unwrap());
+            assert_eq!(sent, body, "{path}");
+        }
+
+        // Read-only off-site: the page's words, a field's refusal.
+        let refused = FakeServer::start(|_| {
+            (
+                400,
+                json!({ "errors": { "review": ["Finish this review at the clinic."] } })
+                    .to_string(),
+            )
+        });
+        assert_eq!(
+            decide(&clinician(&[&refused.url]), ids, 5, &decision)
+                .await
+                .unwrap_err(),
+            Failed::Refused {
+                words: "Finish this review at the clinic.".to_owned(),
+                fields: BTreeMap::from([(
+                    "review".to_owned(),
+                    vec!["Finish this review at the clinic.".to_owned()]
+                )]),
+            }
+        );
     }
 
     /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in

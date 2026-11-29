@@ -20,6 +20,7 @@ import { clinicTime } from '../patients/parts.js';
 import { call } from '../tauri.js';
 import { editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
+import { reviewScreen } from './review.js';
 
 // Opened with `{ note }` (openChartAction('notes', { note }), as the inbox opens a signed note), that note's screen at
 // once, its way back the Notes list as usual; otherwise the list.
@@ -177,7 +178,12 @@ async function newNote(nav, place, control) {
 }
 
 // The editor for a draft, its "Sign note…" and "Discard draft…" opening the draft's sign screen over it.
-const editor = (nav, draftId) => editorScreen(nav, draftId, { openSign: () => nav.open(draftScreen(draftId)), openDiscard: () => nav.open(draftScreen(draftId)), sectionsOf });
+const editor = (nav, draftId) => editorScreen(nav, draftId, {
+  openSign: () => nav.open(draftScreen(draftId)),
+  openDiscard: () => nav.open(draftScreen(draftId)),
+  openReview: (reviewId) => nav.open(reviewScreen(nav, draftId, reviewId, { sectionsOf })),
+  sectionsOf,
+});
 
 // A signed note, read-only, with its addenda and its visit summaries (the View page).
 export function noteScreen(noteId, { sensitive = false } = {}) {
