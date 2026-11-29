@@ -1,0 +1,355 @@
+using System.Data;
+using System.Globalization;
+using Ehr.Data;
+using Ehr.Data.Audit;
+using Ehr.Data.Patients;
+using Ehr.Domain.Accounts;
+using Ehr.Domain.Audit;
+using Ehr.Domain.Notes;
+using Ehr.Domain.Patients;
+using Ehr.Domain.Phi;
+using Ehr.Domain.Time;
+using Ehr.Web.Accounts;
+using Ehr.Web.Forwarding;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace Ehr.Web.Api.Desktop;
+
+// The desktop app's notes: what the web's note pages offer a clinician for one patient (Areas/Clinical/Pages/Patients/
+// Notes), so the desktop draws its own screens from the same rules, audit records and words. The JSON is in
+// DesktopNotesContract.cs. Every rule is a domain service's, the one the page calls: signing, addenda and sensitivity
+// (ClinicalNotes), discarding a draft with whatever dictation it has open (NoteReviews), visit summaries
+// (VisitSummaries). Nothing of it is kept on the desktop. A note is typed in the desktop's own draft editor, whose drafts
+// reach the server through the draft sync (DraftSyncApi.cs); these routes act on drafts the server already has.
+//
+// Every route is for one patient and asks the chart's gate first (ChartAccess.GateAsync), before reading or recording
+// anything: a chart not open to the clinician, or an ID that is nobody's, gets the patients API's 403 refusal
+// (DesktopPatientsApi.NotOpen). Under emergency access the chart is open, so the notes can be read, as the web chart lists
+// them and its note page shows them; every write needs the patient on the clinician's panel, as on the pages, and off it
+// gets a 403 Refusal in the page's words, recording nothing more.
+//
+// Notes, GET /api/desktop/patients/{id}/notes?sensitive=true|false: the chart's notes panel. The clinician's own drafts
+// (PhiReader.NoteDraftsAsync, for a patient on their panel) and the signed notes (PhiReader.SignedNotesAsync), recorded
+// as the web chart records that panel.
+//
+// Note, GET .../notes/{noteId}?sensitive=: the View page: the note, its addenda and visit summaries, sensitive addenda
+// and summaries of a note that isn't sensitive only when asked for, recorded as the page records them (the patient's
+// header and the note's read with the visit note's part, a view of sensitive items when one is shown).
+//
+// Draft, GET .../notes/drafts/{draftId}: the Confirm signature and Discard draft pages: the draft as last saved, at its
+// version, and what stands in the way of signing or discarding it, in their words. A draft already signed is a 409
+// Refusal naming no note; a draft that isn't the clinician's, or is gone, is a 404.
+//
+// Writes, each a page's post, in one transaction:
+// - POST .../notes/drafts/{draftId}/sign {version, confirmed, sensitive}: ClinicalNotes.SignAsync. Answers the note's ID.
+// - POST .../notes/drafts/{draftId}/discard: NoteReviews.DiscardDraftAsync, with the Discard page's reads first.
+// - POST .../notes/{noteId}/addenda {text, sensitive}: ClinicalNotes.AddAddendumAsync.
+// - POST .../notes/{noteId}/sensitivity {mark, reason, addendum?, summary?}: ClinicalNotes.ChangeSensitivityAsync.
+// - POST .../notes/{noteId}/summaries {talkedAbout, found, nextSteps, sensitive}: VisitSummaries.ReleaseAndNotifyAsync.
+// - POST .../notes/{noteId}/summaries/{summaryId}/withdraw {reason}: VisitSummaries.WithdrawAndNotifyAsync.
+// What to fix is a 400 ValidationProblem by field (text, reason, talkedAbout, found, nextSteps; confirmed for signing's
+// problems); every other refusal a Refusal with the page's status (403, 404, 409; 503 off the clinic's server) and words.
+// Once done, each change answers what the page then says (NoteChanged), signing the new note's ID.
+//
+// Reads are GETs in one repeatable-read snapshot, naming the copy (CopyOf); off-site, the cloud app answers them from its
+// copy and forwards the POSTs to the clinic's server, a 503 Refusal while it can't reach it (Forwarding/). Nothing is
+// cached. Under the patients group (DesktopPatientsApi), so a clinician's token only, refused to a build older than the
+// minimum.
+static class DesktopNotesApi
+{
+    public static RouteGroupBuilder MapDesktopNotes(this RouteGroupBuilder patients)
+    {
+        var notes = patients.MapGroup("/{id:guid}/notes");
+        notes.MapGet("", NotesAsync);
+        notes.MapGet("/{noteId:guid}", NoteAsync);
+        notes.MapGet("/drafts/{draftId:guid}", DraftAsync);
+        notes.MapPost("/drafts/{draftId:guid}/sign", SignAsync);
+        notes.MapPost("/drafts/{draftId:guid}/discard", DiscardAsync);
+        notes.MapPost("/{noteId:guid}/addenda", AddAddendumAsync);
+        notes.MapPost("/{noteId:guid}/sensitivity", ChangeSensitivityAsync);
+        notes.MapPost("/{noteId:guid}/summaries", ReleaseSummaryAsync);
+        notes.MapPost("/{noteId:guid}/summaries/{summaryId:guid}/withdraw", WithdrawSummaryAsync);
+        return notes;
+    }
+
+    static Task<IResult> NotesAsync(
+        Guid id, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        InSnapshotAsync(db, site, async copy =>
+        {
+            var gate = await access.GateAsync(id, cancellationToken);
+            if (!gate.Open)
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            var shown = sensitive == true;
+            var (signed, hidden) = await phi.SignedNotesAsync(id, shown, cancellationToken);
+            var drafts = gate.OnPanel ? await phi.NoteDraftsAsync(id, cancellationToken) : [];
+            return Results.Ok(new NotesAnswer(
+                [.. drafts.Select(d => new ListedDraft(d.Id, d.Version))],
+                [.. signed.Select(n => new ListedNote(n.Id, n.SignedAt, n.Sensitive, n.SummaryReleased))],
+                hidden, shown, gate.OnPanel, copy, clinic.Id));
+        }, cancellationToken);
+
+    // The View page's reads, in its order, recorded as it records them.
+    static Task<IResult> NoteAsync(
+        Guid id, Guid noteId, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, UserContext user, AuditSource site, ClinicTime clinic,
+        OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        InSnapshotAsync(db, site, async copy =>
+        {
+            var gate = await access.GateAsync(id, cancellationToken);
+            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.VisitNote, cancellationToken) is null)
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            if (await phi.NoteWithAddendaAsync(noteId, id, sensitive == true, cancellationToken) is not var (note, addenda, summaries))
+            {
+                return Refused(StatusCodes.Status404NotFound, NoteUnavailable);
+            }
+
+            var sourcesSensitive = note.Sensitive || addenda.SensitiveHidden > 0 || addenda.Shown.Any(a => a.Sensitive);
+            var reviews = (await phi.AiReviewsAsync(note.DraftId, AuditParts.VisitNote, cancellationToken))
+                .Where(r => r.State == AiReviewStates.Completed).Select(r => r.Id).ToList();
+            var waiting = await phi.WaitingChartProposalsAsync(reviews, AuditParts.VisitNote, cancellationToken);
+            var signer = await db.StaffUsers.Where(u => u.Id == note.SignerId).Select(u => u.DisplayName).SingleAsync(cancellationToken);
+            // Who marked what sensitive after signing, by name, as the page names them.
+            var markerIds = addenda.Shown.Where(a => a.SensitiveReason is not null).Select(a => a.SensitiveMarkedBy)
+                .Concat(summaries.Shown.Where(s => s.SensitiveReason is not null).Select(s => s.SensitiveMarkedBy))
+                .Append(note.SensitiveReason is null ? null : note.SensitiveMarkedBy).OfType<Guid>().Distinct().ToList();
+            var markers = markerIds.Count == 0
+                ? []
+                : await db.StaffUsers.Where(u => markerIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, cancellationToken);
+            string Change(bool isSensitive, Guid? markedBy) =>
+                !isSensitive ? "Unmarked as sensitive" : markedBy is { } who && markers.TryGetValue(who, out var name) ? $"Marked sensitive by {name}" : "Marked sensitive";
+            SensitivityChange? Changed(string? reason, DateTimeOffset? at, Func<string> words) =>
+                reason is null || at is null ? null : new SensitivityChange(words(), at.Value, reason);
+
+            var me = user.UserId ?? Guid.Empty;
+            return Results.Ok(new NoteAnswer(
+                new SignedNote(
+                    note.Id, note.DraftId, note.SignedAt, signer, note.Sensitive, Sections(NoteSections.Of(note)),
+                    Changed(note.SensitiveReason, note.SensitiveChangedAt, () => Change(note.Sensitive, note.SensitiveMarkedBy)),
+                    ClinicalNotes.MayUnmark(me, note.SensitiveMarkedBy, note), me == note.SignerId),
+                new NoteAddendaAnswer(
+                    [.. addenda.Shown.Select(a => new NoteAddendumEntry(
+                        a.Id, a.Text, a.SignedAt, a.AuthorName, a.ByNoteAuthor, a.Sensitive, a.SensitiveInherited,
+                        Changed(a.SensitiveReason, a.SensitiveChangedAt, () => a.SensitiveInherited ? "Sensitive with the note" : Change(a.Sensitive, a.SensitiveMarkedBy)),
+                        ClinicalNotes.MayUnmark(me, a.SensitiveMarkedBy ?? a.AuthorId, note), !(a.Sensitive && note.Sensitive)))],
+                    addenda.SensitiveHidden, addenda.SensitiveShown),
+                new NoteSummariesAnswer(
+                    [.. summaries.Shown.Select(s => new NoteSummaryEntry(
+                        s.Id, s.TalkedAbout, s.Found, s.NextSteps, s.ReleasedBy, s.ReleasedAt, s.Sensitive, s.SensitiveInherited,
+                        Changed(s.SensitiveReason, s.SensitiveChangedAt, () => s.SensitiveInherited ? "Sensitive with the note" : Change(s.Sensitive, s.SensitiveMarkedBy)),
+                        s.WithdrawnAt, s.WithdrawnBy, s.WithdrawnReason, ClinicalNotes.MayUnmark(me, s.SensitiveMarkedBy ?? s.ReleasedById, note),
+                        !(s.Sensitive && sourcesSensitive)))],
+                    summaries.SensitiveHidden, summaries.SensitiveShown, summaries.HasStanding),
+                sourcesSensitive, gate.OnPanel, onPrem.IsReachable, waiting.Count, copy, clinic.Id));
+        }, cancellationToken);
+
+    // The Confirm signature and Discard draft pages' reads.
+    static Task<IResult> DraftAsync(
+        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, NoteReviews reviews, AuditSource site,
+        ClinicTime clinic, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        InSnapshotAsync(db, site, async copy =>
+        {
+            var gate = await access.GateAsync(id, cancellationToken);
+            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            if (await phi.ReadDraftAsync(draftId, id, cancellationToken, tracking: false) is not { } draft)
+            {
+                return Refused(StatusCodes.Status404NotFound, NoteResult.Missing.Errors);
+            }
+
+            if (await phi.SignedDraftAsync(draftId, id, cancellationToken) is not null)
+            {
+                return Refused(StatusCodes.Status409Conflict, AlreadySigned);
+            }
+
+            return Results.Ok(new DraftAnswer(
+                draft.Id, draft.Version, Sections(NoteSections.AsSaved(draft)), await notes.SigningProblemsAsync(draft, cancellationToken),
+                await reviews.DraftDiscardProblemsAsync(draftId, cancellationToken), await reviews.HasOpenDictationAsync(draftId, cancellationToken),
+                onPrem.IsReachable, copy, clinic.Id));
+        }, cancellationToken);
+
+    // The Confirm page's post: SignAsync alone, as the page's post calls it.
+    static Task<IResult> SignAsync(
+        Guid id, Guid draftId, SignDraftRequest request, EhrDbContext db, ChartAccess access, ClinicalNotes notes, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(db, async () =>
+        {
+            if (await access.GateAsync(id, cancellationToken) is not { Open: true })
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            var result = await notes.SignAsync(id, draftId, request.Version, request.Confirmed, cancellationToken, request.Sensitive);
+            return result.Note is { } note ? Results.Ok(new DraftSigned(note.Id)) : Answer(result.Status, result.Errors, "confirmed");
+        }, cancellationToken);
+
+    // The Discard page's post: its reads, as the page makes them before its button does anything, then the discard.
+    static Task<IResult> DiscardAsync(
+        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, NoteReviews reviews, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(db, async () =>
+        {
+            if (await access.GateAsync(id, cancellationToken) is not { Open: true } || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            if (await phi.ReadDraftAsync(draftId, id, cancellationToken, tracking: false) is null)
+            {
+                return Refused(StatusCodes.Status404NotFound, NoteResult.Missing.Errors);
+            }
+
+            if (await phi.SignedDraftAsync(draftId, id, cancellationToken) is not null)
+            {
+                return Refused(StatusCodes.Status409Conflict, AlreadySigned);
+            }
+
+            await reviews.DraftDiscardProblemsAsync(draftId, cancellationToken);
+            await reviews.HasOpenDictationAsync(draftId, cancellationToken);
+            var result = await reviews.DiscardDraftAsync(id, draftId, cancellationToken);
+            return result.Status == StatusCodes.Status200OK ? Results.Ok(new NoteChanged("Draft discarded.", false)) : Answer(result.Status, result.Errors, "draft");
+        }, cancellationToken);
+
+    static Task<IResult> AddAddendumAsync(
+        Guid id, Guid noteId, AddendumRequest request, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        OnNoteAsync(id, noteId, ClinicalNotes.AddendumOffPanel, db, phi, access, onPrem, async note =>
+        {
+            var result = await notes.AddAddendumAsync(id, noteId, request.Text, request.Sensitive, cancellationToken);
+            return result.Status == StatusCodes.Status200OK
+                ? Results.Ok(new NoteChanged("Addendum signed.", request.Sensitive && !note.Sensitive))
+                : Answer(result.Status, result.Errors, "text");
+        }, cancellationToken);
+
+    static Task<IResult> ChangeSensitivityAsync(
+        Guid id, Guid noteId, SensitivityRequest request, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        OnNoteAsync(id, noteId, ClinicalNotes.SensitivityOffPanel, db, phi, access, onPrem, async note =>
+        {
+            if (request.Mark is not { } mark)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["mark"] = ["Say whether to mark or unmark it."] });
+            }
+
+            if (await notes.SensitivityTargetAsync(note, request.Addendum, request.Summary, cancellationToken) is not { } target)
+            {
+                return Refused(StatusCodes.Status404NotFound, NoteUnavailable);
+            }
+
+            var result = await notes.ChangeSensitivityAsync(target, mark, request.Reason, cancellationToken);
+            return result.Status == StatusCodes.Status200OK
+                ? Results.Ok(new NoteChanged(mark ? "Marked sensitive." : "Unmarked as sensitive.", mark && (request.Addendum ?? request.Summary) is not null))
+                : Answer(result.Status, result.Errors, "reason");
+        }, cancellationToken);
+
+    static Task<IResult> ReleaseSummaryAsync(
+        Guid id, Guid noteId, SummaryRequest request, EhrDbContext db, PhiReader phi, ChartAccess access, VisitSummaries summaries,
+        IOptions<SiteAddresses> addresses, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        OnNoteAsync(id, noteId, VisitSummaries.ReleaseOffPanel, db, phi, access, onPrem, async note =>
+        {
+            var sourcesSensitive = await phi.NoteSourcesSensitiveAsync(note, cancellationToken);
+            var result = await summaries.ReleaseAndNotifyAsync(
+                note, request.TalkedAbout, request.Found, request.NextSteps, request.Sensitive, PortalSummaries(addresses), cancellationToken);
+            if (result.Status == StatusCodes.Status200OK)
+            {
+                return Results.Ok(new NoteChanged("Released.", request.Sensitive && !sourcesSensitive));
+            }
+
+            if (result.Status != StatusCodes.Status422UnprocessableEntity)
+            {
+                return Refused(result.Status, result.Errors);
+            }
+
+            // Each error under the part it is about, as the page marks those parts; one about none of them under "summary".
+            return Results.ValidationProblem(result.Errors
+                .Select((error, at) => (Field: at < result.ErrorParts.Count && result.ErrorParts[at] is { } part ? SummaryFields[part] : "summary", error))
+                .GroupBy(e => e.Field).ToDictionary(g => g.Key, g => g.Select(e => e.error).ToArray()));
+        }, cancellationToken);
+
+    static Task<IResult> WithdrawSummaryAsync(
+        Guid id, Guid noteId, Guid summaryId, WithdrawSummaryRequest request, EhrDbContext db, PhiReader phi, ChartAccess access, VisitSummaries summaries,
+        IOptions<SiteAddresses> addresses, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        OnNoteAsync(id, noteId, VisitSummaries.WithdrawOffPanel, db, phi, access, onPrem, async note =>
+        {
+            if (await phi.NoteSummaryAsync(note, summaryId, cancellationToken) is not { } summary)
+            {
+                return Refused(StatusCodes.Status404NotFound, NoteUnavailable);
+            }
+
+            var result = await summaries.WithdrawAndNotifyAsync(id, summary, request.Reason, PortalSummaries(addresses), cancellationToken);
+            return result.Status == StatusCodes.Status200OK ? Results.Ok(new NoteChanged("Withdrawn.", false)) : Answer(result.Status, result.Errors, "reason");
+        }, cancellationToken);
+
+    // A post about a signed note, as the note's pages load it first: the chart's gate, the patient's header with the
+    // visit note's part, the panel (off it, the page's words and nothing more read), and the note, read without showing
+    // it (a sensitive one's view isn't recorded: nothing of its text is shown). Then the change, in one transaction.
+    static Task<IResult> OnNoteAsync(
+        Guid id, Guid noteId, string offPanel, EhrDbContext db, PhiReader phi, ChartAccess access, OnPremStatus onPrem, Func<ClinicalNote, Task<IResult>> change,
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(db, async () =>
+        {
+            var gate = await access.GateAsync(id, cancellationToken);
+            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.VisitNote, cancellationToken) is null)
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            if (!gate.OnPanel)
+            {
+                return Refused(StatusCodes.Status403Forbidden, [offPanel]);
+            }
+
+            return await phi.NoteAsync(noteId, id, cancellationToken, shown: false) is { } note
+                ? await change(note)
+                : Refused(StatusCodes.Status404NotFound, NoteUnavailable);
+        }, cancellationToken);
+
+    static readonly string[] SummaryFields = ["talkedAbout", "found", "nextSteps"];
+
+    static readonly string[] NoteUnavailable = ["This note is unavailable."];
+
+    static readonly string[] AlreadySigned = ["This note is signed."];
+
+    // The configured portal's list of summaries, never built from this request (step 6c), as the Summary page links it.
+    static string PortalSummaries(IOptions<SiteAddresses> addresses) => Links.Build(addresses.Value.PortalBaseUrl, "/portal/summaries");
+
+    static IReadOnlyList<NoteSectionText> Sections(IReadOnlyList<NoteSection> sections) => [.. sections.Select(s => new NoteSectionText(s.Title, s.Text))];
+
+    // A domain result that isn't done: what to fix (422) under the field it is about, as a 400 ValidationProblem; any
+    // other refusal as a Refusal with its status and words.
+    static IResult Answer(int status, IReadOnlyList<string> errors, string field) =>
+        status == StatusCodes.Status422UnprocessableEntity
+            ? Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [.. errors] })
+            : Refused(status, errors);
+
+    static IResult Refused(int status, IReadOnlyList<string> errors) => Results.Json(new Refusal(string.Join(" ", errors)), statusCode: status);
+
+    // One transaction for a write, committed when the handler returns, as a page's post is (DatabaseTransactionFilter).
+    // Rolled back, by disposal, when the handler throws.
+    static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var result = await write();
+        await transaction.CommitAsync(CancellationToken.None);
+        return result;
+    }
+
+    // One snapshot for the watermark and the reads, as the patients API reads (DesktopPatientsApi.InSnapshotAsync).
+    static async Task<IResult> InSnapshotAsync(EhrDbContext db, AuditSource site, Func<CopyOf, Task<IResult>> read, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        var watermark = await ChangeLog.WatermarkAsync(db, cancellationToken);
+        var result = await read(new CopyOf(site.Name, watermark.ToString(CultureInfo.InvariantCulture)));
+        await transaction.CommitAsync(CancellationToken.None);
+        return result;
+    }
+}

@@ -12,6 +12,12 @@ namespace Ehr.Domain.Notes;
 // audited by the database. The insert trigger locks the source draft and validates the exact signed snapshot.
 public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext user, AuditRecorder audit, NoteWriteAuthority authority)
 {
+    // What an addendum, or marking or unmarking, says for a patient off the clinician's panel: here, on the note's page,
+    // and in the desktop's notes API.
+    public const string AddendumOffPanel = "To sign an addendum, add this patient to My patients.";
+
+    public const string SensitivityOffPanel = "To change this, add this patient to My patients.";
+
     public async Task<ClinicalDraft?> CreateAsync(Guid patient, CancellationToken cancel)
     {
         if (!authority.IsPrimaryHost)
@@ -253,6 +259,43 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
         return new(200, [], Note: note);
     }
 
+    // What marking or unmarking would act on (step 10b; a visit summary, step 13a): the note itself, one of its addenda,
+    // or one of its visit summaries, whether it is sensitive now, and whether the signed-in clinician may unmark it: they
+    // made it sensitive (an addendum's or summary's author when nobody marked it after), or they signed the note. The
+    // Sensitivity page and the desktop's notes API both ask here. The caller has read the note as this patient's; an
+    // addendum's or summary's read is recorded as PhiReader records it. Null when the addendum or summary isn't the note's.
+    public async Task<SensitivityTarget?> SensitivityTargetAsync(ClinicalNote note, Guid? addendum, Guid? summary, CancellationToken cancel)
+    {
+        var me = user.UserId ?? Guid.Empty;
+        if (addendum is { } addendumId)
+        {
+            return await phi.AddendumAsync(note, addendumId, cancel) is { } entry
+                ? new SensitivityTarget(note, entry, null, entry.Sensitive, MayUnmark(me, entry.SensitiveMarkedBy ?? entry.AuthorId, note), note.Sensitive, false)
+                : null;
+        }
+
+        if (summary is { } summaryId)
+        {
+            return await phi.NoteSummaryAsync(note, summaryId, cancel) is { } entry
+                ? new SensitivityTarget(note, null, entry, entry.Sensitive, MayUnmark(me, entry.SensitiveMarkedBy ?? entry.ReleasedById, note),
+                    await phi.NoteSourcesSensitiveAsync(note, cancel), false)
+                : null;
+        }
+
+        return new SensitivityTarget(note, null, null, note.Sensitive, MayUnmark(me, note.SensitiveMarkedBy, note), note.Sensitive, me == note.SignerId);
+    }
+
+    // Who may unmark something sensitive: the person who made it so, or the note's signer. The database decides it again
+    // on the row (db/policies/30-rls.sql); this is what the screens say before anything is posted.
+    public static bool MayUnmark(Guid me, Guid? madeSensitiveBy, ClinicalNote note) => me == madeSensitiveBy || me == note.SignerId;
+
+    // Marks or unmarks what the target names, as the form offered when it was shown (`mark`), and not "the other of
+    // whatever it is now": a form sent twice, or after someone else changed it, would otherwise undo it.
+    public async Task<SensitivityResult> ChangeSensitivityAsync(SensitivityTarget target, bool mark, string? reason, CancellationToken cancel) =>
+        mark == target.Sensitive
+            ? new SensitivityResult(409, [mark ? "Already marked sensitive." : "Already unmarked."])
+            : await SetSensitivityAsync(target.Note.PatientId, target.Note.Id, target.Addendum?.Id, mark, reason, cancel, target.Summary?.Id);
+
     // Marks a signed note, or one of its addenda, sensitive after signing, or unmarks it, with a reason (step 10b); or one
     // of its visit summaries (step 13a), under the addenda's rules. The text never changes. The database decides who may
     // (a clinician with the patient on their panel marks; only the person who made it sensitive, or the note's signer,
@@ -279,7 +322,7 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
 
         if (!await phi.IsAssignedAsync(patient, cancel))
         {
-            return new(403, ["To change this, add this patient to My patients."]);
+            return new(403, [SensitivityOffPanel]);
         }
 
         // Only the two columns the apps may update; the row is found by its ID, under row-level security.
@@ -358,7 +401,7 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
 
         if (!await phi.IsAssignedAsync(patient, cancel))
         {
-            return new(403, ["To sign an addendum, add this patient to My patients."]);
+            return new(403, [AddendumOffPanel]);
         }
 
         object addendum = new NoteAddendum { Id = Guid.CreateVersion7(), NoteId = note, PatientId = patient, AuthorId = user.UserId ?? Guid.Empty, Text = text, Sensitive = sensitive };
@@ -379,7 +422,7 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
         {
             await transaction.RollbackToSavepointAsync(savepoint, cancel);
             return refusal.SqlState == PostgresErrorCodes.InsufficientPrivilege
-                ? new(403, ["To sign an addendum, add this patient to My patients."])
+                ? new(403, [AddendumOffPanel])
                 : new(404, ["This note is unavailable."]);
         }
         finally
@@ -387,6 +430,16 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
             db.Entry(addendum).State = EntityState.Detached;
         }
     }
+}
+
+// What marking or unmarking acts on (ClinicalNotes.SensitivityTargetAsync): the note, or one of its addenda or visit
+// summaries; whether it is sensitive now; whether the signed-in clinician may unmark it; whether the note (for an
+// addendum) or the note or an addendum (for a summary) is sensitive; and whether they signed the note, for the note itself.
+public sealed record SensitivityTarget(
+    ClinicalNote Note, AddendumEntry? Addendum, VisitSummaryEntry? Summary, bool Sensitive, bool MayUnmark, bool SourcesSensitive, bool IsSigner)
+{
+    // An addendum can't be unmarked while its note is sensitive, nor a summary while the note or an addendum is.
+    public bool HeldByNote => (Addendum is not null && Note.Sensitive) || (Summary is not null && SourcesSensitive);
 }
 
 // What became of marking or unmarking: 200 done; 422 with what to fix; 403 not allowed (off the panel, or not the
