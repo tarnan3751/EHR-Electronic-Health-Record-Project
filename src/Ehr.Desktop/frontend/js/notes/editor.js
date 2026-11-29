@@ -476,7 +476,9 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview }) {
     control.disabled = false;
     status.textContent = 'Dictating. Stops at 3 minutes.';
   });
-  return el('div', {}, el('div', { className: 'sc-actions' }, control), status, place);
+  // Listening to a visit stays in the web app, at the clinic (its consent and who each voice is): said in words here.
+  const listening = el('p', { className: 'sc-field__hint', textContent: 'To listen to the visit, use the web app at the clinic.' });
+  return el('div', {}, el('div', { className: 'sc-actions' }, control), status, listening, place);
 }
 
 // `then()` once the window is unlocked, unless `gone()` says the editor has closed meanwhile.
