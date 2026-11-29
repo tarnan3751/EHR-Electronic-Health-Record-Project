@@ -82,7 +82,8 @@ public class DesktopEndpointTests
 
         foreach (var expected in new[]
         {
-            "/api/desktop/patients/{id:guid}/chart", "/api/desktop/offline-panel", "/api/desktop/drafts/pull", "/api/sync/quick-texts/", "/api/desktop/admin/staff",
+            "/api/desktop/patients/{id:guid}/chart", "/api/desktop/patients/{id:guid}/emergency-access", "/api/desktop/patients/{id:guid}/assign",
+            "/api/desktop/patients/{id:guid}/unassign", "/api/desktop/offline-panel", "/api/desktop/drafts/pull", "/api/sync/quick-texts/", "/api/desktop/admin/staff",
         })
         {
             Assert.Contains(routes, route => route.RoutePattern.RawText == expected);

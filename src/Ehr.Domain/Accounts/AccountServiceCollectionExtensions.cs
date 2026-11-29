@@ -115,6 +115,7 @@ public static class AccountServiceCollectionExtensions
         services.AddScoped<PatientEnrollments>();
         services.AddScoped<PatientAssignments>();
         services.AddScoped<BreakGlass>();
+        services.AddScoped<ChartAccess>();
         return services;
     }
 

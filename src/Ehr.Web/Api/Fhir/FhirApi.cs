@@ -96,7 +96,7 @@ public static class FhirApi
 
     // GET /fhir/{type}?...: a searchset Bundle.
     static async Task<IResult> SearchAsync(
-        string type, HttpContext context, PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, IOptions<SiteAddresses> addresses)
+        string type, HttpContext context, PhiReader phi, ChartAccess access, IOptions<SiteAddresses> addresses)
     {
         var cancel = context.RequestAborted;
         var query = context.Request.Query;
@@ -137,7 +137,7 @@ public static class FhirApi
             // same, so the search can't tell anyone whether a patient off their panel exists. Neither read anything about
             // a patient, so neither is recorded.
             search.Parameter("identifier", identifier);
-            if (mrn is null || await phi.PatientIdByMrnAsync(mrn, cancel) is not { } found || !await MayReadAsync(found, assignments, breakGlass, cancel))
+            if (mrn is null || await phi.PatientIdByMrnAsync(mrn, cancel) is not { } found || !await MayReadAsync(found, access, cancel))
             {
                 return search.Answer([], 0);
             }
@@ -185,7 +185,7 @@ public static class FhirApi
             search.Parameter(ShowSensitive, "true");
         }
 
-        if (!await MayReadAsync(patientId, assignments, breakGlass, cancel))
+        if (!await MayReadAsync(patientId, access, cancel))
         {
             return Refusal(StatusCodes.Status403Forbidden, "forbidden", OffPanel);
         }
@@ -216,7 +216,7 @@ public static class FhirApi
     // GET /fhir/{type}/{id}: the resource. The gate needs the patient: for anything but a patient, the reader says whose
     // entry it is, and nothing else, first.
     static async Task<IResult> ReadAsync(
-        string type, string id, HttpContext context, PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass)
+        string type, string id, HttpContext context, PhiReader phi, ChartAccess access)
     {
         var cancel = context.RequestAborted;
         if (!Types.TryGetValue(type, out var served))
@@ -246,7 +246,7 @@ public static class FhirApi
             return Refusal(StatusCodes.Status404NotFound);
         }
 
-        if (!await MayReadAsync(patient, assignments, breakGlass, cancel))
+        if (!await MayReadAsync(patient, access, cancel))
         {
             return Refusal(StatusCodes.Status403Forbidden, "forbidden", OffPanel);
         }
@@ -263,9 +263,10 @@ public static class FhirApi
         return resource is null ? Refusal(StatusCodes.Status404NotFound) : Answer(StatusCodes.Status200OK, resource);
     }
 
-    // The chart's gate (Patients/Chart.cshtml.cs): the patient on the clinician's panel, or emergency access in force.
-    static async Task<bool> MayReadAsync(Guid patient, PatientAssignments assignments, BreakGlass breakGlass, CancellationToken cancellationToken) =>
-        await assignments.IsOnPanelAsync(patient, cancellationToken) || await breakGlass.ActiveUntilAsync(patient, cancellationToken) is not null;
+    // The chart's gate (ChartAccess, as Patients/Chart.cshtml.cs): the patient on the clinician's panel, or emergency
+    // access in force.
+    static async Task<bool> MayReadAsync(Guid patient, ChartAccess access, CancellationToken cancellationToken) =>
+        (await access.GateAsync(patient, cancellationToken)).Open;
 
     // FHIR JSON or nothing: a GET whose Accept header doesn't take application/fhir+json gets 406, before anything is
     // read. Any other method is 405 first, whatever it accepts (the catch-all route answers it). _format, when given,

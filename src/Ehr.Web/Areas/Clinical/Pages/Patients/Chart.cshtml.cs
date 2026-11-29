@@ -11,8 +11,10 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients;
 // off the clinician's panel first asks for a reason (Reason, BreakGlass); then the read goes through the PHI reader,
 // which records it as one read of the patient, and a patient this clinician may not see is not found, which gives
 // nothing away. From here a clinician puts the patient on their panel or takes them off it, and issues the patient a
-// portal enrollment code. The search the clinician came from travels along (SearchQuery), for the way back to it.
-public class ChartModel(PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, PatientEnrollments enrollments, Ehr.Domain.Notes.ClinicalNotes notes, ChartLists lists) : PageModel
+// portal enrollment code. Who may open the chart, and add or remove the patient from it, is ChartAccess's rule, which
+// the desktop's patients API follows too. The search the clinician came from travels along (SearchQuery), for the way
+// back to it.
+public class ChartModel(PhiReader phi, PatientAssignments assignments, ChartAccess access, PatientEnrollments enrollments, Ehr.Domain.Notes.ClinicalNotes notes, ChartLists lists) : PageModel
 {
     // How many of the latest visits the chart lists.
     public const int RecentVisits = 5;
@@ -167,7 +169,7 @@ public class ChartModel(PhiReader phi, PatientAssignments assignments, BreakGlas
             return refused;
         }
 
-        await assignments.AssignAsync(id, HttpContext.RequestAborted);
+        await access.AssignAsync(id, HttpContext.RequestAborted);
         return RedirectToPage(Search.ChartRouteValues(id));
     }
 
@@ -178,7 +180,7 @@ public class ChartModel(PhiReader phi, PatientAssignments assignments, BreakGlas
             return refused;
         }
 
-        await assignments.EndAsync(id, HttpContext.RequestAborted);
+        await access.UnassignAsync(id, HttpContext.RequestAborted);
         return RedirectToPage(Search.ChartRouteValues(id));
     }
 
@@ -199,14 +201,11 @@ public class ChartModel(PhiReader phi, PatientAssignments assignments, BreakGlas
     async Task<IActionResult?> LoadAsync(Guid id)
     {
         Response.Headers.CacheControl = "no-store";
-        OnPanel = await assignments.IsOnPanelAsync(id, HttpContext.RequestAborted);
-        if (!OnPanel)
+        var gate = await access.GateAsync(id, HttpContext.RequestAborted);
+        (OnPanel, EmergencyUntil) = (gate.OnPanel, gate.EmergencyUntil);
+        if (!gate.Open)
         {
-            EmergencyUntil = await breakGlass.ActiveUntilAsync(id, HttpContext.RequestAborted);
-            if (EmergencyUntil is null)
-            {
-                return RedirectToPage("Reason", Search.ChartRouteValues(id));
-            }
+            return RedirectToPage("Reason", Search.ChartRouteValues(id));
         }
 
         (string, Guid)? saved = Saved is { } entry && SavedList is not null && Lists.EntryModel.Lists.TryGetValue(SavedList, out var list)
