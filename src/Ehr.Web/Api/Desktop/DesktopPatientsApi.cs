@@ -99,6 +99,8 @@ static class DesktopPatientsApi
         patients.MapPost("/{id:guid}/assign", AssignAsync);
         patients.MapPost("/{id:guid}/unassign", UnassignAsync);
         patients.MapDesktopNotes();
+        // Pre-visit forms, proxies and the portal enrollment code (DesktopChartAccessApi).
+        patients.MapDesktopChartAccess();
         patients.MapDesktopMessages();
         // Vital signs and the chart's lists (DesktopChartEditingApi.cs).
         patients.MapDesktopChartEditing();

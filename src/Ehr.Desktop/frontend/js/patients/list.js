@@ -26,12 +26,14 @@ let generation = 0;
 export const isSearching = () => searching;
 
 // "Born" and the rest of a row, as _PatientTable lists it. In a search, a patient on the panel is marked "Yours" and
-// opens here; one off it is "Restricted", and opens only in the web app, where emergency access is started.
+// opens here; one off it is "Restricted", and opens here under emergency access ("Break the glass", the Reason screen
+// first unless an access of the clinician's is in force), or in the web app.
 function table(patients, markPanel) {
   const row = (patient) => {
     const name = patient.onPanel
       ? [link(patient), ...(markPanel ? [' ', el('span', { className: 'sc-tag', textContent: 'Yours' })] : [])]
       : [patient.name, ' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Restricted' }), ' ',
+        button('Break the glass', () => showChart(patient), 'sc-btn sc-btn--compact'), ' ',
         button('Open in browser', () => call('open_patient_in_browser', { patient: patient.id }), 'sc-btn sc-btn--compact')];
     return el('tr', {},
       el('td', { className: 'sc-table__fit' }, ...name),

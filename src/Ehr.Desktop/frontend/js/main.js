@@ -4,7 +4,8 @@
 // when (lock.js). After the remote wipe, it shows only that everything here was deleted.
 //
 // Imports go one way: a module imports only modules after it in this list, so there are no cycles.
-//   main.js, sign-in.js, lock.js, status.js, views.js,
+//   main.js, sign-in.js, lock.js, status.js, views.js, chart-access/index.js, chart-access/forms.js,
+//   chart-access/proxies.js, chart-access/enrollment.js, chart-access/common.js,
 //   orders/view.js, orders/refill.js, orders/form.js, orders/discontinue.js, orders/results.js, orders/common.js,
 //   inbox/view.js, inbox/messages.js,
 //   notes/notes.js, notes/editor.js, notes/review.js, notes/transcript.js, notes/forms.js,
@@ -25,6 +26,8 @@ import { renderSignIn } from './sign-in.js';
 import { applyLock, applyLockAndRedraw, setServerAnswered, showDeleted } from './lock.js';
 import { renderAccount, renderStatus, renderUpdate, renderVersion } from './status.js';
 import { holdLock } from './charts/recording.js';
+// The chart's "Patient portal" actions, registered as the module loads (chart-access/index.js).
+import './chart-access/index.js';
 // The chart's orders, results and refill requests, registered as its actions when this loads.
 import './orders/view.js';
 import { locked, setRefresh } from './state.js';

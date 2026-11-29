@@ -7,7 +7,8 @@
 //   registerChartAction({ id, label, open, panel })
 //     id      a name of its own, for openChartAction
 //     label   the button's words, the web chart's for the same thing
-//     open    (patient, screen, params) => …, called when the button is pressed: `patient` is { id, name, mrn };
+//     open    (patient, screen, params) => …, called when the button is pressed: `patient` is { id, name, mrn, onPanel },
+//             onPanel false for a chart open only under emergency access;
 //             `params` is what openChartAction passed, or undefined
 //     panel   optional: the chart panel the button belongs to (allergies, medications, diagnoses, vitals, notes or
 //             visits); without one it goes in the row under the banner
@@ -100,7 +101,7 @@ async function open(action, params) {
       if (refresh) await host.refresh();
     },
   };
-  action.open({ id: patient.id, name: patient.name, mrn: patient.mrn }, screen, params);
+  action.open({ id: patient.id, name: patient.name, mrn: patient.mrn, onPanel: patient.onPanel !== false }, screen, params);
 }
 
 // Closes whatever screen an action opened and empties it: the chart is shown again (chart.js calls this when the chart

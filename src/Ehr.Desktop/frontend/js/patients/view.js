@@ -10,7 +10,7 @@
 
 import { byId } from '../dom.js';
 import { mayCloseChartAction } from './actions.js';
-import { clearChart, closeChart, drawChart, openChart } from './chart.js';
+import { clearChart, closeChart, drawChart, openChart, setPanelRefresh } from './chart.js';
 import { clearList, drawPanel, isSearching, refreshPanel } from './list.js';
 import { setScreens, setSigningOut, signingOut } from './parts.js';
 
@@ -33,6 +33,8 @@ function showChart(patient) {
 }
 
 setScreens({ list: showList, chart: showChart });
+// After "Add to my patients" or "Remove from my patients", My patients is asked of the server again.
+setPanelRefresh(refreshPanel);
 byId('patient-back').addEventListener('click', async (event) => {
   event.preventDefault();
   // A screen over the chart may keep it (patients/actions.js), as the notes editor does while its text isn't saved.
