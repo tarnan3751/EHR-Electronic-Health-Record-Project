@@ -10,6 +10,7 @@ using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
 using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
+using Ehr.Web.Areas.Clinical.Pages.Patients.Notes;
 using Ehr.Web.Forwarding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -185,7 +186,7 @@ static class DesktopNotesApi
     static Task<IResult> SignAsync(
         Guid id, Guid draftId, SignDraftRequest request, EhrDbContext db, ChartAccess access, ClinicalNotes notes, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InTransactionAsync(db, async () =>
+        InTransactionAsync(db, async () =>
         {
             if (await access.GateAsync(id, cancellationToken) is not { Open: true })
             {
@@ -200,7 +201,7 @@ static class DesktopNotesApi
     static Task<IResult> DiscardAsync(
         Guid id, Guid draftId, DiscardDraftRequest request, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, NoteReviews reviews,
         NoteWriteAuthority authority, OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InTransactionAsync(db, async () =>
+        InTransactionAsync(db, async () =>
         {
             if (await access.GateAsync(id, cancellationToken) is not { Open: true } || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
             {
@@ -241,14 +242,15 @@ static class DesktopNotesApi
         CancellationToken cancellationToken) =>
         OnNoteAsync(id, noteId, ClinicalNotes.SensitivityOffPanel, db, phi, access, onPrem, async note =>
         {
-            if (request.Mark is not { } mark)
-            {
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["mark"] = ["Say whether to mark or unmark it."] });
-            }
-
+            // What it is first, as the page loads it (recording what that records), then what the form offered.
             if (await notes.SensitivityTargetAsync(note, request.Addendum, request.Summary, cancellationToken) is not { } target)
             {
                 return Refused(StatusCodes.Status404NotFound, NoteUnavailable);
+            }
+
+            if (request.Mark is not { } mark)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["mark"] = ["Say whether to mark or unmark it."] });
             }
 
             var result = await notes.ChangeSensitivityAsync(target, mark, request.Reason, cancellationToken);
@@ -301,7 +303,7 @@ static class DesktopNotesApi
     static Task<IResult> OnNoteAsync(
         Guid id, Guid noteId, string offPanel, EhrDbContext db, PhiReader phi, ChartAccess access, OnPremStatus onPrem, Func<ClinicalNote, Task<IResult>> change,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InTransactionAsync(db, async () =>
+        InTransactionAsync(db, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.HeaderAsync(id, AuditParts.VisitNote, cancellationToken) is null)
@@ -318,6 +320,22 @@ static class DesktopNotesApi
                 ? await change(note)
                 : Refused(StatusCodes.Status404NotFound, NoteUnavailable);
         }, cancellationToken);
+
+    // One transaction for a write, as the patients API's (DesktopPatientsApi.InTransactionAsync). A write the database
+    // refused because the draft changed or was signed at the same moment is the pages' 409, in their words
+    // (NoteWriteExceptionFilter, which covers only the pages): the transaction is rolled back before it is answered.
+    static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await DesktopPatientsApi.InTransactionAsync(db, write, cancellationToken);
+        }
+        catch (Exception e) when (NoteWriteExceptionFilter.IsWriteConflict(e))
+        {
+            db.ChangeTracker.Clear();
+            return Refused(StatusCodes.Status409Conflict, [NoteWriteExceptionFilter.Message]);
+        }
+    }
 
     static readonly string[] SummaryFields = ["talkedAbout", "found", "nextSteps"];
 

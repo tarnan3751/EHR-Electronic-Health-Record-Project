@@ -18,20 +18,28 @@ public sealed class NoteWriteExceptionFilter : IExceptionFilter
             return;
         }
 
-        if (context.Exception is not DbUpdateConcurrencyException
-            && context.Exception is not DbUpdateException
-            {
-                InnerException: PostgresException
-                { SqlState: PostgresErrorCodes.CheckViolation or PostgresErrorCodes.UniqueViolation }
-            })
+        if (!IsWriteConflict(context.Exception))
         {
             return;
         }
 
-        const string message = "The saved draft changed or was signed. Open the chart in another tab and compare before trying again.";
         context.Result = context.HttpContext.Request.Headers.ContainsKey("HX-Request")
-            ? new JsonResult(new { errors = new[] { message } }) { StatusCode = 409 }
-            : new ContentResult { Content = message, StatusCode = 409 };
+            ? new JsonResult(new { errors = new[] { Message } }) { StatusCode = 409 }
+            : new ContentResult { Content = Message, StatusCode = 409 };
         context.ExceptionHandled = true;
     }
+
+    // What a note write says, with a 409, when the database refused it because the draft changed or was signed at the
+    // same moment: the pages here, and the desktop's notes API (Api/Desktop/DesktopNotesApi.cs), which isn't a page.
+    public const string Message = "The saved draft changed or was signed. Open the chart in another tab and compare before trying again.";
+
+    // A refusal of that kind: another writer committed first (a concurrency check), or the database's check or unique
+    // index refused the write (ehr.finalize_clinical_note, one note a draft).
+    public static bool IsWriteConflict(Exception exception) =>
+        exception is DbUpdateConcurrencyException
+        || exception is DbUpdateException
+        {
+            InnerException: PostgresException
+            { SqlState: PostgresErrorCodes.CheckViolation or PostgresErrorCodes.UniqueViolation }
+        };
 }
