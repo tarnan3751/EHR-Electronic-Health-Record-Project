@@ -911,16 +911,30 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     // The signed-in staff member's inbox: the items that still need action, oldest first, or the ones done, newest
     // first. Row-level security returns only their own. Each patient named is a recorded read of that patient, as in a
     // list of patients: for a clinician. An admin can't read patients, so gets none of their names and records none.
-    public async Task<InboxPage> InboxAsync(bool done, int limit, CancellationToken cancellationToken)
+    public Task<InboxPage> InboxAsync(bool done, int limit, CancellationToken cancellationToken) =>
+        ReadInboxAsync(done, limit, administrator: false, cancellationToken);
+
+    // The signed-in staff member's administrator's inbox, for the desktop app's administration: only the kinds of item
+    // an administrator is given as one (InboxItemKind.ForAdministrators), whatever other roles the account holds, in the
+    // inbox's order, with the limit and whether there are more counted among those alone. A patient appears by ID only,
+    // for every caller, no patient's name is read, and so nothing is recorded, as for an administrator's inbox page.
+    public Task<InboxPage> AdministratorInboxAsync(bool done, int limit, CancellationToken cancellationToken) =>
+        ReadInboxAsync(done, limit, administrator: true, cancellationToken);
+
+    async Task<InboxPage> ReadInboxAsync(bool done, int limit, bool administrator, CancellationToken cancellationToken)
     {
         // Two plain conditions, not one compared with a parameter: each matches its own partial index whatever the plan.
         var mine = db.InboxItems.AsNoTracking().Where(i => i.RecipientId == user.UserId);
         mine = done ? mine.Where(i => i.DoneAt != null) : mine.Where(i => i.DoneAt == null);
+        if (administrator)
+        {
+            mine = mine.Where(i => Ehr.Data.Inbox.InboxItemKind.ForAdministrators.Contains(i.Kind));
+        }
         // Still to do: results with a value outside its reference range come first (step 7), then the oldest. Which
         // of the waiting result items are abnormal is worked out first, from those orders' results alone (an index
         // lookup for each order): asked as one sorted query, the database reads every result on file.
         var abnormal = new List<Guid>();
-        if (!done)
+        if (!done && !administrator)
         {
             var waiting = await mine.Where(i => i.Kind == Ehr.Data.Inbox.InboxItemKind.Result && i.SourceId != null)
                 .OrderBy(i => i.CreatedAt).Select(i => i.SourceId!.Value).Take(500).ToListAsync(cancellationToken);
@@ -939,13 +953,17 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
                 ? mine.OrderByDescending(i => i.Kind == Ehr.Data.Inbox.InboxItemKind.FormAlert)
                     .ThenByDescending(i => i.SourceId != null && abnormal.Contains(i.SourceId.Value)).ThenBy(i => i.CreatedAt).ThenBy(i => i.Id)
                 : mine.OrderByDescending(i => i.Kind == Ehr.Data.Inbox.InboxItemKind.FormAlert).ThenBy(i => i.CreatedAt).ThenBy(i => i.Id);
-        var rows = await (
-            from item in ordered.Take(limit + 1)
-            join patient in db.Patients on item.PatientId equals patient.Id into patients
-            from patient in patients.DefaultIfEmpty()
-            select new InboxEntry(item.Id, item.Kind, item.Summary, item.CreatedAt, item.DoneAt, item.PatientId,
-                patient == null ? null : patient.FamilyName + ", " + patient.GivenName, patient == null ? null : patient.Mrn, item.SourceTable, item.SourceId))
-            .ToListAsync(cancellationToken);
+        var rows = administrator
+            ? await ordered.Take(limit + 1)
+                .Select(item => new InboxEntry(item.Id, item.Kind, item.Summary, item.CreatedAt, item.DoneAt, item.PatientId, null, null, item.SourceTable, item.SourceId))
+                .ToListAsync(cancellationToken)
+            : await (
+                from item in ordered.Take(limit + 1)
+                join patient in db.Patients on item.PatientId equals patient.Id into patients
+                from patient in patients.DefaultIfEmpty()
+                select new InboxEntry(item.Id, item.Kind, item.Summary, item.CreatedAt, item.DoneAt, item.PatientId,
+                    patient == null ? null : patient.FamilyName + ", " + patient.GivenName, patient == null ? null : patient.Mrn, item.SourceTable, item.SourceId))
+                .ToListAsync(cancellationToken);
         var items = rows.Select(i => i with { Abnormal = i.SourceId is { } source && abnormal.Contains(source) }).ToList();
         items = [.. done
             ? items.OrderByDescending(i => i.DoneAt).ThenBy(i => i.Id)

@@ -68,14 +68,14 @@ public sealed record EmergencyAccessReviewed(string Outcome, string OutcomeName,
 // A review, as the review page's form sends it: an outcome, one of EmergencyAccessOutcomes, and a note.
 public sealed record ReviewRequest(string? Outcome, string? Note);
 
-// The administrator's inbox as the Inbox page builds it: what needs action, or with done=true what was done, in the
-// page's order, up to Limit, and More when there are more.
+// The administrator's inbox: the Inbox page's items of the kinds an administrator is given as one (an emergency
+// access to review, results no clinician could receive), whatever other roles the account holds; what needs action, or
+// with done=true what was done, in the page's order, up to Limit, and More when there are more of those.
 public sealed record AdminInbox(IReadOnlyList<AdminInboxItem> Items, bool More, int Limit);
 
-// One item. KindName is the page's tag for its kind. The patient by ID, and by name and MRN only for an administrator
-// who is a clinician too, as the page shows them (and records them read). EmergencyAccessId: the access an emergency
-// access item asks to be reviewed, which reviewing marks done. Note: what the page says beside an item, such as what to
-// do about a result no clinician could receive.
+// One item. KindName is the page's tag for its kind. The patient by ID only, never by name or MRN. EmergencyAccessId:
+// the access an emergency access item asks to be reviewed, which reviewing marks done. Note: what the page says beside
+// the item, for results no clinician could receive.
 public sealed record AdminInboxItem(
-    Guid Id, string Kind, string KindName, string Summary, DateTimeOffset CreatedAt, DateTimeOffset? DoneAt, Guid? PatientId, string? PatientName,
-    string? PatientMrn, Guid? EmergencyAccessId, bool Abnormal, string? Note);
+    Guid Id, string Kind, string KindName, string Summary, DateTimeOffset CreatedAt, DateTimeOffset? DoneAt, Guid? PatientId,
+    Guid? EmergencyAccessId, string? Note);
