@@ -56,16 +56,30 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     // form to review. Each is left out where it is read, below: with `desktop`
     // false, a condition on it, constant for the query, leaves the statement as it always was (EF Core drops the branch
     // not taken before it writes the SQL).
+    //
+    // With `desktop`, the read checks the chart's gate itself, in the patient's statement: the patient is found only when
+    // they are on the reader's panel (an assignment in force) or, with `emergencyAccess` only, the reader's emergency
+    // access to them is in force (ChartAccess), so a route that forgot the gate reads and records nothing.
     public async Task<PatientChart?> ChartAsync(
         Guid id, int visits, string part, CancellationToken cancellationToken, Guid? discontinued = null, bool sensitive = false, bool desktop = false,
-        (string Table, Guid Id)? saved = null, Guid? ordered = null)
+        (string Table, Guid Id)? saved = null, Guid? ordered = null, bool emergencyAccess = false)
     {
+        var patients = db.Patients.AsNoTracking().Where(p => p.Id == id);
+        if (desktop)
+        {
+            var now = DateTimeOffset.UtcNow;
+            patients = emergencyAccess
+                ? patients.Where(p => db.PatientAssignments.Any(a => a.PatientId == p.Id && a.ClinicianId == user.UserId && a.EndedAt == null)
+                    || db.BreakGlassAccesses.Any(b => b.PatientId == p.Id && b.ClinicianId == user.UserId && b.ExpiresAt > now))
+                : patients.Where(p => db.PatientAssignments.Any(a => a.PatientId == p.Id && a.ClinicianId == user.UserId && a.EndedAt == null));
+        }
+
         // With the patient, in the same statement: which of the chart's occasional sections have anything in them.
         // Most charts have no appointment booked, no conversation, no resulted order waiting and no notes, and each
         // empty section then costs an index probe here instead of a query and a round trip of its own. The page is
         // about sixteen round trips otherwise, which is most of its time.
         var soon = DateTimeOffset.UtcNow.AddHours(-1);
-        var found = await db.Patients.AsNoTracking().Where(p => p.Id == id)
+        var found = await patients
             .Select(p => new
             {
                 Patient = p,
@@ -539,7 +553,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         var charts = new List<PatientChart>(ids.Count);
         foreach (var id in ids)
         {
-            if (await DesktopChartAsync(id, visits, AuditParts.Offline, cancellationToken) is { } chart)
+            if (await DesktopChartAsync(id, visits, emergencyAccess: false, cancellationToken) is { } chart)
             {
                 charts.Add(chart);
             }
@@ -549,17 +563,19 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     }
 
     // One chart as the desktop app is handed it: by the offline copy above, and by the desktop's chart (Ehr.Web's
-    // Api/Desktop), which has checked the chart is open to the clinician (ChartAccess). Only what the copy holds
-    // (ChartAsync's `desktop`), and the latest signed notes that may be kept offline, text and all, with their addenda
-    // (step 10): sensitive ones never are, and are counted instead. One recorded read of the patient and one of each
-    // note handed over, with the part the caller gives: the offline copy's (AuditParts.Offline) for a chart on the
-    // panel, since whatever the desktop is handed then it keeps; the chart's (AuditParts.Chart) for a chart open under
-    // emergency access, which the desktop shows and never keeps, as the web chart records its reads under one.
-    // The patient's read and the notes' are written together, in one statement (TogetherAsync).
-    public Task<PatientChart?> DesktopChartAsync(Guid id, int visits, string part, CancellationToken cancellationToken) =>
+    // Api/Desktop), which has checked the chart is open to the clinician (ChartAccess), and which this read checks again
+    // (ChartAsync's `desktop`): null, reading and recording nothing, for a chart not open to the reader. Only what the
+    // copy holds, and the latest signed notes that may be kept offline, text and all, with their addenda (step 10):
+    // sensitive ones never are, and are counted instead. One recorded read of the patient and one of each note handed
+    // over. `emergencyAccess` false: a chart on the reader's panel only, recorded with the offline copy's part, since
+    // whatever the desktop is handed then it keeps. True: a chart on the panel or open under the reader's emergency
+    // access, recorded with the chart's part, as the web chart records its reads under one, since the desktop shows such
+    // a chart and never keeps it. The patient's read and the notes' are written together, in one statement (TogetherAsync).
+    public Task<PatientChart?> DesktopChartAsync(Guid id, int visits, bool emergencyAccess, CancellationToken cancellationToken) =>
         audit.TogetherAsync<PatientChart?>(async () =>
         {
-            if (await ChartAsync(id, visits, part, cancellationToken, desktop: true) is not { } chart)
+            var part = emergencyAccess ? AuditParts.Chart : AuditParts.Offline;
+            if (await ChartAsync(id, visits, part, cancellationToken, desktop: true, emergencyAccess: emergencyAccess) is not { } chart)
             {
                 return null;
             }

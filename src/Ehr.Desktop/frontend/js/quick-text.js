@@ -88,15 +88,18 @@ function renderPhrases(phrases, signedIn) {
 
 // Quick text in a draft: a shortcut typed as a word of its own, then a space or a new line, becomes its phrase.
 // `caret` is just after that space. Shortcuts are stored in lowercase, so .NAD is .nad (src-tauri/src/rules.rs).
-// Gives where the shortcut is and the phrase to put there, or nothing.
+// Gives where the shortcut is and the phrase to put there, its line breaks as a text box holds them (one character,
+// not "\r\n"), or nothing. The word is found by stepping back from the caret: a search of everything before it took
+// longer the longer the text ran without a space.
 export function expansion(text, caret, phrases) {
   if (caret < 2 || !/\s/.test(text[caret - 1])) return null;
   const end = caret - 1;
-  const start = text.slice(0, end).search(/\S+$/);
-  if (start < 0) return null;
+  let start = end;
+  while (start > 0 && !/\s/.test(text[start - 1])) start--;
+  if (start === end) return null;
   const word = text.slice(start, end).toLowerCase();
   const phrase = phrases.find(({ shortcut }) => shortcut === word);
-  return phrase ? { start, end, body: phrase.body } : null;
+  return phrase ? { start, end, body: phrase.body.replace(/\r\n?/g, '\n') } : null;
 }
 
 function phraseItem(phrase, signedIn) {

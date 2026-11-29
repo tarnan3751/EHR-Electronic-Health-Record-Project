@@ -133,7 +133,8 @@ pub fn pull(
         if draft.discarded {
             // Discarded in the web app. A copy here with nothing waiting to be sent goes. One holding text not yet
             // sent is left as it is: the server refuses its push with "This draft was discarded.", so nothing typed
-            // here is lost without a word. A draft this device never had is not created.
+            // here is lost without a word. One in conflict is invalid (below). A draft this device never had is not
+            // created.
             let removed = tx.execute(
                 "DELETE FROM clinical_draft_sync WHERE id=?1 AND state='synced' AND EXISTS (
                     SELECT 1 FROM clinical_drafts WHERE id=?1 AND clinician_id=?2 AND patient_id=?3)",
@@ -142,6 +143,16 @@ pub fn pull(
             if removed == 1 {
                 tx.execute("DELETE FROM clinical_drafts WHERE id=?1", params![draft.id])?;
             }
+            // A copy in conflict keeps the person's own text, and what the server had is gone: it becomes invalid with
+            // the problem said, and what it held as theirs goes, so "Keep theirs" can't make it a synced draft the
+            // server no longer has.
+            tx.execute(
+                "UPDATE clinical_draft_sync SET state='invalid',theirs=NULL,their_version=NULL,
+                    problem='This draft was discarded.'
+                WHERE id=?1 AND state='conflict' AND EXISTS (
+                    SELECT 1 FROM clinical_drafts WHERE id=?1 AND clinician_id=?2 AND patient_id=?3)",
+                params![draft.id, owner, draft.patient_id],
+            )?;
             continue;
         }
         if draft.withheld {
@@ -454,7 +465,9 @@ mod tests {
 
     /// A draft its author discarded in the web app: the server sends it with no text and marked discarded. A copy
     /// here with nothing waiting to be sent is removed. One holding text typed here and not yet sent is kept as it
-    /// is, for its push to be refused in words. A discarded draft this device never had is not created.
+    /// is, for its push to be refused in words. One in conflict keeps the text typed here and becomes invalid, with
+    /// nothing of the server's left to keep: "Keep theirs" changes nothing. A discarded draft this device never had
+    /// is not created.
     #[test]
     fn a_discarded_draft_is_removed_here_unless_it_holds_text_not_yet_sent() {
         let mut db = Connection::open_in_memory().unwrap();
@@ -473,6 +486,7 @@ mod tests {
 
         let synced = Uuid::now_v7().to_string();
         let edited = Uuid::now_v7().to_string();
+        let conflicted = Uuid::now_v7().to_string();
         pull(
             &mut db,
             owner,
@@ -481,19 +495,44 @@ mod tests {
             &[
                 from_server(&synced, "Synthetic draft, synced", 1, false),
                 from_server(&edited, "Synthetic draft, to be edited here", 1, false),
+                from_server(&conflicted, "Synthetic draft, to conflict", 1, false),
             ],
         )
         .unwrap();
-        assert!(
-            edit(
-                &mut db,
-                owner,
-                patient,
-                Uuid::parse_str(&edited).unwrap(),
-                Some(1),
-                "Synthetic draft, edited here"
-            )
+        for (id, body) in [
+            (&edited, "Synthetic draft, edited here"),
+            (&conflicted, "Synthetic draft, mine"),
+        ] {
+            assert!(
+                edit(
+                    &mut db,
+                    owner,
+                    patient,
+                    Uuid::parse_str(id).unwrap(),
+                    Some(1),
+                    body
+                )
+                .unwrap()
+            );
+        }
+        // The push of the one that conflicts meets text saved in the web app before the draft was discarded there.
+        let push = pending(&db, owner)
             .unwrap()
+            .into_iter()
+            .find(|change| change.id == conflicted)
+            .unwrap();
+        answer(
+            &mut db,
+            owner,
+            &push,
+            PushResult::Conflict {
+                current: from_server(&conflicted, "Synthetic draft, theirs", 2, false),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            list(&db, owner, patient).unwrap()[2].theirs.as_deref(),
+            Some("Synthetic draft, theirs")
         );
 
         let never_here = Uuid::now_v7().to_string();
@@ -505,16 +544,36 @@ mod tests {
             &[
                 from_server(&synced, "", 2, true),
                 from_server(&edited, "", 2, true),
+                from_server(&conflicted, "", 3, true),
                 from_server(&never_here, "", 2, true),
             ],
         )
         .unwrap();
 
         let shown = list(&db, owner, patient).unwrap();
-        assert_eq!(shown.len(), 1);
+        assert_eq!(shown.len(), 2);
         assert_eq!(shown[0].id, edited);
         assert_eq!(shown[0].body, "Synthetic draft, edited here");
         assert_eq!(shown[0].state, "pending");
-        assert_eq!(waiting(&db, owner).unwrap(), 1);
+        assert_eq!(shown[1].id, conflicted);
+        assert_eq!(shown[1].body, "Synthetic draft, mine");
+        assert_eq!(shown[1].state, "invalid");
+        assert_eq!(
+            shown[1].problem.as_deref(),
+            Some("This draft was discarded.")
+        );
+        assert_eq!(shown[1].theirs, None);
+        assert_eq!(shown[1].their_version, None);
+        assert_eq!(waiting(&db, owner).unwrap(), 2);
+
+        // Neither choice the conflict offered is taken any more: the text typed here stays, and nothing is synced.
+        let id = Uuid::parse_str(&conflicted).unwrap();
+        for keep_mine in [false, true] {
+            assert!(!resolve(&mut db, owner, patient, id, 2, keep_mine).unwrap());
+        }
+        let after = list(&db, owner, patient).unwrap().remove(1);
+        assert_eq!(after.body, "Synthetic draft, mine");
+        assert_eq!(after.state, "invalid");
+        assert_eq!(waiting(&db, owner).unwrap(), 2);
     }
 }

@@ -140,13 +140,6 @@ impl Sync {
     /// A write: POSTs `body` as JSON, or nothing (NO_BODY), to `path`, and it happens at most once. It goes to the next
     /// server only when the one before couldn't be connected to; once a server has been sent it, that server's answer
     /// stands, and a 5xx, a hang-up or no answer in time is `Unknown`. Otherwise as `get`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no screen writes yet: the first native screen's will"
-        )
-    )]
     pub async fn post<B: Serialize, T: DeserializeOwned>(
         &self,
         doing: &str,
