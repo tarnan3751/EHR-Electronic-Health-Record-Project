@@ -9,7 +9,7 @@ import { ask, announced, busy, failureNotice } from '../admin/common.js';
 import { button, el, notice } from '../dom.js';
 import { openChartAction } from '../patients/actions.js';
 import { clinicTime } from '../patients/parts.js';
-import { fieldNotes, notCarriedOver, sortMessage, transcriptView } from './transcript.js';
+import { fieldNotes, highlightOnFocus, notCarriedOver, sortMessage, transcriptView, unproposedWords } from './transcript.js';
 
 const tag = (text, tone = '') => el('span', { className: `sc-tag${tone ? ` sc-tag--${tone}` : ''}`, textContent: text });
 const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
@@ -114,8 +114,10 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
         ? Object.assign(el('p', { textContent: review.transcript }), review.translated ? { lang: 'es' } : {})
         : el('p', { className: 'sc-transcript__placeholder', textContent: review.transcriptNote ?? '' })),
       ...(view ? [view.unclearNote] : [])));
-    if (review.result) holder.append(el('p', { className: 'sc-status', textContent: sortMessage(review.result) }));
-    const notCarried = notCarriedOver(review.result, view, { spanish: review.translated, wordsAtTheClinic: review.decideAtTheClinic });
+    const said = sortMessage(review.result, review.state, proposals);
+    if (said) holder.append(el('p', { className: 'sc-status', textContent: said }));
+    const notCarried = notCarriedOver(review.result, view,
+      { spanish: review.translated, wordsAtTheClinic: review.decideAtTheClinic, listedApart: review.chartProposals.length > 0 });
     if (notCarried) holder.append(notCarried);
 
     // The proposed fields.
@@ -156,13 +158,17 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
   function fieldItem(review, field, open, place, view) {
     const item = el('div', { className: 'sc-proposal' });
     item.dataset.field = field.field;
-    item.append(el('dt', { className: 'sc-proposal__head' }, el('span', { className: 'sc-proposal__field', textContent: field.label }), ' ', tag(field.stateWords, tone(field.state))));
-    item.append(el('dd', {}, field.statements.length
+    const words = field.proposalId ? field.stateWords : unproposedWords(review.result, field.field, field.stateWords);
+    item.append(el('dt', { className: 'sc-proposal__head' }, el('span', { className: 'sc-proposal__field', textContent: field.label }), ' ', tag(words, tone(field.state))));
+    // As the page: the value, and while it waits its buttons, show the words it came from in the transcript when focused.
+    const sources = review.result?.fields?.[field.field]?.sources ?? [];
+    const value = el('dd', {}, field.statements.length
       ? el('ol', { className: 'sc-translation' }, ...field.statements.map((s) => el('li', { className: 'sc-translation__pair' },
         el('p', { className: 'sc-translation__check', textContent: 'Translated from Spanish. Check it against the Spanish beside it.' }),
         el('p', { className: 'sc-translation__english', textContent: s.english }),
         el('p', { className: 'sc-translation__spanish' }, 'You said: ', el('span', { lang: 'es', textContent: `“${s.spanish}”` })))))
-      : (field.originalValue ?? '')));
+      : (field.originalValue ?? ''));
+    item.append(field.state === 'pending' && view && !field.statements.length ? highlightOnFocus(value, sources, view) : value);
     // What the page shows before the buttons: who said it, each warning, or why it was left empty.
     const notes = fieldNotes(review.result?.fields?.[field.field], view);
     if (notes.length) item.append(el('dd', {}, ...notes));
@@ -185,12 +191,20 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
         : [];
       if (hint.length) area.setAttribute('aria-describedby', `${id}-hint`);
       const approve = button(`Approve edited ${field.field}`, () => decide('edited', area.value, approve));
-      item.append(el('dd', { className: 'sc-proposal__controls' }, el('div', { className: 'sc-actions' }, ...buttons),
+      const controls = el('dd', { className: 'sc-proposal__controls' }, el('div', { className: 'sc-actions' }, ...buttons),
         el('details', {}, el('summary', { textContent: `Edit ${field.field}` }), el('div', { className: 'sc-stack' },
           el('div', { className: 'sc-field sc-field--wide' }, el('label', { htmlFor: id, textContent: `Corrected ${field.field}` }), ...hint, area),
-          el('div', { className: 'sc-actions' }, approve)))));
+          el('div', { className: 'sc-actions' }, approve))));
+      if (view) {
+        for (const control of controls.querySelectorAll('button, textarea, summary')) {
+          control.addEventListener('focus', () => view.highlight(sources));
+          control.addEventListener('blur', () => view.highlight());
+        }
+      }
+      item.append(controls);
     }
-    item.append(el('dd', { className: 'sc-proposal__approved', textContent: field.state === 'rejected' ? 'Rejected.' : (field.approvedValue ?? '') }));
+    item.append(el('dd', { className: 'sc-proposal__approved',
+      textContent: field.state === 'rejected' ? 'Rejected.' : field.approvedValue ? `Approved value: ${field.approvedValue}` : '' }));
     return item;
   }
 
