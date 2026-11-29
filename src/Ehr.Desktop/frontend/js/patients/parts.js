@@ -4,10 +4,6 @@
 import { el } from '../dom.js';
 import { clinicTime } from '../time.js';
 
-// Times on the clinic's clock are time.js's; clinicTime stays here under its name for the screens that import it from
-// this module.
-export { clinicTime } from '../time.js';
-
 // What each place shows: a redraw with the same notice leaves it alone, so the focus stays on what follows it and a
 // role="status" place isn't announced again after every sync round.
 const shownNotices = new WeakMap();
@@ -47,20 +43,15 @@ export function setSigningOut(value) {
   signingOut = value;
 }
 
-// The way between the screens, given by view.js, so that neither screen imports the other.
-let screens = { list: () => {}, chart: () => {} };
+// The way to a chart, given by view.js, so that neither screen imports the other.
+let openChartScreen = () => {};
 
-export function setScreens(given) {
-  screens = given;
+export function setChartScreen(given) {
+  openChartScreen = given;
 }
 
-export function showList() {
-  screens.list();
-}
-
-// Opens `patient`'s chart. `back`, for a chart opened from another view ({ words: "Back to inbox", go }): its page head
-// offers that way back first, beside the way to the list. The caller shows the Patients view first (showView, state.js),
-// keeping its own view current in the app bar while the chart is up.
+// Opens `patient`'s chart. `back` ({ words, go }), from another view, is offered first in its head. The caller shows
+// the Patients view first (showView).
 export function showChart(patient, { back = null } = {}) {
-  screens.chart(patient, { back });
+  openChartScreen(patient, { back });
 }

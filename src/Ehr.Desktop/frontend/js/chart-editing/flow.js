@@ -1,20 +1,14 @@
-// What the vital signs and chart lists screens share (vitals.js, lists.js), and with them the chart's "Patient portal"
-// screens (chart-access/*): the way between their own screens inside the place a chart action draws in
-// (patients/actions.js), the word to the chart that something was written, and the answers to a write. Every screen is
-// asked of the server each time it is drawn, through the Rust side (src-tauri/src/chart_editing.rs): nothing about the
-// patient is kept here, and with no server a screen says it needs one.
+// What the vital signs, chart lists and "Patient portal" screens share. Every screen is asked of the server each time
+// it is drawn (chart_editing.rs): nothing about the patient is kept here.
 //
-// A flow is one chart action's screens, the first drawn in place of the chart, each next one in place of the one before.
-// Each screen is a function `draw(notices)`, which asks the server and draws, with `notices` (what became of a write)
-// under its heading. `back(notices)` draws the screen before again, fresh from the server, or, from the first, goes back
-// to the chart, which is asked of the server again when anything was written (`changed`).
+// A flow is one chart action's screens. Each is `draw(notices)`, drawing with `notices` (what became of a write) under
+// its heading. `back(notices)` draws the one before, fresh, or from the first goes back to the chart, asked again when
+// anything was written (`changed`).
 
 import { answerNotice, asAnswer, asLive, backLink, el, failureNotice, focusAnswer, link, notice, pageHead, showFields } from '../dom.js';
 
-// Tells the chart behind the screen that a write may have changed what it shows: an entry added, changed or ended, "No
-// known allergies", vital signs, a form asked for, access given or removed, an enrollment code. The chart redraws its
-// banner and itself (patients/chart.js listens). Sent after every write that was applied, and after every one that
-// wasn't confirmed, since it may have been.
+// Tells the chart behind the screen that a write may have changed what it shows (patients/chart.js listens). Sent
+// after every write applied, and every one not confirmed.
 export function chartChanged(patient) {
   document.dispatchEvent(new CustomEvent('swiftchart:chart-changed', { detail: { patient } }));
 }
@@ -71,8 +65,7 @@ export class Flow {
     return before(notices);
   }
 
-  // Takes away the answers to earlier actions drawn under the heading ("Vital signs recorded.", "Not confirmed."), once
-  // a form on the screen answers a later one in its own place.
+  // Takes away earlier answers under the heading, once a form answers a later action in its own place.
   clearAnswers() {
     for (const old of this.element.querySelectorAll(':scope > [data-focus], :scope > .desktop-notice')) old.remove();
   }
@@ -105,18 +98,15 @@ export function action(words, onClick, hidden = '') {
   return shown;
 }
 
-// The answer to a write that didn't happen, or may have: "Not confirmed." with `check`, the place to look before trying
-// again ("Check the flowsheet before recording again."), or how it didn't happen (dom.js failureNotice), under
-// `state`. It takes the focus (dom.js asAnswer); null when there's nothing to draw (stopped).
+// The answer to a write that didn't happen, or may have: "Not confirmed." with `check` (where to look before trying
+// again), or failureNotice under `state`; focusable, or null when stopped.
 export function writeFailed(failed, state, check) {
   if (failed.kind === 'unknown' && check) return answerNotice('Not confirmed.', check, 'warning');
   return asAnswer(failureNotice(failed, state));
 }
 
-// The guide's validation before a form is sent: each of `checks` ([name, missing, words], in the form's order) that is
-// missing goes beside its field (dom.js showFields), with "Not saved. Fix the highlighted fields and try again." in
-// `place`, and the cursor in the first field to fix. Returns whether anything was missing; when nothing was, the fields'
-// earlier messages are cleared.
+// The guide's validation before a form is sent: `checks` ([name, missing, words], in the form's order), messages beside
+// the fields, one notice in `place`, the cursor in the first. Returns whether anything was missing.
 export function missing(form, place, checks, state = 'Not saved.') {
   const fields = Object.fromEntries(checks.filter(([, absent]) => absent).map(([name, , words]) => [name, [words]]));
   showFields(form, fields);

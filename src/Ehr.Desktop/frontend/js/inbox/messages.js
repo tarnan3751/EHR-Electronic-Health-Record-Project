@@ -1,23 +1,16 @@
-// A patient's conversations, for a clinician: the chart's "Messages" action (patients/actions.js), as the web's
-// message pages show them (Areas/Clinical/Pages/Patients/Messages, and the chart's Messages section): the latest
-// conversations, one conversation with its messages and a reply, and a new conversation. Each screen draws in the
-// action's place, under the patient's banner, and asks the server through the Rust side (src-tauri/src/inbox.rs)
-// whenever it's shown: nothing of a conversation, nor a message being written, is kept on this computer, so there is
-// no offline version. The server is the judge of who may read and write: a chart not open to the clinician is refused
-// in its words; open only under emergency access, the conversation reads and says how to reply.
+// The chart's Messages action, as the web's message pages (Areas/Clinical/Pages/Patients/Messages): the latest
+// conversations, one conversation with a reply, and a new conversation. Asked of the server (inbox.rs) whenever shown:
+// nothing of a conversation, nor a message being written, is kept on this computer. The server decides who may read
+// and write.
 //
-// A send is never repeated: one the server didn't confirm says so, and where to check before sending again. What was
-// typed stays in the form whenever a send fails. What a send came to is one notice, which takes the focus (dom.js
-// answerNotice): "Sent." over the conversation, or why not in the form, where a refusal with field messages puts the
-// cursor in the first field to fix instead.
+// A send is sent once: one the server didn't confirm says where to check before sending again. What was typed stays in
+// the form whenever a send fails.
 //
-// One place (the action's `screen`) shows the list, a conversation and the new-message form in turn: each time it is
-// drawn, or a request for it set off, the place's `moves` goes on, and an answer that arrives once the person has gone
-// elsewhere in it is dropped, never drawn over what they chose since.
+// The screens share one place; each draw or request moves `moves` on, and a late answer is dropped.
 
-import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, pageHead, showFields, title } from '../dom.js';
+import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, pageHead, refuseFields, screenTitle, showFields, tag } from '../dom.js';
 import { clinicTime } from '../time.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
 
 // The pages' limits (SecureMessages.MaximumSubject and MaximumBody).
@@ -40,9 +33,6 @@ registerChartAction({
 const move = (context) => ++context.moves;
 const current = (context, mine) => context.screen.isOpen() && context.moves === mine;
 
-// The heading each screen starts with, which takes the focus once the screen is drawn.
-const heading = (text) => title(2, text);
-
 // Once a screen is drawn: the focus on the answer to what the person just did, if it shows one, or on its heading.
 function focusScreen(screen) {
   if (!focusAnswer(screen.element)) screen.element.querySelector('h2')?.focus();
@@ -54,16 +44,15 @@ const required = (control, label, name) => field(label, name, control, { require
 
 // While a screen waits for the server: its head and heading, and Loading….
 function waiting({ screen }, words, head) {
-  screen.element.replaceChildren(head, heading(words), loading());
+  screen.element.replaceChildren(head, screenTitle(words), loading());
 }
 
 // A send the server didn't confirm: the state, and where to check before sending again, said here rather than in the
 // Rust side's general words, since this screen knows the place.
 const unconfirmed = (check) => answerNotice('Not confirmed.', check, 'warning');
 
-// The chart's Messages section, on a screen of its own: "New message" on the line above the title for a clinician who
-// may write, then the latest conversations, latest first, each "New" when the patient has written since the care team
-// last opened it. `shown` is a notice to keep under the title.
+// The latest conversations, each "New" when the patient has written since the care team last opened it. `shown` is a
+// notice to keep under the title.
 async function drawList(context, shown = null) {
   const { patient, screen } = context;
   const mine = move(context);
@@ -83,25 +72,23 @@ async function drawList(context, shown = null) {
     parts.push(list.threads.length
       ? el('div', { className: 'sc-panel' }, el('ul', { className: 'sc-list' }, ...list.threads.map((thread) => el('li', {},
         link(thread.subject, () => drawThread(context, thread.id)),
-        ...(thread.new ? [' ', el('span', { className: 'sc-tag sc-tag--info', textContent: 'New' })] : []),
+        ...(thread.new ? [' ', tag('New', 'info')] : []),
         ' ', el('span', { className: 'sc-muted', textContent: `· ${clinicTime(thread.lastMessageAt, list.clinicTimeZone, false)}` })))))
       : empty('No messages.'));
   }
-  screen.element.replaceChildren(head, heading('Messages'), ...parts);
+  screen.element.replaceChildren(head, screenTitle('Messages'), ...parts);
   focusScreen(screen);
 }
 
-// The ways back from a conversation, chart first, together on the left (docs/brand: sc-back): the chart and the inbox
-// when it came from there, as the web's conversation page offers them; the chart and the conversations otherwise.
+// The ways back from a conversation: the chart, then the inbox or the conversations.
 function threadHead(context) {
   const { screen } = context;
   const chart = backLink('Back to chart', () => screen.close());
   return pageHead([chart, context.inbox ? backLink('Back to inbox', context.inbox) : backLink('Back to messages', () => drawList(context))]);
 }
 
-// One conversation: its messages in order (docs/brand: messages), the care team's marked as the reader's own, then the
-// reply, or why there is none. `shown` is a notice to keep above the messages: "Sent.", or a send not confirmed; `typed`
-// the reply to keep in the form.
+// One conversation: its messages, the care team's as the reader's own, then the reply or why there is none. `shown`:
+// a notice to keep above the messages; `typed`: the reply to keep in the form.
 async function drawThread(context, thread, shown = null, typed = '') {
   const { patient, screen } = context;
   const mine = move(context);
@@ -111,7 +98,7 @@ async function drawThread(context, thread, shown = null, typed = '') {
   if (failed) {
     const said = failureNotice(failed, 'Not shown.', () => drawThread(context, thread, shown, typed));
     if (!said) return;
-    screen.element.replaceChildren(threadHead(context), heading('Conversation'), ...(shown ? [shown] : []), said);
+    screen.element.replaceChildren(threadHead(context), screenTitle('Conversation'), ...(shown ? [shown] : []), said);
     focusScreen(screen);
     return;
   }
@@ -124,26 +111,20 @@ async function drawThread(context, thread, shown = null, typed = '') {
     return item;
   }));
   messages.setAttribute('aria-label', 'Messages');
-  const parts = [threadHead(context), heading(conversation.subject), ...(shown ? [shown] : []), messages];
+  const parts = [threadHead(context), screenTitle(conversation.subject), ...(shown ? [shown] : []), messages];
   parts.push(conversation.mayReply ? replyForm(context, thread, mine, typed) : muted(conversation.cannotReply));
   screen.element.replaceChildren(...parts);
   focusScreen(screen);
 }
 
-// The form's own errors, one notice: with field messages, "Not sent." and `fixWords` (or the words of a field with no
-// place on the form), each message beside its field and the cursor in the first; otherwise the failure's notice, which
-// takes the focus. Nothing typed is cleared.
+// Why a send failed: field messages beside their fields (dom.js refuseFields), else the failure's notice, focused.
+// Nothing typed is cleared.
 function showProblem(form, problem, failed, fixWords) {
-  const fields = failed.kind === 'refused' ? failed.fields ?? {} : {};
-  const others = showFields(form, fields);
-  if (Object.keys(fields).length) {
-    problem.replaceChildren(answerNotice('Not sent.', others || fixWords, 'danger'));
-    form.querySelector('[aria-invalid="true"]')?.focus();
-  } else {
-    const said = asAnswer(failureNotice(failed, 'Not sent.'));
-    problem.replaceChildren(...(said ? [said] : []));
-    focusAnswer(problem);
-  }
+  if (refuseFields(form, problem, failed.kind === 'refused' ? failed.fields : null, { state: 'Not sent.', fix: fixWords })) return;
+  showFields(form, {});
+  const said = asAnswer(failureNotice(failed, 'Not sent.'));
+  problem.replaceChildren(...(said ? [said] : []));
+  focusAnswer(problem);
 }
 
 function replyForm(context, thread, shownAt, typed) {
@@ -198,6 +179,6 @@ function drawNew(context) {
       }
     });
   });
-  screen.element.replaceChildren(screen.backLink(), heading('New message'), form);
+  screen.element.replaceChildren(screen.backLink(), screenTitle('New message'), form);
   focusScreen(screen);
 }

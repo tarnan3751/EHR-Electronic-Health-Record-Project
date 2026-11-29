@@ -1,27 +1,23 @@
-// The Staff view, an administrator's, as the web's staff page (Areas/Clinical/Pages/Admin/Staff.cshtml): the accounts,
-// with name, email, roles and status; for another account, a new setup link, the authenticator reset and disabling or
-// enabling it, none of them for the administrator's own; a new account, whose one-time setup link is shown once; and
-// for any account, their own included, its desktop sign-ins, a screen of this view (Admin/DesktopSignIns.cshtml) whose
-// own words are the confirmation before revoking them. Asked of the server each time it's shown (common.js).
+// The Staff view, as the web's staff page (Areas/Clinical/Pages/Admin/Staff.cshtml), and each account's desktop
+// sign-ins as a screen of it (Admin/DesktopSignIns.cshtml). Asked of the server each time it's shown; nothing
+// administrative is kept on this computer. None of the account actions is offered for the administrator's own.
 //
-// The two actions that lock someone out until they act ask first, in the row, saying what stops working beside the
-// button that does it (docs/brand: "A consequence is said once, where the action is taken"): a new setup link for an
-// account already set up, whose password stops working, and the authenticator reset. The rest act at once, as the
-// page's do.
+// The two actions that lock someone out until they act (a new setup link for an account already set up, the
+// authenticator reset) ask first, in the row, saying what stops working beside the button (docs/brand: a consequence is
+// said once, where the action is taken).
 
 import {
-  actions, answerNotice, asAnswer, busy, byId, cell, el, failureNotice, focusAnswer, link, loading, notice, showFields, table,
-  title,
+  actions, answerNotice, asAnswer, busy, byId, cell, el, failureNotice, focusAnswer, link, loading, notice,
+  refuseFields, showFields, table, title,
 } from '../dom.js';
 import { screens } from '../screens.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const section = byId('staff');
 const notices = byId('staff-notices');
 const list = byId('staff-list');
 const form = byId('staff-new');
-// The form says what's missing beside each field (showFields), WebKitGTK showing no message of its own, and that it
-// wasn't saved at its top.
+// The form checks itself (WebKitGTK draws no bubble): messages beside the fields, the notice at its top.
 form.noValidate = true;
 const formNotice = el('div', { hidden: true });
 form.querySelector('h2').after(formNotice);
@@ -54,8 +50,7 @@ function doneNotice(message) {
   return answerNotice(state, rest, 'success');
 }
 
-// Reads the list again and draws it. `focus` names the account and the action whose control should have the focus
-// once it's drawn again, so a redraw keeps the keyboard where it was.
+// Reads the list again and draws it, the focus on `focus`'s account and action, where the keyboard was.
 async function loadList(focus) {
   const load = ++loads;
   if (!list.firstChild) list.replaceChildren(loading());
@@ -123,9 +118,8 @@ function row(member) {
   return tr;
 }
 
-// The second step of an action that locks the person out until they act, in the row's place for its actions: the
-// action's button again, now the danger one, "Cancel", and what stops working under them. Cancelled ("Cancel", or Escape
-// within the step, the safe choice, as a dialog's), the row's actions come back, the focus on the button that asked.
+// The confirm step, in the row: the action's button as the danger one, "Cancel", and what stops working. Cancelled
+// (or Escape), the row's actions come back, the focus on the button that asked.
 function confirmStep(td, member, action, words, consequence, draw, run) {
   const id = `staff-${action}-${member.id}`;
   const go = el('button', { type: 'button', className: 'sc-btn sc-btn--compact sc-btn--danger', textContent: words });
@@ -153,8 +147,7 @@ function confirmStep(td, member, action, words, consequence, draw, run) {
   go.focus();
 }
 
-// What became of an action on an account: the page's message or a setup link, which takes the focus, and the list
-// again; a refusal in the server's words; one not confirmed as a warning, and the list again, to see whether it was done.
+// What became of an action on an account; not confirmed, the list again, to see whether it was done.
 async function answered(member, action, reply, shown) {
   if (reply.value) {
     notices.replaceChildren(shown(reply.value));
@@ -189,13 +182,11 @@ function check({ email: address, displayName, clinician, admin }) {
   return fields;
 }
 
-// A form that comes back with mistakes: each beside its field, the notice above, and the cursor in the first field to
-// fix (the roles' first box for the roles).
+// A form with mistakes: the cursor in the first field to fix (the roles' first box for the roles).
 function refuse(fields) {
-  const rest = showFields(form, fields);
-  formSays(notice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
   const { email: address, clinician } = form.elements;
-  (form.querySelector('[aria-invalid="true"]') ?? (fields.roles ? clinician : address)).focus();
+  refuseFields(form, formNotice, fields, { say: notice, first: fields.roles ? clinician : address });
+  formNotice.hidden = false;
 }
 
 form.addEventListener('submit', async (event) => {
@@ -225,8 +216,7 @@ form.addEventListener('submit', async (event) => {
     refuse(fields);
     return;
   }
-  // Not sent, refused for a reason of its own, or not confirmed (the list again, to see whether it was created): said at
-  // the form's top, what was typed kept to send again.
+  // Any other failure: said at the form's top, what was typed kept to send again.
   const why = asAnswer(failureNotice(reply.failed, 'Not saved.'));
   if (!why) return;
   if (reply.failed.kind === 'unknown') await loadList();

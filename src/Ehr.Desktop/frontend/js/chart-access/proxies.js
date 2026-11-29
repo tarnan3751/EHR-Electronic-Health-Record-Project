@@ -1,12 +1,10 @@
-// "People who can see this record", a chart action: who can use the portal for this patient, as the web's page of
-// that name shows them (Areas/Clinical/Pages/Patients/Proxies/Index.cshtml), giving access and removing it. Asked of the
-// server each time it's shown; nothing is kept.
+// "People who can see this record", a chart action, as the web's (Patients/Proxies/Index.cshtml). Nothing is kept.
 
-import { ask } from '../admin/common.js';
-import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, loading, muted, showFields, table, tag } from '../dom.js';
+import { ask } from '../tauri.js';
+import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, loading, muted, refuseFields, sheet, showFields, stated, table, tag } from '../dom.js';
 import { clinicDay } from '../time.js';
 import { chartChanged } from '../chart-editing/flow.js';
-import { draw, head, select, sheet } from './common.js';
+import { draw, head, select } from './common.js';
 
 const TITLE = 'People who can see this record';
 
@@ -109,14 +107,9 @@ function giveSheet(patient, screen, people, again) {
       await again({ notice: answerNotice(answer.value.message) });
       return;
     }
-    const fields = answer.failed.kind === 'refused' ? answer.failed.fields : {};
-    const rest = showFields(form, fields);
-    if (Object.keys(fields).length) {
-      // The page's notice above the form, and each field's words beside it.
-      notices.replaceChildren(failureNotice({ ...answer.failed, words: rest || 'Fix the highlighted fields and try again.' }, 'Not saved.'));
-      (form.querySelector('[aria-invalid="true"]') ?? email).focus();
-      return;
-    }
+    // The page's notice above the form, and each field's words beside it.
+    if (refuseFields(form, notices, answer.failed.kind === 'refused' ? answer.failed.fields : null, { say: stated, first: email })) return;
+    showFields(form, {});
     const why = notDone(patient, answer.failed, 'Check the list before giving access again.');
     if (!why) return;
     if (answer.failed.kind === 'unknown') {

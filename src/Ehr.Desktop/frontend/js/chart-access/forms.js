@@ -1,13 +1,11 @@
-// "Pre-visit forms", a chart action: the patient's pre-visit forms as the web's forms page shows them
-// (Areas/Clinical/Pages/Patients/Forms/Index.cshtml), asking for another before an upcoming appointment, and one form's
-// answers (Forms/Response.cshtml). Every form is a sensitive item: the screen shows only how many there are until the
-// clinician asks, and the server records the asking. Asked of the server each time it's shown; nothing is kept.
+// "Pre-visit forms", a chart action, as the web's (Patients/Forms/Index.cshtml, Forms/Response.cshtml). Every form is a
+// sensitive item: only counted until the clinician asks, and the server records the asking. Nothing is kept.
 
-import { ask } from '../admin/common.js';
-import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, pageHead, showFields, tag, title, trendFigure } from '../dom.js';
+import { ask } from '../tauri.js';
+import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, pageHead, sensitiveNotice, sheet, showFields, tag, title, trendFigure } from '../dom.js';
 import { clinicTime } from '../time.js';
 import { chartChanged } from '../chart-editing/flow.js';
-import { draw, head, select, sheet } from './common.js';
+import { draw, head, select } from './common.js';
 
 const WHY_NOT = {
   'not-on-panel': 'To ask for a pre-visit form, add this patient to My patients.',
@@ -22,9 +20,8 @@ export function openForms(patient, screen, params) {
   return drawForms(patient, screen, { sensitive: false });
 }
 
-// Draws the forms list, asking the server for it. `state.sensitive`: whether to show the forms; `state.notice`: a
-// notice that answers the person's action, such as "Form asked for.", which takes the focus; `state.focus`: what takes
-// the focus instead (the toggle that drew the list again, a form's Answers).
+// Draws the forms list. `state.sensitive`: show the forms; `state.notice`: the answer, focused; `state.focus`: a
+// selector to focus instead.
 async function drawForms(patient, screen, state) {
   if (!screen.element.childElementCount) draw(screen, [...head(screen, 'Pre-visit forms'), loading()], false);
   const { value: forms, failed } = await ask('chart_forms', { patient: patient.id, sensitive: state.sensitive });
@@ -37,34 +34,17 @@ async function drawForms(patient, screen, state) {
   const again = (next) => drawForms(patient, screen, next);
   const content = [...head(screen, 'Pre-visit forms')];
   if (state.notice) content.push(state.notice);
-  content.push(...sensitiveNotice(forms, state, again));
+  // The toggle keeps the focus once the screen is drawn again.
+  content.push(...sensitiveNotice({
+    shown: forms.sensitiveShown, hidden: forms.hidden, mark: true,
+    hiddenWords: (n) => `${n} pre-visit ${n === 1 ? 'form is' : 'forms are'} not shown.`,
+    toggle: (sensitive) => again({ sensitive, focus: '[data-toggle="sensitive"]' }),
+  }));
   content.push(askSheet(patient, screen, forms, state, again));
   if (forms.sensitiveShown) content.push(...shownForms(patient, screen, forms, zone, state));
   // Nothing asked for yet: the list's one empty line, as when the forms are shown and there are none.
   else if (!(forms.hidden > 0)) content.push(el('h3', { textContent: 'Forms by visit' }), empty('No pre-visit forms.'));
   draw(screen, content, state.focus ?? true);
-}
-
-// The toggle is a link, as on the web's page and the lists screen, and keeps the focus once the screen is drawn again.
-function sensitiveNotice(forms, state, again) {
-  const toggle = (words, sensitive) => {
-    const control = link(words, () => again({ sensitive, focus: '[data-toggle="sensitive"]' }));
-    control.dataset.toggle = 'sensitive';
-    return control;
-  };
-  if (forms.sensitiveShown) {
-    const shown = notice('Sensitive items shown.', 'Your view is logged. ', 'info');
-    shown.dataset.sensitive = 'shown';
-    shown.append(toggle('Hide sensitive items', false));
-    return [shown];
-  }
-  if (forms.hidden > 0) {
-    const hidden = notice('Sensitive items hidden.', `${forms.hidden} pre-visit ${forms.hidden === 1 ? 'form is' : 'forms are'} not shown. `, 'info');
-    hidden.dataset.sensitive = 'hidden';
-    hidden.append(toggle('Show sensitive items', true));
-    return [hidden];
-  }
-  return [];
 }
 
 // "Ask for a form": the form, or why it isn't offered, in the page's words.
@@ -198,14 +178,12 @@ async function openAnswers(patient, screen, response, state) {
     notice('Sensitive items shown.', 'Your view is logged.', 'info'),
     ...form.needsReview.map((question) => notice('Needs review.', `Question ${question.number}, "${question.text}".`, 'danger')),
     section,
-    el('div', { className: 'sc-sheet' }, el('h3', { textContent: 'Answers' }), el('p', { textContent: form.prompt }), answers,
+    sheet('Answers', el('p', { textContent: form.prompt }), answers,
       ...(form.attribution ? [muted(form.attribution)] : [])),
   ]);
 }
 
-// One questionnaire's scores over time, as the page draws it (_Trend.cshtml, docs/brand: sc-trend), every place on the
-// chart the server's: the band under the follow-up value, the line, each score (a diamond when it needs follow-up), the
-// sentence that says what it shows, and every score in a table, so the chart is never the only way to read them.
+// One questionnaire's scores over time (_Trend.cshtml), every place on the chart the server's.
 const trend = (shown) => trendFigure({
   code: shown.code, title: shown.title, unit: null, summary: shown.summary, note: shown.note, clockName: shown.clockName,
   chart: { width: shown.width, height: shown.height, band: shown.band, line: shown.line, points: shown.points },

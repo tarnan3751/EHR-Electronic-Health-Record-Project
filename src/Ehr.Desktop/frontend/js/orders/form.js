@@ -1,14 +1,11 @@
-// The order form (Orders/New.cshtml): a new order, a change (`replaces`: a signed order is never edited, so the form
-// opens filled with it and "Sign changed order" signs a new one in its place), or a refill request's approval
-// (`refill`: the item fixed, the request beside it). The type is picked by its tab; the item from the type's catalog,
-// suggested as the clinician types; then the type's details. "Sign order" sends it all to the server, which holds it to
-// the page's rules (OrderSigning): its field messages go beside their fields. When it found a duplicate or something
-// against the order, or a note that doesn't stop it, the form asks the server again with the item, and shows what the
-// server found, in its words: the duplicate with its reason field, the warnings with the override reason, or the notes,
-// after which the next "Sign order" signs. Nothing is worked out here.
+// The order form (Orders/New.cshtml): a new order, a change (`replaces`: a signed order is never edited; "Sign changed
+// order" signs a new one in its place), or a refill request's approval (`refill`). The server holds every rule
+// (OrderSigning) and finds duplicates, warnings and notes; the form shows them in its words with the reason fields they
+// need. Nothing is worked out here.
 
-import { answerNotice, busy, el, focusAnswer, link, loading } from '../dom.js';
-import { ask, focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { answerNotice, busy, el, focusAnswer, link, loading, screenTitle, tag } from '../dom.js';
+import { focusFirst, read, refusal, textField, typeNames, when } from './common.js';
+import { ask } from '../tauri.js';
 
 // The form for { kind, replaces, refill }, as a screen to open (common.js, navigator).
 export function orderForm(options) {
@@ -17,10 +14,10 @@ export function orderForm(options) {
 }
 
 async function drawForm(place, nav, notice, mine, { kind, replaces, refill, proposal }) {
-  const head = heading(replaces ? 'Change order' : 'New order');
+  const head = screenTitle(replaces ? 'Change order' : 'New order');
   const body = el('div', { className: 'sc-formcard sc-formcard--wide sc-tabcard' }, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const args = { patient: nav.patient.id, query: { kind: kind ?? null, item: null, replaces: replaces ?? null, refill: refill ?? null, proposal: proposal ?? null } };
   const form = await read(nav, mine, body, 'orders_form', args, () => nav.reload());
   if (!form) return;
@@ -47,8 +44,6 @@ async function drawForm(place, nav, notice, mine, { kind, replaces, refill, prop
   if (!notice) start?.focus();
 }
 
-const typeNames = { lab: 'Lab', imaging: 'Imaging', medication: 'Medication', referral: 'Referral' };
-
 function orderFields(nav, form) {
   const element = el('form', { className: 'sc-form sc-formgrid', noValidate: true });
   element.dataset.orderForm = '';
@@ -58,7 +53,7 @@ function orderFields(nav, form) {
   if (form.refill) {
     const refill = form.refill;
     const asked = el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Refill request.' }), ' ', el('strong', { textContent: refill.medicationDisplay }));
-    if (refill.sensitive) asked.append(' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Sensitive' }));
+    if (refill.sensitive) asked.append(' ', tag('Sensitive', 'warning'));
     asked.append(`, requested by ${refill.askedBy}, ${when(refill.requestedAt)}. Signing this order approves the request.`);
     const chart = el('p', { textContent: `On the chart: ${refill.onChart}.` });
     if (refill.note) chart.append(el('br'), "Patient's note: ", el('span', { className: 'sc-note__text', textContent: refill.note }));
@@ -98,6 +93,7 @@ function orderFields(nav, form) {
   let checkedItem = null;
   const itemInput = item.querySelector('input');
   let typing = 0;
+  let typingTimer = null;
   itemInput.addEventListener('input', () => {
     // Another item: what was found for the last one no longer holds.
     if (checkedItem !== null && itemInput.value.trim().toLowerCase() !== checkedItem) {
@@ -109,7 +105,8 @@ function orderFields(nav, form) {
     const typed = itemInput.value.trim();
     if (form.itemFixed || typed.length < 2) return;
     const mine = ++typing;
-    setTimeout(async () => {
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(async () => {
       if (mine !== typing) return;
       const { value } = await ask('orders_catalog', { patient: nav.patient.id, kind: form.type, typed });
       if (mine !== typing || !value) return;
@@ -200,7 +197,7 @@ function found(check, form, kept) {
     section.dataset.orderSafety = stops ? 'reason' : 'information';
     section.append(el('ul', { className: 'sc-list' }, ...check.warnings.map((warning) => {
       const item = el('li', {}, el('strong', { textContent: warning.heading }), ' ',
-        el('span', { className: 'sc-tag sc-tag--warning', textContent: warning.severity }), el('br'), warning.advice);
+        tag(warning.severity, 'warning'), el('br'), warning.advice);
       item.dataset.safety = warning.kind;
       if (warning.detail) item.append(el('br'), warning.detail);
       item.append(el('br'), el('span', { className: 'sc-muted', textContent: warning.source }));
@@ -224,8 +221,7 @@ function notesWord(warnings) {
   return warnings.length === 1 ? 'warning' : 'warnings';
 }
 
-// The order the dictation proposed (Notes/_ProposedFromDictation.cshtml): the clinician's words as heard, marked in what
-// they said around them, with what was heard after them and the review's checks. Nothing in the form is filled in
+// The order the dictation proposed (Notes/_ProposedFromDictation.cshtml), as heard. Nothing in the form is filled in
 // from it.
 function proposedFromDictation(proposed) {
   const section = el('section', { className: 'sc-notice sc-notice--warning' },

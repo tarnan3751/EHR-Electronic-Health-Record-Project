@@ -1,13 +1,9 @@
-// "Book appointment", an action of a chart in the Patients view (patients/actions.js), as the web's booking page offers
-// it (Areas/Clinical/Pages/Schedule/New.cshtml): with which clinician, when (the clinic's clock), for how long and why.
-// The server opens the form only for a patient on the clinician's panel and holds a booking to the page's rules and
-// words, refusing a time the clinician is already booked for; nothing is kept here. main.js imports this once, which
-// registers the action. What a booking came to is one notice, which takes the focus (dom.js answerNotice); a form sent
-// back with mistakes puts the cursor in the first field to fix instead.
+// "Book appointment", a chart action, as the web's booking page (Areas/Clinical/Pages/Schedule/New.cshtml). The server
+// holds a booking to the page's rules and words; nothing is kept here. What a booking came to is one focused notice.
 
-import { actions, answerNotice, asAnswer, busy, el, failureNotice, focusAnswer, link, loading, showFields, title as heading } from '../dom.js';
+import { actions, answerNotice, asAnswer, busy, el, failureNotice, focusAnswer, link, loading, refuseFields, showFields, title as heading } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { confirmed, formPrefix, isUnconfirmed, labeled, markUnconfirmed, whenFields, whenValues } from './parts.js';
 import { openScheduleDay } from './view.js';
 
@@ -65,10 +61,7 @@ function draw(patient, screen, offered, notices = []) {
       // A time already booked, after a booking for this patient that wasn't confirmed, may be that booking.
       const fields = { ...failed.fields };
       if (fields.time && isUnconfirmed(patient.id)) fields.time = [...fields.time, MAY_BE_SAVED];
-      // One notice: the fields' messages beside them, any with no place on the form in it, and the cursor in the first.
-      const rest = showFields(form, fields);
-      formNotice.replaceChildren(answerNotice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
-      form.querySelector('[aria-invalid="true"]')?.focus();
+      refuseFields(form, formNotice, fields);
       return;
     }
     // Not confirmed: never sent again; the Schedule view shows that clinician's day, which lists it if it was booked,

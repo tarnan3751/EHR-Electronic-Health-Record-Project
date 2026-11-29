@@ -1,11 +1,10 @@
-// An order's results (Orders/Results.cshtml): the tests with their values, flagged when outside the reference range
-// and listed first, with the range; "Acknowledge results", which can't be undone; and, while the order still takes
-// results, entering the values the lab reported. Every flag, range and unit is the server's (ResultsAnswer), and so is
-// every place on the trends' charts: they are drawn here as the page draws them (_Trend.cshtml, sc-trend), in SVG.
+// An order's results (Orders/Results.cshtml). Every flag, range and unit, and every place on the trends' charts, is the
+// server's (ResultsAnswer).
 
-import { busy, el, empty, loading, muted, notice as standing, table, trendFigure } from '../dom.js';
+import { busy, el, empty, loading, muted, notice as standing, screenTitle, sheet, table, tag, trendFigure } from '../dom.js';
 import { clockInput } from '../schedule/parts.js';
-import { ask, focusFirst, heading, read, refusal, sheet, textField, when } from './common.js';
+import { focusFirst, read, refusal, textField, when } from './common.js';
+import { ask } from '../tauri.js';
 
 export function results(orderId) {
   const draw = (place, nav, notice, mine) => drawResults(place, nav, notice, mine, orderId);
@@ -14,11 +13,11 @@ export function results(orderId) {
 }
 
 async function drawResults(place, nav, notice, mine, orderId) {
-  const head = heading('Results');
+  const head = screenTitle('Results');
   // The screen's parts a stack apart (docs/brand: sc-stack), the trends and the acknowledgment included.
   const body = el('div', { className: 'sc-stack' }, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const order = await read(nav, mine, body, 'orders_results', { patient: nav.patient.id, order: orderId }, () => nav.reload());
   if (!order) return;
   head.textContent = `Results: ${order.display}`;
@@ -38,14 +37,14 @@ async function drawResults(place, nav, notice, mine, orderId) {
         if (test.fullName) name.title = test.fullName;
         const row = el('tr', { className: test.flag ? 'sc-table__flagged' : '' }, name,
           el('td', { className: 'sc-table__mono', textContent: test.value }),
-          el('td', {}, ...(test.flag ? [el('span', { className: 'sc-tag sc-tag--warning', textContent: test.flag })] : [])),
+          el('td', {}, ...(test.flag ? [tag(test.flag, 'warning')] : [])),
           el('td', { className: 'sc-table__mono', textContent: test.range }),
           el('td', { className: 'sc-table__mono', textContent: when(test.collectedAt) }));
         row.dataset.result = test.flag ? 'abnormal' : 'normal';
         return row;
       })));
     if (order.trends?.length) {
-      // Each test's values over time, this result with the patient's earlier ones (step 9).
+      // Each test's values over time, this result with the patient's earlier ones.
       parts.push(el('h3', { textContent: 'Trends' }), el('div', { className: 'sc-trends' }, ...order.trends.map(trend)));
     }
     parts.push(acknowledgment(nav, order));
@@ -136,8 +135,7 @@ function collectedAt(form) {
   return shownDay && time ? `${shownDay}T${time}` : '';
 }
 
-// One test's values over time (_Trend.cshtml): the chart, with the range as a band behind the line and values outside it
-// as diamonds, the sentence that says what it shows, and every value in a table, so the chart is never the only way.
+// One test's values over time (_Trend.cshtml, dom.js trendFigure).
 const trend = (shown) => trendFigure({
   code: shown.code, title: shown.title, unit: shown.unit, summary: shown.summary, note: shown.note, clockName: shown.clockName,
   chart: { width: shown.width, height: shown.height, band: shown.band, line: shown.line, points: shown.points },

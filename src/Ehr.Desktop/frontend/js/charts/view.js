@@ -17,16 +17,16 @@ export const chartsView = {
     byId('download-answer').replaceChildren();
     byId('draft-answer').replaceChildren();
   },
+  // The open chart is read again only while it is in sight: as the view comes into sight, and on each redraw then.
+  shown: refreshChart,
   render(view, signedIn) {
     // Only a clinician is told the offline charts can't be opened: no one else is offered them.
     renderOfflineAccess(view.offlineAvailable, signedIn && view.lock.clinician);
     setChartsUpdated(view.chartsUpdated);
-    // A live region beside when the charts were downloaded: how many drafts and recordings are waiting, when any are
-    // (docs/brand: "2 drafts or recordings waiting."). Written only when the count changes, so it isn't announced
-    // again on every redraw.
+    // A live region, written only when the count changes, so it isn't announced again on every redraw.
     setText(byId('clinical-waiting'), view.clinicalWaiting
       ? `${view.clinicalWaiting} ${view.clinicalWaiting === 1 ? 'draft or recording' : 'drafts or recordings'} waiting.`
       : '');
-    refreshChart();
+    if (!byId('charts-view').hidden) refreshChart();
   },
 };

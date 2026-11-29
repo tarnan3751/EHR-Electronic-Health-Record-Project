@@ -1,16 +1,10 @@
-// The chart's orders, as the web chart's Orders and Results panels show them (Chart.cshtml): the active orders with
-// "Change", "Discontinue…" and, for a lab order, "Enter results", the way to the discontinued orders, and the lab
-// orders with results in. Registered as two of the chart's actions (patients/actions.js): "Orders", and "New order",
-// which opens the order form ("Orders" takes { results: orderId } to open that order's results straight away, as the
-// inbox does with openChartAction('orders', { results, inbox })); and two with no button, which other screens open:
-// "refill-request" (the inbox, with openChartAction('refill-request', { request, inbox })) and "order-from-proposal"
-// (the dictation's review, with openChartAction('order-from-proposal', { proposal })). `inbox`, from the inbox, is the
-// way back to it, beside the chart's. The server decides what is offered: change and discontinue only for a patient on
-// the clinician's panel while the clinic's server answers (OrdersAnswer.Writable).
+// The chart's orders, as the web chart's Orders and Results panels (Chart.cshtml). Four chart actions: "Orders" (with
+// { results, inbox } from the inbox), "New order", and, with no button, "refill-request" ({ request, inbox }) and
+// "order-from-proposal" ({ proposal }). The server decides what is offered (OrdersAnswer.Writable).
 
-import { el, link, loading, muted } from '../dom.js';
+import { el, link, loading, muted, screenTitle, sheet, tag } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
-import { day, focusFirst, heading, navigator, read, sheet, when } from './common.js';
+import { day, focusFirst, navigator, read, when } from './common.js';
 import { orderForm } from './form.js';
 import { discontinueOrder, discontinuedOrders } from './discontinue.js';
 import { results } from './results.js';
@@ -36,7 +30,7 @@ registerChartAction({
   open: (patient, screen) => navigator(patient, screen).under(orders).open(orderForm({})),
 });
 
-// An order the clinician's dictation proposed (step 15), from the dictation's review: openChartAction('order-from-proposal',
+// An order the clinician's dictation proposed, from the dictation's review: openChartAction('order-from-proposal',
 // { proposal }). Signed, the form goes back to the orders. No button, as for a refill request.
 registerChartAction({
   id: 'order-from-proposal',
@@ -55,11 +49,11 @@ registerChartAction({
 
 // The orders, as the chart's Orders and Results panels: "New order" on the line above the title, then the active orders
 // and the results, each a panel (sc-sheet).
-export async function orders(place, nav, notice, mine) {
-  const head = heading('Orders');
+async function orders(place, nav, notice, mine) {
+  const head = screenTitle('Orders');
   const body = el('div', {}, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const answer = await read(nav, mine, body, 'orders_list', { patient: nav.patient.id }, () => nav.reload());
   if (!answer) return;
 
@@ -96,8 +90,8 @@ export async function orders(place, nav, notice, mine) {
     if (each.fullName) open.title = each.fullName;
     const item = el('li', {}, open);
     item.dataset.resulted = each.acknowledged ? 'acknowledged' : 'to-acknowledge';
-    if (each.abnormal > 0) item.append(' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Abnormal' }));
-    if (!each.acknowledged) item.append(' ', el('span', { className: 'sc-tag sc-tag--info', textContent: 'To acknowledge' }));
+    if (each.abnormal > 0) item.append(' ', tag('Abnormal', 'warning'));
+    if (!each.acknowledged) item.append(' ', tag('To acknowledge', 'info'));
     if (each.resultedAt) item.append(' ', el('span', { className: 'sc-muted', textContent: `· ${day(each.resultedAt)}` }));
     return item;
   }));

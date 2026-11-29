@@ -1,15 +1,13 @@
-// An emergency access's review, a screen of the Audit and Inbox views (screens.js), as the web's review page shows it
-// (Areas/Clinical/Pages/Admin/EmergencyAccess.cshtml): who used it, the patient by ID, when, the reason given and what
-// was done under it, then the review, or its form once the access has ended, for an administrator who isn't its
-// clinician. Times in UTC, labeled "UTC", as the audit log's are. The server holds a review to the page's rules and
-// says why when it refuses; nothing is kept here.
+// An emergency access's review, a screen of the Audit and Inbox views, as the web's review page
+// (Areas/Clinical/Pages/Admin/EmergencyAccess.cshtml). Times in UTC, labeled. The server holds the review's rules;
+// nothing is kept here.
 
 import {
-  actions, answerNotice, asAnswer, busy, cell, dash, el, empty, failureNotice, field, focusAnswer, muted, notice, showFields,
-  table, tag, title,
+  actions, answerNotice, asAnswer, busy, cell, dash, el, empty, failureNotice, field, focusAnswer, muted, notice,
+  refuseFields, table, tag, title,
 } from '../dom.js';
 import { utcTime } from '../time.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const outcomes = [['appropriate', 'Appropriate'], ['not-appropriate', 'Not appropriate']];
 
@@ -137,16 +135,14 @@ function reviewForm(screen, context) {
     field('Note', 'note', note, { required: true, id: `${id}-note` }),
     actions(submit, el('span', { className: 'sc-muted', id: `${id}-done-note`, textContent: 'This can\'t be undone.' })));
 
-  // A form that comes back with mistakes: each beside its field (the outcome's on its group, which showFields can't mark
-  // as one control), the notice above, and the cursor in the first field to fix.
+  // The outcome's radios are marked here: showFields can't mark a group as one control.
   const refuse = (fields) => {
-    const rest = showFields(form, fields);
     for (const radio of radios) {
       if (fields.outcome) radio.setAttribute('aria-invalid', 'true');
       else radio.removeAttribute('aria-invalid');
     }
-    formSays(notice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
-    (fields.outcome ? radios[0] : note).focus();
+    refuseFields(form, formNotice, fields, { say: notice, first: note });
+    formNotice.hidden = false;
   };
 
   form.addEventListener('submit', async (event) => {

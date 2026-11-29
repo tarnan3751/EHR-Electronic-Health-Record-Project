@@ -5,10 +5,11 @@
 // What to use (each is described where it is defined):
 //   elements       byId, el, button, link, show, setText, replaceChanged
 //   notices        notice (standing), answerNotice (answers an action: takes the focus), liveNotice (a passive update:
-//                  announced, never focused), asAnswer, asLive, focusAnswer, fillNotice, stated, failureNotice
-//   page head      backLink, pageHead, title
-//   forms          field, showFields, actions, busy
-//   the rest       tag, empty, muted, loading, table, cell, dash, version, patientBanner, trendFigure
+//                  announced, never focused), asAnswer, asLive, focusAnswer, fillNotice, stated, failureNotice,
+//                  sensitiveNotice
+//   page head      backLink, pageHead, title, screenTitle
+//   forms          field, showFields, refuseFields, actions, busy
+//   the rest       tag, sheet, empty, muted, loading, table, cell, dash, version, patientBanner, trendFigure
 
 // ---- Elements -------------------------------------------------------------------------------------------------------
 
@@ -29,9 +30,8 @@ export function button(label, onClick, className = 'sc-btn') {
   return element;
 }
 
-// A link that acts on the page, as the app bar's do: what opens a screen is a link, what does something a button
-// (docs/brand: "What does something is a button, what opens a view a link"). With 'sc-btn sc-btn--compact' it is
-// drawn as a compact button ("Add allergy"); inside sc-actions with no class it is the quiet "Cancel".
+// A link that acts on the page: what opens a screen is a link, what does something a button (docs/brand). With
+// 'sc-btn sc-btn--compact' it is drawn as a compact button; inside sc-actions with no class it is the quiet "Cancel".
 export function link(words, onClick, className = '') {
   const element = el('a', { href: '#', textContent: words, className });
   element.addEventListener('click', (event) => {
@@ -55,8 +55,7 @@ export function setText(element, text) {
   return true;
 }
 
-// Replaces `element`'s children only when `key` (the words or values they show) differs from the last time: the same
-// rule as setText, for content with elements in it. Returns whether it drew.
+// setText's rule for content with elements: replaces the children only when `key` differs. Returns whether it drew.
 const drawnKeys = new WeakMap();
 
 export function replaceChanged(element, key, ...children) {
@@ -81,8 +80,7 @@ export function replaceChanged(element, key, ...children) {
 //   - A notice drawn as part of a screen that has just opened, with the focus going to the screen's heading, is
 //     neither: plain notice().
 
-// A notice with no role and no focus: the standing kind ("Read-only.", "Sensitive items shown. Your view is logged."),
-// or one drawn with a screen as it opens.
+// A notice with no role and no focus: the standing kind ("Read-only."), or one drawn with a screen as it opens.
 export function notice(state, text = '', tone = 'warning') {
   return el('p', { className: `sc-notice sc-notice--${tone}` },
     el('span', { className: 'sc-notice__state', textContent: state }), text ? ` ${text}` : '');
@@ -125,6 +123,24 @@ export function focusAnswer(scope) {
   return true;
 }
 
+// The standing notice over a list with sensitive items: shown, "Sensitive items shown. Your view is logged." and "Hide
+// sensitive items"; else, with `hidden` of them left out, "Sensitive items hidden.", `hiddenWords(hidden)` and "Show
+// sensitive items"; else none. `what` names them ('items', 'addenda', 'summaries'). The link (data-toggle="sensitive")
+// calls `toggle(showing)`; `mark` puts data-sensitive="shown" or "hidden" on the notice. Returns [] or [notice].
+export function sensitiveNotice({ shown, hidden, hiddenWords, toggle, what = 'items', mark = false }) {
+  const say = (state, words, showing) => {
+    const said = notice(`Sensitive ${what} ${state}.`, `${words} `, 'info');
+    if (mark) said.dataset.sensitive = state;
+    const control = link(`${showing ? 'Show' : 'Hide'} sensitive ${what}`, () => toggle(showing));
+    control.dataset.toggle = 'sensitive';
+    said.append(control);
+    return [said];
+  };
+  if (shown) return say('shown', 'Your view is logged.', false);
+  if (hidden > 0) return say('hidden', hiddenWords(hidden), true);
+  return [];
+}
+
 // [state, sentence] for words that may start with a state of their own: "Not saved. The order changed." keeps "Not
 // saved." (a first sentence of at most three words); other words take `state`.
 function ownState(state, words) {
@@ -132,17 +148,15 @@ function ownState(state, words) {
   return own && own[1].split(' ').length <= 3 ? [own[1], own[2]] : [state, words ?? ''];
 }
 
-// A notice for words from the Rust side or the server, which may start with their own state; passive (asLive), as the
-// failures have always been. Wrap it in asAnswer() when it answers the person's action.
+// A notice for words from the Rust side or the server, which may start with their own state; passive (asLive). Wrap it
+// in asAnswer() when it answers the person's action.
 export function stated(state, words, tone) {
   const [shownState, sentence] = ownState(state, words);
   return asLive(notice(shownState, sentence, tone), tone);
 }
 
-// Fills a notice that is part of the page (index.html's #sign-in-problem, #sync-problem, …) with `words`, under
-// `state` unless they start with their own, or hides it when there are none. With no `state`, the words are the state
-// ("Offline charts updated Nov 29, 2026 01:06 CST."). Its role, if any, is the page's. Drawn only when something
-// changed, so a live region isn't announced again.
+// Fills a notice that is part of the page (#sync-problem, …) with `words` under `state` (with none, the words are the
+// state), or hides it. Its role is the page's; drawn only when something changed, so it isn't announced again.
 export function fillNotice(place, state, words, tone) {
   if (!words) {
     place.hidden = true;
@@ -189,15 +203,14 @@ export function failureNotice(failed, state, retry) {
 // The way back, "Back to chart": a link that calls `go`.
 export const backLink = (words, go) => link(words, go, 'sc-back');
 
-// The line above a title: each way back (a backLink, or an array of them: two ways back sit together on the left), in
-// its own <p>, then the page's own actions on the right as compact buttons.
+// The line above a title: the way back (or an array of two), then the page's own actions on the right.
 export function pageHead(backs, ...pageActions) {
   const ways = [backs].flat().filter(Boolean).map((back) => el('p', {}, back));
   return el('div', { className: 'sc-pagehead' }, ...ways, ...(pageActions.length ? [actions(...pageActions)] : []));
 }
 
 // A view's or a screen's title, which takes the focus when it opens: level 1 for a view, 2 for a screen drawn over the
-// chart (under the banner's h1). Tags (tag()) sit on its line, inside sc-title.
+// chart (under the banner's h1; screenTitle). Tags (tag()) sit on its line, inside sc-title.
 export function title(level, words, ...tags) {
   const heading = el(`h${level}`, { tabIndex: -1, textContent: words });
   if (tags.length) {
@@ -207,13 +220,14 @@ export function title(level, words, ...tags) {
   return heading;
 }
 
+export const screenTitle = (words, ...tags) => title(2, words, ...tags);
+
 // ---- Forms (docs/brand: TextField, sc-actions) ----------------------------------------------------------------------
 
 let fieldCount = 0;
 
-// A field: its label, " (required)" when it is, the control, an optional hint, and the place for its error, both tied
-// to the control by aria-describedby. The error's data-for is the field's name, for showFields, which also sets
-// aria-invalid. Each field gets an id of its own unless `id` is given.
+// A field: its label (with " (required)"), the control, an optional hint and the place for its error (data-for, its
+// name, for showFields), both tied to the control by aria-describedby.
 export function field(label, name, control, { required = false, hint = '', id } = {}) {
   const controlId = id ?? `field-${++fieldCount}`;
   control.id = controlId;
@@ -254,6 +268,22 @@ export function showFields(form, fields = {}) {
   return Object.entries(fields).filter(([name]) => !placed.has(name)).flatMap(([, messages]) => messages).join(' ');
 }
 
+// A form refused field by field: each message beside its field (showFields), one notice in `place`, "Not saved." (or
+// `state`) and the words of any field with no place on the form, else `fix`, and the cursor in the first field to fix,
+// else in `first`. `say` builds the notice as the form's other answers are said: answerNotice, notice or stated. With
+// `orAnswer`, a notice with no field to focus is the answer and takes the focus. Returns false, changing nothing, when
+// `fields` names none.
+export function refuseFields(form, place, fields, { state = 'Not saved.', fix = 'Fix the highlighted fields and try again.', say = answerNotice, first = null, orAnswer = false } = {}) {
+  if (!fields || !Object.keys(fields).length) return false;
+  const rest = showFields(form, fields);
+  const target = form.querySelector('[aria-invalid="true"]') ?? first;
+  const shown = say(state, rest || fix, 'danger');
+  place.replaceChildren(!target && orAnswer ? asAnswer(shown) : shown);
+  if (target) target.focus();
+  else if (orAnswer) focusAnswer(shown);
+  return true;
+}
+
 // A row of actions: the primary first, then the secondary, then "Cancel" as a quiet link (link('Cancel', …)).
 export function actions(...items) {
   return el('div', { className: 'sc-actions' }, ...items);
@@ -273,6 +303,9 @@ export async function busy(control, work) {
 
 // A tag (docs/brand: Tag): neutral, or in a tone ('success', 'warning', 'danger', 'info').
 export const tag = (text, tone) => el('span', { className: tone ? `sc-tag sc-tag--${tone}` : 'sc-tag', textContent: text });
+
+// A part of a screen (docs/brand: Sheet): its title (h3) over a hairline, then what is in it.
+export const sheet = (words, ...content) => el('section', { className: 'sc-sheet' }, el('h3', { textContent: words }), ...content);
 
 // A list or table with nothing in it: one quiet framed line ("No results."). Inside a chart panel, use muted() instead.
 export const empty = (text) => el('p', { className: 'sc-empty', textContent: text });

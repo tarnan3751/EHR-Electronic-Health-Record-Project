@@ -26,3 +26,23 @@ export async function call(command, args) {
     return undefined;
   }
 }
+
+// What a command refused because the window locked or the sign-in ended does: main.js gives a redraw, so the lock or
+// the sign-in takes the window (tauri.js comes after state.js in main.js's order, so it can't import it).
+let onStopped = () => {};
+
+export function setOnStopped(fn) {
+  onStopped = fn;
+}
+
+// Runs a command: { value } with its answer, or { failed } with how it didn't happen, as its kind (failureNotice, dom.js,
+// says it).
+export async function ask(command, args) {
+  try {
+    return { value: await invoke(command, args) };
+  } catch (problem) {
+    const failed = problem?.kind ? problem : { kind: 'problem', words: String(problem) };
+    if (failed.kind === 'stopped') onStopped();
+    return { failed };
+  }
+}
