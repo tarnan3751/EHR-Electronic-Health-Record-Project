@@ -187,11 +187,11 @@ static class DesktopPatientsApi
             ? NotOpen(onPrem)
             : Results.Ok(new PanelChange(gate.OnPanel, gate.EmergencyUntil is { } until ? new EmergencyAccess(until) : null));
 
-    static IResult NotOpen(OnPremStatus onPrem) =>
+    internal static IResult NotOpen(OnPremStatus onPrem) =>
         Results.Json(new Refusal(onPrem.IsReachable ? NotYours : NotYoursNotNow, RefusalCodes.NotOnPanel), statusCode: StatusCodes.Status403Forbidden);
 
     // One transaction for a write, committed when the handler returns, as a page's post is (DatabaseTransactionFilter).
-    static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
+    internal static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var result = await write();
@@ -201,7 +201,7 @@ static class DesktopPatientsApi
 
     // One snapshot for the watermark and the reads (ChangeLog.WatermarkAsync), committed before the answer is written,
     // so the reads' audit events are saved with them, as a page's are. Not cancellable once done (DatabaseTransactionFilter).
-    static async Task<IResult> InSnapshotAsync(EhrDbContext db, AuditSource site, Func<CopyOf, Task<IResult>> read, CancellationToken cancellationToken)
+    internal static async Task<IResult> InSnapshotAsync(EhrDbContext db, AuditSource site, Func<CopyOf, Task<IResult>> read, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         var watermark = await ChangeLog.WatermarkAsync(db, cancellationToken);

@@ -406,6 +406,25 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         return new DiscontinuedOrders(patient, allergies, [.. orders.Take(limit)], orders.Count > limit);
     }
 
+    // UC 1 and step 7, for the desktop's orders screen (Ehr.Web's Api/Desktop/DesktopOrdersApi): a patient's active orders,
+    // newest first, as the chart lists them, and their lab orders with results in, as the chart's Results panel lists
+    // them, which the desktop's chart read leaves out. One view of one patient: one recorded read of the patient, with the
+    // orders' part, as the order pages record theirs.
+    public async Task<PatientOrders?> OrdersAsync(Guid id, int resulted, CancellationToken cancellationToken)
+    {
+        var patient = await db.Patients.AsNoTracking().SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
+        if (patient is null)
+        {
+            return null;
+        }
+
+        var active = await ActiveOrders(id, catalogCode: null).ToListAsync(cancellationToken);
+        var results = await ResultedOrdersAsync(id, resulted, cancellationToken);
+        audit.Record(AuditActions.Read, patient.Id, PatientsTable, patient.Id, part: AuditParts.Orders);
+        await db.SaveChangesAsync(cancellationToken);
+        return new PatientOrders(patient, active, results);
+    }
+
     // The allergies a patient has now, the high-risk ones first.
     IQueryable<AllergyIntolerance> CurrentAllergies(Guid id) =>
         db.AllergyIntolerances.AsNoTracking()
