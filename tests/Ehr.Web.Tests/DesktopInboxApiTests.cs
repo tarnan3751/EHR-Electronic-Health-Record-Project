@@ -5,9 +5,11 @@ using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
 using Ehr.Data.Inbox;
+using Ehr.Domain.Accounts;
 using Ehr.Domain.Inbox;
 using Ehr.Domain.Phi;
 using Ehr.Web.Api.Desktop;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
@@ -21,6 +23,8 @@ namespace Ehr.Web.Tests;
 public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
 {
     const string Inbox = "/api/desktop/inbox";
+
+    const string InboxCount = "/api/desktop/inbox/count";
 
     static string Threads(Guid patient) => $"/api/desktop/patients/{patient}/messages";
 
@@ -146,6 +150,87 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         }
 
         Assert.False(await InboxTests.IsDoneAsync(apps, mine));
+    }
+
+    // The app bar's count: what the web's app bar shows the same account, for a clinician, an administrator and an
+    // account with both roles (every item once); it drops when an item is marked done, and it records nothing, as on the
+    // web. Uncacheable, and refused to a build older than the minimum.
+    [Fact]
+    public async Task The_inbox_count_is_the_web_app_bars_for_either_role_and_records_nothing()
+    {
+        var (clinician, patient, staff, _) = await CareAsync(apps, "Dr. Desk Count");
+        var first = await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: one to count", patient);
+        await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: two to count", patient);
+        var done = await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: already done", patient);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(apps.OnPrem, $"{Inbox}/{done}/done", await apps.DesktopSignInAsync(apps.OnPrem, clinician), null)).StatusCode);
+        var admin = await apps.CreateStaffAsync("Desk Count Admin", StaffRoles.Admin);
+        await InboxTests.AddAsync(apps, admin.Id, "Synthetic: an access to review", patient, InboxItemKind.EmergencyAccessReview);
+        var dual = await apps.CreateStaffAsync("Dr. Desk Count Dual", StaffRoles.Clinician, StaffRoles.Admin);
+        await InboxTests.AddAsync(apps, dual.Id, "Synthetic: a clinician's item", patient);
+        await InboxTests.AddAsync(apps, dual.Id, "Synthetic: an administrator's item", patient, InboxItemKind.UnroutedResult);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+
+        foreach (var (account, expected) in new[] { (clinician, 2), (admin, 1), (dual, 2) })
+        {
+            var accountToken = account == clinician ? token : await apps.DesktopSignInAsync(apps.OnPrem, account);
+            var before = await EventsByAsync(account.Id);
+            using (var answered = await SendAsync(apps.OnPrem, HttpMethod.Get, InboxCount, accountToken, null))
+            {
+                Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
+                Assert.Equal("no-store", answered.Headers.CacheControl?.ToString());
+                Assert.Equal($$"""{"waiting":{{expected}}}""", await answered.Content.ReadAsStringAsync(Cancel));
+            }
+
+            Assert.Equal(before, await EventsByAsync(account.Id));
+            var page = await (account == clinician ? staff : await SignInAsync(apps.OnPrem, account)).Client.GetStringAsync("/inbox", Cancel);
+            Assert.Contains($"""<span class="sc-visually-hidden">, </span>{expected}<span class="sc-visually-hidden"> to do</span>""", page);
+        }
+
+        using (var marked = await PostAsync(apps.OnPrem, $"{Inbox}/{first}/done", token, null))
+        {
+            Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
+        }
+
+        Assert.Equal(1, (await DesktopPatientsApiTests.ReadAsync<InboxCount>(apps.OnPrem, InboxCount, token)).Waiting);
+
+        await using var minimum = apps.OnPrem.WithWebHostBuilder(builder => builder.UseSetting("Ehr:Desktop:MinimumVersion", "99.0.0"));
+        using var old = await SendAsync(minimum, HttpMethod.Get, InboxCount, token, null);
+        Assert.Equal(HttpStatusCode.UpgradeRequired, old.StatusCode);
+    }
+
+    // The count is refused as the desktop's other routes refuse: no token, a bad one, a staff or portal cookie, each a
+    // 401 and no redirect; a signed-out or revoked token a 401 with the sign-in's marker.
+    [Fact]
+    public async Task The_inbox_count_is_refused_without_a_desktop_token_that_works()
+    {
+        var (clinician, patient, staff, portal) = await CareAsync(apps, "Dr. Desk Count Refused");
+        await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: not to be counted", patient);
+        foreach (var refused in new[]
+        {
+            await SendAsync(apps.OnPrem, HttpMethod.Get, InboxCount, null, null),
+            await SendAsync(apps.OnPrem, HttpMethod.Get, InboxCount, "not-a-token", null),
+            await Client(apps.OnPrem, staff.Jar, followRedirects: false).GetAsync(InboxCount, Cancel),
+            await Client(apps.OnPrem, portal.Jar, followRedirects: false).GetAsync(InboxCount, Cancel),
+        })
+        {
+            using (refused)
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+                Assert.Null(refused.Headers.Location);
+            }
+        }
+
+        var signedOut = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        Assert.Equal(HttpStatusCode.NoContent, (await PostAsync(apps.OnPrem, "/api/desktop/sign-out", signedOut, null)).StatusCode);
+        var revoked = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var admin = await apps.DesktopSignInAsync(apps.OnPrem, await apps.CreateStaffAsync("Desk Count Revoker", StaffRoles.Admin));
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(apps.OnPrem, $"{DesktopAdminApi.Path}/staff/{clinician.Id}/desktop-sign-ins/revoke", admin, null)).StatusCode);
+        foreach (var (token, marker) in new[] { (signedOut, (string?)null), (revoked, DesktopTokenHandler.Revoked) })
+        {
+            using var refused = await SendAsync(apps.OnPrem, HttpMethod.Get, InboxCount, token, null);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.Equal(marker, refused.Headers.TryGetValues(DesktopTokenHandler.SignInHeader, out var values) ? values.Single() : null);
+        }
     }
 
     // "Mark done" only for an item this list offers it for: an administrator's kind, the account's own though it is, is
@@ -604,6 +689,10 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         WHERE actor_id = @a AND patient_id = @p AND NOT action = ANY(@reads) AND occurred_at >= @since AND occurred_at < @until ORDER BY 1
         """,
         ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since), ("until", until ?? DateTimeOffset.MaxValue));
+
+    // How many audit events the account has, by anyone's request.
+    async Task<string> EventsByAsync(Guid actor) =>
+        (await apps.QueryAsync("SELECT count(*)::text FROM ehr.audit_events WHERE actor_id = @a", ("a", actor))).Single();
 
     // "action table" for each event by the account about one inbox item that isn't a read.
     Task<List<string>> WritesAsync(Guid actor, Guid item) => apps.QueryAsync(

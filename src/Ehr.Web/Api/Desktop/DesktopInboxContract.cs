@@ -6,6 +6,10 @@ namespace Ehr.Web.Api.Desktop;
 // message pages show, field for field, so the desktop app's screens read the same. Times are UTC; ClinicTimeZone, an
 // IANA name, is the zone the desktop writes them in, as the pages do.
 
+// The app bar's count (GET /api/desktop/inbox/count), for a clinician's or an administrator's token: how many items in
+// the account's own inbox still need action, the number the web's app bar shows.
+public sealed record InboxCount(int Waiting);
+
 // The clinician's inbox: the page's items but those an administrator is given as one (DesktopAdminApi's inbox), what
 // needs action, or with done=true what was done, in the page's order, up to Limit, and More when there are more of
 // those. NotNow: off-site while the clinic's server can't be reached, the page's words for why nothing can be marked

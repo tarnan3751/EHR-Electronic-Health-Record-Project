@@ -77,6 +77,18 @@ public static class DesktopInboxApi
         return inbox;
     }
 
+    // The app bar's count, GET /api/desktop/inbox/count: how many items in the signed-in account's inbox still need
+    // action, as the web's app bar counts them for a clinician and an administrator alike (InboxCountFilter,
+    // PhiReader.InboxCountAsync), so an account with both roles has every item once. Under the desktop group itself, so
+    // the Desktop policy, either role's token, and not this file's inbox group, which is a clinician's only; refused to a
+    // build older than the minimum. A number about their own work, which says nothing about any patient: not a recorded
+    // read, as on the web, and no copy named. Uncacheable (IdentifyAsync).
+    public static RouteHandlerBuilder MapDesktopInboxCount(this RouteGroupBuilder desktop) =>
+        desktop.MapGet("/inbox/count", CountAsync).RequireDesktopVersion().AddEndpointFilter(DesktopPatientsApi.IdentifyAsync);
+
+    static Task<IResult> CountAsync(EhrDbContext db, PhiReader phi, CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InTransactionAsync(db, async () => Results.Ok(new InboxCount(await phi.InboxCountAsync(cancellationToken))), cancellationToken);
+
     // Under the patients group (DesktopPatientsApi), whose filter has already made the answers uncacheable and the
     // clinician known.
     public static RouteGroupBuilder MapDesktopMessages(this RouteGroupBuilder patients)
