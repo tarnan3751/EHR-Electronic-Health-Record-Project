@@ -82,6 +82,10 @@ pub struct Sync {
     /// The server that last answered a round or a request a person asked for, which such a request tries first
     /// (request.rs); none until one has.
     last_answered: Mutex<Option<String>>,
+    /// The cloud app's protected note of this session's latest save (Ehr-Last-Save, request.rs), with the token it was
+    /// answered for: sent back on that token's requests so the cloud app answers them from where the save can be seen.
+    /// In memory only, never in the credential store or a log.
+    last_save: Mutex<Option<(String, String)>>,
 }
 
 /// How the server ended things, for the lock (main.rs).
@@ -201,6 +205,7 @@ impl Sync {
             ending: Mutex::new(None),
             update_required: AtomicBool::new(false),
             last_answered: Mutex::new(None),
+            last_save: Mutex::new(None),
         })
     }
 
@@ -394,6 +399,7 @@ impl Sync {
         let mut current = self.session();
         key::save_session(&self.saved, &session).map_err(SignInFailure::Refused)?;
         *current = Some(session);
+        self.forget_last_save();
         Ok(())
     }
 
@@ -919,6 +925,7 @@ impl Sync {
             session.ended = true;
             let _ = key::save_session(&self.saved, session);
             self.ended(Ending::Session);
+            self.forget_last_save();
         }
     }
 
@@ -947,6 +954,14 @@ impl Sync {
         }
     }
 
+    /// The session is gone or replaced: its last save's note goes with it (request.rs).
+    fn forget_last_save(&self) {
+        *self
+            .last_save
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     /// `server` answered: the requests a person asks for try it first (request.rs).
     fn answered_by(&self, server: &str) {
         *self
@@ -965,6 +980,7 @@ impl Sync {
             return Ok(());
         }
         *current = None;
+        self.forget_last_save();
         key::delete(&self.saved)
     }
 }

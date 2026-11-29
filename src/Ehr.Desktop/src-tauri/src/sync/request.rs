@@ -16,6 +16,11 @@
 //! over a server that can't be reached or answers 5xx (the cloud app answers 503 while it can't reach the clinic's
 //! server), as the lock's unlock does.
 //!
+//! Off-site, the cloud app answers a write it forwarded with a protected note of the save (Ehr-Last-Save), and every
+//! later request with the same token sends it back, so that the cloud app answers the reads from the clinic's server
+//! until its own copy has the save, and the person sees what they just saved. The server decides where a read is
+//! answered: nothing here waits or tries again for it.
+//!
 //! The lock is the commands' to check (`app.unlocked()`, main.rs), as for everything else they do: nothing here knows
 //! whether the window is locked.
 
@@ -92,6 +97,11 @@ pub struct Answered<T> {
 
 const COPY_SITE: &str = "ehr-copy-site";
 const COPY_POSITION: &str = "ehr-copy-position";
+/// The cloud app's protected note of the session's latest save, which it answers a forwarded write with
+/// (src/Ehr.Web/Forwarding/LastSaveCookie.cs). Sent back on every later request with the same token, so that until its
+/// copy has the save it sends the reads to the clinic's server, where the save can be seen; an empty one in an answer
+/// says to forget it. Opaque here, and in memory only (Sync::last_save).
+const LAST_SAVE: &str = "ehr-last-save";
 
 /// The copy a response's headers name: its site, and its position when sent.
 fn named_copy(response: &Response) -> Option<CopyOf> {
@@ -182,10 +192,19 @@ impl Sync {
             }
             Some(session) => session.token.clone(),
         };
+        let last_save = self.last_save_for(&token);
         let mut unreachable = Vec::new();
         let mut cant_answer = None;
         for server in self.answering_order() {
-            let response = match to(&server).bearer_auth(&token).send().await {
+            let mut request = to(&server).bearer_auth(&token);
+            if let Some(last_save) = &last_save {
+                request = request.header(LAST_SAVE, last_save);
+            }
+            let answer = request.send().await;
+            if let Ok(response) = &answer {
+                self.heard_last_save(&token, last_save.as_deref(), response);
+            }
+            let response = match answer {
                 Ok(response) => response,
                 // A write sent, or perhaps sent: the connection was made, and the answer lost.
                 Err(error) if sent == Sent::Once && !error.is_connect() => {
@@ -222,6 +241,44 @@ impl Sync {
         Err(Failure::Unreachable(
             cant_answer.unwrap_or_else(|| couldnt_connect(&unreachable)),
         ))
+    }
+
+    /// The last save's note kept for `token`, if any.
+    fn last_save_for(&self, token: &str) -> Option<String> {
+        self.last_save
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(kept_for, _)| kept_for == token)
+            .map(|(_, value)| value.clone())
+    }
+
+    /// What an answer to a request with `token`, which sent `sent` as the last save's note, says of it: a new note is
+    /// kept for that token while it is still the session's; an empty one forgets the note that request sent, and only
+    /// that one, so the answer to a read that crossed a write's doesn't forget the write's newer note.
+    fn heard_last_save(&self, token: &str, sent: Option<&str>, response: &Response) {
+        let Some(value) = response
+            .headers()
+            .get(LAST_SAVE)
+            .and_then(|value| value.to_str().ok())
+        else {
+            return;
+        };
+        let current = self.still_signed_in_with(token);
+        let mut kept = self
+            .last_save
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !value.is_empty() {
+            if current {
+                *kept = Some((token.to_owned(), value.to_owned()));
+            }
+        } else if kept
+            .as_ref()
+            .is_some_and(|(kept_for, note)| kept_for == token && Some(note.as_str()) == sent)
+        {
+            *kept = None;
+        }
     }
 
     /// The servers, the one that last answered first, then the others in their built-in order.
@@ -757,6 +814,91 @@ mod tests {
         );
         assert!(server.requests().is_empty(), "nothing sent");
         assert_eq!(client.take_ending(), None, "nothing new to tell the lock");
+    }
+
+    /// The cloud app's note of a save, from a write's answer, is sent back on every later request with the same token:
+    /// the next read, the next write and a repeatable POST. An answer with an empty one forgets it. None of it reaches
+    /// the credential store.
+    #[tokio::test]
+    async fn a_saves_note_is_sent_back_until_an_answer_says_to_forget_it() {
+        let server = FakeServer::start_with_headers(|request| {
+            let header = if request.0.contains("/save") {
+                "Ehr-Last-Save: note-of-the-save\r\n"
+            } else if request.0.contains("/forget") {
+                "Ehr-Last-Save: \r\n"
+            } else {
+                ""
+            };
+            (200, "{}".to_owned(), header.to_owned())
+        });
+        let credentials = credentials(Some(offline_session()));
+        let client = client_with(&[&server.url], &credentials);
+        let note = Some("note-of-the-save".to_owned());
+
+        let _: Answered<Value> = client.get("read", "/api/read").await.unwrap();
+        let _: Answered<Value> = client.post("save", "/api/save", NO_BODY).await.unwrap();
+        let _: Answered<Value> = client.get("read", "/api/read").await.unwrap();
+        let _: Answered<Value> = client.post("write", "/api/write", NO_BODY).await.unwrap();
+        let _: Answered<Value> = client
+            .post_repeatable("read", "/api/read", NO_BODY)
+            .await
+            .unwrap();
+        let _: Answered<Value> = client.get("read", "/api/forget").await.unwrap();
+        let _: Answered<Value> = client.get("read", "/api/read").await.unwrap();
+
+        assert_eq!(
+            server.last_saves(),
+            [
+                None,
+                None,
+                note.clone(),
+                note.clone(),
+                note.clone(),
+                note,
+                None
+            ]
+        );
+        assert_eq!(saved(&credentials), Some(offline_session()), "not stored");
+    }
+
+    /// A note is the token's it was answered for: after a new sign-in, the old one isn't sent.
+    #[tokio::test]
+    async fn a_saves_note_is_not_sent_with_another_sign_in() {
+        let mut signed_in_again = offline_session();
+        signed_in_again["token"] = json!("another-token");
+        let answer = signed_in_again.clone();
+        let server = FakeServer::start_with_headers(move |request| {
+            if request.0.contains("/sign-in") {
+                (200, answer.to_string(), String::new())
+            } else {
+                let header = "Ehr-Last-Save: note-of-the-save\r\n";
+                let header = if request.0.contains("/save") {
+                    header
+                } else {
+                    ""
+                };
+                (200, "{}".to_owned(), header.to_owned())
+            }
+        });
+        let credentials = credentials(Some(offline_session()));
+        let client = client_with(&[&server.url], &credentials);
+
+        let _: Answered<Value> = client.post("save", "/api/save", NO_BODY).await.unwrap();
+        client
+            .sign_in("someone@example.test", "password", "123456")
+            .await
+            .unwrap();
+        let _: Answered<Value> = client.get("read", "/api/read").await.unwrap();
+
+        let requests = server.requests();
+        assert_eq!(requests[2].0, "GET /api/read");
+        assert_eq!(requests[2].1.as_deref(), Some("Bearer another-token"));
+        assert_eq!(server.last_saves()[2], None);
+        assert_eq!(
+            saved(&credentials),
+            Some(signed_in_again),
+            "only the session is stored"
+        );
     }
 
     /// A refusal that names the copy that refused, beside its words, gives the copy too; one whose copy isn't
