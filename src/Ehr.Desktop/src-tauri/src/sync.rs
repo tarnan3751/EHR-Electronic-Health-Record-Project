@@ -1066,7 +1066,7 @@ fn reason(error: &reqwest::Error) -> String {
 /// The desktop sync tests: also TC-UC8-06 (NFR-10). CI's desktop job (.github/workflows/ci.yml) runs them on macOS and
 /// Windows, the team's two platforms.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::path::Path;
@@ -1110,17 +1110,17 @@ mod tests {
         json!({ "id": id, "shortcut": shortcut, "body": "Text", "version": version, "updatedAt": "2026-10-07T00:00:00+00:00" })
     }
 
-    pub(super) fn memory_store() -> Mutex<Store> {
+    pub(crate) fn memory_store() -> Mutex<Store> {
         Mutex::new(Store::open(Path::new(":memory:"), &[7; 32]).unwrap())
     }
 
     /// The session a sign-in returns, as the tests' servers send it.
-    pub(super) fn session() -> Value {
+    pub(crate) fn session() -> Value {
         json!({ "token": "the-token", "displayName": "Dr. Example", "expiresAt": "2026-11-26T12:34:56.789Z" })
     }
 
     /// A credential store in memory, so the tests never touch the real one; holding `session`, if any.
-    pub(super) fn credentials(session: Option<Value>) -> Arc<mock::Store> {
+    pub(crate) fn credentials(session: Option<Value>) -> Arc<mock::Store> {
         let credentials = mock::Store::new().unwrap();
         if let Some(session) = session {
             saved_entry(&credentials)
@@ -1138,12 +1138,12 @@ mod tests {
     }
 
     /// The session kept in `credentials`, if any.
-    pub(super) fn saved(credentials: &mock::Store) -> Option<Value> {
+    pub(crate) fn saved(credentials: &mock::Store) -> Option<Value> {
         let json = saved_entry(credentials).get_password().ok()?;
         Some(serde_json::from_str(&json).unwrap())
     }
 
-    pub(super) fn client_with(servers: &[&str], credentials: &mock::Store) -> Sync {
+    pub(crate) fn client_with(servers: &[&str], credentials: &mock::Store) -> Sync {
         Sync::new(
             servers.iter().map(|server| (*server).to_owned()).collect(),
             saved_entry(credentials),
@@ -1633,7 +1633,7 @@ mod tests {
     }
 
     /// A session with offline charts, signed in a while ago.
-    pub(super) fn offline_session() -> Value {
+    pub(crate) fn offline_session() -> Value {
         let mut session = session();
         session["offlineAccess"] = json!({ "clinicianId": "018f0000-0000-7000-8000-0000000000c1", "expiresUnixSeconds": 4_102_444_800u64 });
         session
@@ -1667,6 +1667,7 @@ mod tests {
                         allergy_status: None,
                         notes: vec![],
                         clinic_time_zone: None,
+                        latest_vitals: None,
                     }],
                 )
                 .unwrap();
@@ -2095,6 +2096,7 @@ mod tests {
                     allergy_status: None,
                     notes: vec![],
                     clinic_time_zone: None,
+                    latest_vitals: None,
                 }],
             )
             .unwrap();

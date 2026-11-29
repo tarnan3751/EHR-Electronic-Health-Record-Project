@@ -44,6 +44,40 @@
   margin: var(--space-8) 0 0;
 }
 
+/* The Patients view's chart: the banner and the notices apart from what follows; a signed note, a card set in on its
+   panel, its parts under small captions. */
+#patient-banner,
+#patients-notice,
+#patient-notice,
+#patient-sensitive {
+  margin: 0 0 var(--space-4);
+}
+
+.desktop-note {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+}
+
+.desktop-note > summary {
+  padding: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.desktop-note h4 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.desktop-note p {
+  margin: 0;
+}
+
 /* The downloaded charts: one button per patient, in a column, framed. */
 .desktop-panel {
   max-width: var(--width-reading);

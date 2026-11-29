@@ -19,10 +19,11 @@
     <div class="sc-appbar__brand">
       <img class="sc-appbar__logo" src="img/swiftchart-lockup-reversed.png" alt="SwiftChart" width="105" height="24">
     </div>
-    <!-- The two views (docs/brand: AppBar), shown while someone is signed in: the work on the left and Quick text,
-         the clinician's own, on the right, as in the web app. js/views.js shows the one chosen, and offers Offline charts
-         to a clinician only: an administrator's sign-in has Quick text alone. -->
+    <!-- The views (docs/brand: AppBar), shown while someone is signed in: the work on the left and Quick text,
+         the clinician's own, on the right, as in the web app. js/views.js shows the one chosen, and offers Patients and
+         Offline charts to a clinician only: an administrator's sign-in has Quick text alone. -->
     <nav id="views" class="sc-appbar__nav" aria-label="Main" hidden>
+      <a class="sc-appbar__link" href="#patients" data-view="patients-view">Patients</a>
       <a class="sc-appbar__link" href="#charts" data-view="charts-view">Offline charts</a>
       <div class="sc-appbar__account">
         <a class="sc-appbar__link" href="#quick-text" data-view="phrases">Quick text <span id="conflict-count" class="sc-appbar__count" hidden></span></a>
@@ -85,7 +86,57 @@
 
     <p id="request-error" class="sc-notice sc-notice--danger" role="alert" hidden></p>
 
-    <!-- Offline charts, the first view: its title with the way to the web app beside it, which is offered while a
+    <!-- Patients, the first view, as on the web (Areas/Clinical/Pages/Patients): My patients and the search, then a
+         chart, an inner screen with the way back. Read-only; what the server answered is kept, and shown without one
+         (js/patients/, src-tauri/src/patients.rs). -->
+    <section id="patients-view" hidden>
+      <div id="patients-list">
+        <div class="sc-titlebar">
+          <h1 tabindex="-1">Patients</h1>
+          <button type="button" id="patients-refresh" class="sc-btn">Refresh</button>
+        </div>
+        <form id="patient-search" class="sc-search" role="search">
+          <div class="sc-field">
+            <label class="sc-field__label" for="search-name">Name</label>
+            <input type="search" name="name" id="search-name" class="sc-field__input" autocomplete="off">
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="search-birthdate">Date of birth</label>
+            <input type="date" name="birthdate" id="search-birthdate" class="sc-field__input">
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="search-mrn">MRN</label>
+            <input type="search" name="mrn" id="search-mrn" class="sc-field__input sc-field__input--mono" autocomplete="off">
+          </div>
+          <button class="sc-btn sc-btn--primary">Search</button>
+          <button type="button" id="search-clear" class="sc-btn sc-btn--quiet">Clear</button>
+        </form>
+        <p id="patients-notice" class="sc-notice" role="status" hidden></p>
+        <div id="patients-results"></div>
+      </div>
+      <div id="patient-screen" hidden>
+        <div class="sc-pagehead">
+          <p><a href="#patients" id="patient-back" class="sc-back">Back to patients</a></p>
+          <div class="sc-actions">
+            <button type="button" id="patient-refresh" class="sc-btn">Refresh</button>
+          </div>
+        </div>
+        <section id="patient-banner" class="sc-banner" aria-label="Patient" hidden>
+          <h1 id="patient-name" class="sc-banner__name" tabindex="-1"></h1>
+          <div class="sc-banner__meta">
+            <span>MRN <span id="patient-mrn" class="sc-banner__mrn"></span></span>
+            <span id="patient-born"></span>
+            <span id="patient-gender" class="sc-banner__gender"></span>
+          </div>
+          <div id="patient-allergies" class="sc-banner__end"></div>
+        </section>
+        <p id="patient-notice" class="sc-notice" role="status" hidden></p>
+        <div id="patient-sensitive" class="sc-notice sc-notice--info" hidden></div>
+        <div id="patient-chart" class="sc-chart"></div>
+      </div>
+    </section>
+
+    <!-- Offline charts: its title with the way to the web app beside it, which is offered while a
          server answers (main.rs, open_in_browser). -->
     <section id="charts-view" hidden>
       <div class="sc-titlebar">

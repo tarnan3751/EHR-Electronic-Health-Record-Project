@@ -9,7 +9,7 @@ One PostgreSQL 18 primary at the clinic owns every write. A cloud server serves 
 - **Clinicians** search the clinic's patients, keep a panel, and work from a chart with allergies, medications, diagnoses, vital signs, results, notes and appointments. They sign orders with allergy and interaction checks, write and sign SOAP notes, dictate into a draft they review field by field, and work through the inbox, messages and refill requests.
 - **Patients** register with a code from the clinic, then see their results, appointments and visit summaries, message the care team, request refills, fill in pre-visit forms, download their record, see who viewed it, and share access with a family member or carer.
 - **Administrators** manage staff accounts, read the audit log and review every break-the-glass access.
-- **The desktop app** keeps quick text and, for clinicians, offline charts in an encrypted local database, synced with the servers. Clinicians and administrators sign in to it.
+- **The desktop app** keeps quick text and, for clinicians, offline charts in an encrypted local database, synced with the servers, and draws its own read-only Patients screens (My patients, the search and a chart) from the server's API, keeping what it answered for when no server answers. Clinicians and administrators sign in to it.
 
 [docs/features.md](docs/features.md) lists what is built and what isn't. Each use case has its own document (see [Documentation](#documentation)).
 
@@ -115,7 +115,7 @@ CI (`.github/workflows/ci.yml`) runs on every push. It builds and tests the web 
 
 ## Desktop app
 
-The desktop app (`src/Ehr.Desktop`) is a Tauri 2 app. It keeps quick text, offline charts and unsent work in a SQLCipher database whose key is in the macOS Keychain, Windows Credential Manager or, on Linux, the Secret Service (GNOME Keyring or KDE Wallet). It syncs with the on-prem app, or with the cloud app when the clinic can't be reached, and makes every network call from Rust. With the stack running:
+The desktop app (`src/Ehr.Desktop`) is a Tauri 2 app. It keeps quick text, offline charts, the patients and charts its Patients view last read, and unsent work in a SQLCipher database whose key is in the macOS Keychain, Windows Credential Manager or, on Linux, the Secret Service (GNOME Keyring or KDE Wallet). It syncs with the on-prem app, or with the cloud app when the clinic can't be reached, and makes every network call from Rust. With the stack running:
 
 ```
 cd src/Ehr.Desktop/src-tauri

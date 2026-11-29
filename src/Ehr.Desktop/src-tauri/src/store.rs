@@ -163,6 +163,59 @@ impl Store {
         Ok(charts::updated(&self.connection, owner)?)
     }
 
+    /// The Patients view's panel list and its state (patients.rs).
+    pub fn panel_list(
+        &self,
+        owner: Uuid,
+    ) -> Result<(Vec<charts::PanelPatient>, Option<charts::PanelState>)> {
+        Ok(charts::panel_list(&self.connection, owner)?)
+    }
+
+    pub fn replace_panel_list(
+        &mut self,
+        owner: Uuid,
+        patients: &[charts::PanelPatient],
+        state: &charts::PanelState,
+    ) -> Result<()> {
+        Ok(charts::replace_panel_list(
+            &mut self.connection,
+            owner,
+            patients,
+            state,
+        )?)
+    }
+
+    pub fn clinic_zone(&self, owner: Uuid) -> Result<Option<String>> {
+        Ok(charts::clinic_zone(&self.connection, owner)?)
+    }
+
+    /// A chart kept here, downloaded or opened in the Patients view.
+    pub fn stored_chart(&self, owner: Uuid, patient: Uuid) -> Result<Option<charts::Stored>> {
+        Ok(charts::stored(&self.connection, owner, patient)?)
+    }
+
+    pub fn keep_chart(
+        &self,
+        owner: Uuid,
+        chart: &charts::Chart,
+        fetched_at: i64,
+        copy: (&str, &str),
+    ) -> Result<()> {
+        let (site, watermark) = copy;
+        Ok(charts::keep_chart(
+            &self.connection,
+            owner,
+            chart,
+            fetched_at,
+            watermark,
+            site,
+        )?)
+    }
+
+    pub fn remove_chart(&self, owner: Uuid, patient: Uuid) -> Result<()> {
+        Ok(charts::remove_chart(&self.connection, owner, patient)?)
+    }
+
     pub fn offline_chart(
         &self,
         owner: Uuid,
@@ -840,6 +893,7 @@ mod tests {
             allergy_status: None,
             notes: vec![],
             clinic_time_zone: None,
+            latest_vitals: None,
         };
         store.replace_panel(clinician, &[chart]).unwrap();
         assert!(
@@ -898,6 +952,7 @@ mod tests {
             allergy_status: None,
             notes: vec![],
             clinic_time_zone: None,
+            latest_vitals: None,
         };
 
         // The draft exists: written on the chart and saved by the server as version 1, before going offline.
@@ -1403,6 +1458,7 @@ mod tests {
             allergy_status: None,
             notes: vec![],
             clinic_time_zone: None,
+            latest_vitals: None,
         }
     }
 }

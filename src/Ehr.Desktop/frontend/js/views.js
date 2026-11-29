@@ -9,15 +9,19 @@
 //        render(view, signedIn)  called on every redraw with the Rust side's view (main.rs, `view`) (optional)
 //        leave()        called whenever the view shown changes, whichever it was, to stop what mustn't run out of
 //                       sight (optional)
+//        open()         called when the view comes into sight: chosen in the app bar, or shown by a sign-in or the
+//                       lock opening after one; never by a redraw (optional)
 //   3. Add one line to `views` below, in the order of the links. The first is the one a clinician's sign-in opens on.
 // A view's module imports only what's below it (state.js, tauri.js, dom.js, and its own folder), never views.js or
 // main.js; it asks for a redraw with refresh() from state.js.
 
 import { chartsView } from './charts/view.js';
 import { byId } from './dom.js';
+import { patientsView } from './patients/view.js';
 import { quickTextView } from './quick-text.js';
 
 export const views = [
+  patientsView,
   chartsView,
   quickTextView,
 ];
@@ -26,6 +30,8 @@ const linkFor = (view) => byId('views').querySelector(`a[data-view="${view.id}"]
 let currentView = views[0].id;
 let viewsOpen = false;
 let clinician = true;
+// The view in sight, for open(); none while signed out.
+let inSight = null;
 
 const offered = (view) => !view.clinicianOnly || clinician;
 
@@ -38,6 +44,11 @@ function renderViews() {
     if (current) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
     byId(view.id).hidden = !viewsOpen || !current;
+  }
+  const shown = viewsOpen ? currentView : null;
+  if (shown !== inSight) {
+    inSight = shown;
+    views.find((view) => view.id === shown)?.open?.();
   }
 }
 
