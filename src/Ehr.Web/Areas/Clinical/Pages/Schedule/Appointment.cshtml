@@ -23,7 +23,7 @@
 <h1>Appointment</h1>
 @if (Model.Gone)
 {
-    <p class="sc-notice sc-notice--danger" role="alert"><span class="sc-notice__state">Not saved.</span> @AppointmentDesk.Changed</p>
+    <p class="sc-notice sc-notice--danger" role="alert"><span class="sc-notice__state">Not saved.</span> This appointment changed while the page was open.</p>
 }
 else if (saved is not null && Model.Errors.Count == 0)
 {
@@ -82,10 +82,10 @@ else if (saved is not null && Model.Errors.Count == 0)
 }
 else if (appointment.Status == AppointmentStatus.Booked && !OnPrem.IsReachable)
 {
-    <p class="sc-muted">@AppointmentDesk.ChangingNeedsTheClinic</p>
+    <p class="sc-muted">Changing an appointment needs the clinic's server.</p>
 }
 else if (appointment.Status == AppointmentStatus.Booked)
 {
-    <p class="sc-muted">@AppointmentDesk.ChangingNeedsThePanel</p>
+    <p class="sc-muted">To change this appointment, add this patient to My patients.</p>
 }
 </div>
