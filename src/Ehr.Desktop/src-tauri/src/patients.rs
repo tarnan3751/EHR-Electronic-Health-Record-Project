@@ -886,8 +886,15 @@ pub async fn refresh_chart(
                         if removed {
                             db.remove_chart(owner, patient)?;
                         }
+                        // With the kept chart still on screen, the words say it wasn't refreshed, not that it
+                        // isn't open.
+                        let state = if kept.is_some() && !removed {
+                            "Not refreshed."
+                        } else {
+                            "Not opened."
+                        };
                         return Ok(Refresh {
-                            notice: Some(notice("danger", "Not opened.", &problem, None)),
+                            notice: Some(notice("danger", state, &problem, None)),
                             zone,
                             changed: removed,
                             open_in_browser: true,
@@ -1438,7 +1445,7 @@ mod tests {
             .await;
             assert_eq!(
                 refreshed.notice,
-                Some(notice("danger", "Not opened.", NOT_ON_PANEL, None)),
+                Some(notice("danger", "Not refreshed.", NOT_ON_PANEL, None)),
                 "{copy}"
             );
             assert!(refreshed.open_in_browser, "{copy}");
@@ -1474,7 +1481,7 @@ mod tests {
 
             assert_eq!(
                 refreshed.notice,
-                Some(notice("danger", "Not opened.", NOT_ON_PANEL, None))
+                Some(notice("danger", "Not refreshed.", NOT_ON_PANEL, None))
             );
             assert!(refreshed.open_in_browser);
             assert!(!refreshed.changed);
