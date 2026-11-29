@@ -60,6 +60,9 @@ builder.Services.AddScoped<Ehr.Web.PortalSubject>();
 // Appointments (Ehr.Domain.Scheduling).
 builder.Services.AddScoped<Ehr.Domain.Scheduling.Appointments>();
 builder.Services.AddScoped<Ehr.Domain.Scheduling.AppointmentDesk>();
+// The application's clock for the schedule's rules of the time of day (AppointmentDesk.Clock): the system's; the tests
+// put a shifted one in its place.
+builder.Services.AddKeyedSingleton(Ehr.Domain.Scheduling.AppointmentDesk.Clock, TimeProvider.System);
 // Pre-visit forms (Ehr.Domain.Forms; step 13e).
 builder.Services.AddScoped<Ehr.Domain.Forms.PreVisitForms>();
 // The staff inbox (Ehr.Domain.Inbox).

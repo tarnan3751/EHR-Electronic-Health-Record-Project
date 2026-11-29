@@ -13,6 +13,20 @@ static class AppointmentTests
     // A day well ahead, so no test's time has passed; each test takes its own day so bookings don't collide.
     public static string Day(int offset) => DateTime.UtcNow.Date.AddDays(30 + offset).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    // The clinic's day (UTC unless the class sets a zone) on the app's clock, with an offset: an appointment to check in
+    // today, or one whose day has passed.
+    public static string Today(WebApps apps, int offset = 0) =>
+        apps.Clock.GetUtcNow().UtcDateTime.Date.AddDays(offset).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    // A day and time as the forms take them, in UTC.
+    public static DateTimeOffset At(string day, string time) =>
+        DateTimeOffset.ParseExact($"{day} {time}", "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+
+    // The app's clock set to a moment, as when the patient arrives (check-in is on the appointment's day) or doesn't (a
+    // no-show once its start has passed). Forward or back: each test of a class sets it for its own appointment. Only
+    // the app's rules of time read it, not the database; sessions signed in before have ended by then: sign in again.
+    public static void SetClock(WebApps apps, DateTimeOffset moment) => apps.Clock.Pass(moment - apps.Clock.GetUtcNow());
+
     public static string NewPath(Guid patient) => $"/patients/{patient}/appointments/new";
 
     public static async Task<(StaffAccount Clinician, Guid Patient, Session Session)> ClinicianAsync(WebApps apps, string name)

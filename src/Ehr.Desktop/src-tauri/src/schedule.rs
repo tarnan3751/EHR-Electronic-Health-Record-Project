@@ -79,6 +79,11 @@ pub struct Scheduled {
     pub status_name: String,
 }
 
+/// What an older server, which doesn't say whether a button is offered, is taken to say: that it is.
+fn offered() -> bool {
+    true
+}
+
 /// One appointment, as its page shows it, with what can be done with it.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +91,14 @@ pub struct AppointmentView {
     pub appointment: Appointment,
     pub patient: Patient,
     pub can_change: bool,
+    /// Whether "Check in" is offered now (the appointment's day on the clinic's clock), and "Mark as a no-show" (once its
+    /// start has passed); each only where `can_change` is. A server older than these fields doesn't send them: then
+    /// they default to true, so the buttons show as they did before (under `can_change`) and the server still refuses
+    /// what its rules refuse.
+    #[serde(default = "offered")]
+    pub can_check_in: bool,
+    #[serde(default = "offered")]
+    pub can_no_show: bool,
     #[serde(default)]
     pub note: Option<String>,
     pub form: WhenForm,
@@ -551,6 +564,24 @@ mod tests {
         (200, answer.to_string())
     }
 
+    /// The two buttons as the server says them, and true when it doesn't (an older server).
+    #[test]
+    fn the_buttons_are_as_the_server_says_and_offered_when_it_says_nothing() {
+        let mut answer = appointment_json();
+        answer["canCheckIn"] = json!(false);
+        answer["canNoShow"] = json!(true);
+        let shown: AppointmentView = serde_json::from_value(answer).unwrap();
+        assert_eq!((shown.can_check_in, shown.can_no_show), (false, true));
+        let page = serde_json::to_value(&shown).unwrap();
+        assert_eq!(
+            (&page["canCheckIn"], &page["canNoShow"]),
+            (&json!(false), &json!(true))
+        );
+
+        let older: AppointmentView = serde_json::from_value(appointment_json()).unwrap();
+        assert!(older.can_check_in && older.can_no_show);
+    }
+
     /// Each request goes with the method, path, query and body the API expects (DesktopScheduleApi.MapDesktopSchedule),
     /// with the session's token, and the API's answer is read.
     #[tokio::test]
@@ -579,6 +610,8 @@ mod tests {
         );
         assert_eq!(shown.patient.allergies, ["Penicillin"]);
         assert!(shown.can_change && shown.note.is_none());
+        // This answer, as an older server's, doesn't say: the buttons are offered.
+        assert!(shown.can_check_in && shown.can_no_show);
         assert_eq!(
             check_in(&sync, patient, id, 3).await.unwrap().message,
             "Checked in."

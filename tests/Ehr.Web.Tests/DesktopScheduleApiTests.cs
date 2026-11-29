@@ -298,6 +298,9 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.OK, (await BookAsync(session.Client, viaDesktop, clinician.Id, Day(45), "10:00", Reason)).StatusCode);
         var pageId = await IdAsync(apps, viaPage);
         var desktopId = await IdAsync(apps, viaDesktop);
+        // The patients arrive on the appointments' day, the only one they can be checked in on.
+        SetClock(apps, At(Day(45), "08:50"));
+        session = await SignInAsync(apps.OnPrem, clinician);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         // As the page's form is read first, then posted.
         var since = DateTimeOffset.UtcNow;
@@ -450,6 +453,8 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var (clinician, patient, session) = await ClinicianAsync(apps, "Dr. Desk Away");
         Assert.Equal(HttpStatusCode.OK, (await BookAsync(session.Client, patient, clinician.Id, Day(49), "09:00", Reason)).StatusCode);
         var id = await IdAsync(apps, patient);
+        // Past the start, so the no-show can be marked.
+        SetClock(apps, At(Day(49), "09:05"));
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         var forwarded = apps.Forwarded.Count;
 
@@ -457,7 +462,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var shown = await ReadAsync<AppointmentAnswer>(apps.Cloud, Appointment(patient, id), token);
         Assert.Equal((AuditSources.Cloud, AuditSources.Cloud), (day.Copy.Site, shown.Copy!.Site));
         Assert.Equal(id, Assert.Single(day.Appointments).Id);
-        Assert.True(shown.CanChange);
+        Assert.True(shown.CanChange && shown.CanNoShow);
 
         using (var cutOff = await JsonAsync(apps.CloudCutOff, HttpMethod.Post, Appointment(patient, id) + "/no-show", token, new { version = shown.Appointment.Version }))
         {
@@ -468,6 +473,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
 
         var cutOffShown = await ReadAsync<AppointmentAnswer>(apps.CloudCutOff, Appointment(patient, id), token);
         Assert.Equal((false, "Changing an appointment needs the clinic's server."), (cutOffShown.CanChange, cutOffShown.Note));
+        Assert.False(cutOffShown.CanCheckIn || cutOffShown.CanNoShow);
         Assert.Equal(["booked"], await RowsAsync(apps, patient));
 
         var saved = await AnswerAsync<AppointmentSaved>(await JsonAsync(
@@ -549,6 +555,91 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal([$"{Day(53)} 09:00"], await RowsAsync(apps, patient, "to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')"));
     }
 
+    // The schedule's rule of time, through the desktop as on the page (TC-UC16-08), in a clinic west of UTC with an
+    // appointment at 00:10 clinic time: check-in on that calendar day only, early or late; a no-show from its start on,
+    // that day or later. The answer says which it allows now; a refusal is a 409 in the page's words, saving nothing.
+    [Fact]
+    public async Task Check_in_is_on_the_appointments_clinic_day_and_a_no_show_after_its_start()
+    {
+        using var chicago = ClinicTimeTests.Chicago(apps);
+        var clock = ClinicTimeTests.ChicagoClock;
+        var day = DateOnly.ParseExact(Day(56), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        DateTimeOffset On(DateOnly date, int hour, int minute) => clock.From(date.ToDateTime(new TimeOnly(hour, minute)))!.Value;
+        var start = On(day, 0, 10);
+        var booked = new List<(StaffAccount Clinician, Guid Patient, Guid Id)>();
+        foreach (var name in new[] { "Dr. Desk Arrives", "Dr. Desk Early", "Dr. Desk Late" })
+        {
+            var (clinician, patient, _) = await ClinicianAsync(apps, name);
+            var bookingToken = await apps.DesktopSignInAsync(chicago, clinician);
+            await AnswerAsync<AppointmentBooked>(await JsonAsync(chicago, HttpMethod.Post, Book(patient), bookingToken,
+                new { clinician = clinician.Id, day = Day(56), time = "00:10", minutes = 20, reason = Reason }));
+            booked.Add((clinician, patient, await IdAsync(apps, patient)));
+        }
+
+        var (_, patientOne, id) = booked[0];
+        string token = "";
+        async Task<AppointmentAnswer> AtAsync(DateTimeOffset moment, (StaffAccount Clinician, Guid Patient, Guid Id) whose)
+        {
+            SetClock(apps, moment);
+            token = await apps.DesktopSignInAsync(chicago, whose.Clinician);
+            return await ReadAsync<AppointmentAnswer>(chicago, Appointment(whose.Patient, whose.Id), token);
+        }
+
+        async Task RefusedAsync(string change, string reason, int version)
+        {
+            await AssertRefusedAsync(await JsonAsync(chicago, HttpMethod.Post, Appointment(patientOne, id) + change, token, new { version }),
+                HttpStatusCode.Conflict, $"Not saved. {reason}", ScheduleRefusalCodes.NotNow);
+            Assert.Equal(["booked"], await RowsAsync(apps, patientOne));
+        }
+
+        // The day before on the clinic's clock (already the appointment's day in UTC): neither.
+        var shown = await AtAsync(On(day.AddDays(-1), 23, 59), booked[0]);
+        Assert.Equal((true, false, false), (shown.CanChange, shown.CanCheckIn, shown.CanNoShow));
+        await RefusedAsync("/check-in", "Check-in opens on the day of the appointment.", shown.Appointment.Version);
+        await RefusedAsync("/no-show", "A no-show can be marked after the appointment's start time.", shown.Appointment.Version);
+
+        // That day before the start, to a minute before it: check-in only.
+        foreach (var moment in new[] { On(day, 0, 0), start.AddMinutes(-1) })
+        {
+            shown = await AtAsync(moment, booked[0]);
+            Assert.Equal((true, false), (shown.CanCheckIn, shown.CanNoShow));
+        }
+
+        await RefusedAsync("/no-show", "A no-show can be marked after the appointment's start time.", shown.Appointment.Version);
+
+        // From the start to the day's end: both.
+        foreach (var moment in new[] { start, On(day, 23, 59) })
+        {
+            shown = await AtAsync(moment, booked[0]);
+            Assert.Equal((true, true), (shown.CanCheckIn, shown.CanNoShow));
+        }
+
+        // The next day on the clinic's clock: no-show only; check-in refused.
+        shown = await AtAsync(On(day.AddDays(1), 0, 0), booked[0]);
+        Assert.Equal((false, true), (shown.CanCheckIn, shown.CanNoShow));
+        await RefusedAsync("/check-in", "This appointment's day has passed.", shown.Appointment.Version);
+
+        // Days later, the no-show is saved, and the appointment as it now is offers neither.
+        shown = await AtAsync(start.AddDays(3), booked[0]);
+        Assert.Equal((false, true), (shown.CanCheckIn, shown.CanNoShow));
+        var saved = await AnswerAsync<AppointmentSaved>(await JsonAsync(
+            chicago, HttpMethod.Post, Appointment(patientOne, id) + "/no-show", token, new { version = shown.Appointment.Version }));
+        Assert.Equal("Marked as a no-show.", saved.Message);
+        Assert.False(saved.Appointment!.CanCheckIn || saved.Appointment.CanNoShow);
+        Assert.Equal(["noshow"], await RowsAsync(apps, patientOne));
+
+        // Checked in early on the day, before the start, and late on it, after.
+        foreach (var (whose, moment) in new[] { (booked[1], On(day, 0, 0)), (booked[2], On(day, 23, 59)) })
+        {
+            shown = await AtAsync(moment, whose);
+            Assert.True(shown.CanCheckIn);
+            Assert.Equal("Checked in.", (await AnswerAsync<AppointmentSaved>(await JsonAsync(
+                chicago, HttpMethod.Post, Appointment(whose.Patient, whose.Id) + "/check-in", token, new { version = shown.Appointment.Version }))).Message);
+            Assert.Equal(["fulfilled"], await RowsAsync(apps, whose.Patient));
+        }
+
+    }
+
     // An appointment no longer booked takes no change, even with its current version: a 409, nothing saved, no second
     // visit.
     [Fact]
@@ -563,6 +654,9 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         }
 
         var ids = (await RowsAsync(apps, patient, "id::text")).Select(Guid.Parse).ToList();
+        // On their day, at the last one's start: each can be checked in and marked a no-show.
+        SetClock(apps, At(Day(54), "11:00"));
+        token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         for (var i = 0; i < ends.Length; i++)
         {
             await AnswerAsync<AppointmentSaved>(await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, ids[i]) + ends[i].Item1, token,

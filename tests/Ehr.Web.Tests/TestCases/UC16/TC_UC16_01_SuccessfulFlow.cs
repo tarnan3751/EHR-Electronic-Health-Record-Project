@@ -14,14 +14,16 @@ namespace Ehr.Web.Tests.TestCases.UC16;
 // Use case: UC 16, Schedule an appointment
 // Preconditions: The clinician is signed in on the on-site app and the patient is on their panel, with no appointments.
 // Inputs and system conditions: GET /patients/{id}; GET and POST /patients/{id}/appointments/new; GET
-//   /schedule?day=...; GET /appointments/{id}; POST /appointments/{id}?handler=CheckIn; on the on-site app.
+//   /schedule?day=...; GET /appointments/{id}; POST /appointments/{id}?handler=CheckIn; on the on-site app. Before
+//   step 4 the app's clock is moved to 09:25 UTC on the appointment's day, the patient arriving early, since check-in
+//   is only on the appointment's day.
 // Test data: Clinician "Dr. Schedule One". Patient Synthetic Booked. A day 30 days ahead, 09:30 UTC, 20 minutes,
 //   reason "Synthetic: blood pressure check".
 // Steps:
 //   1. Open the chart and follow "Book appointment".
 //   2. Enter the day, time and reason, and choose "Book appointment".
 //   3. Open the schedule for that day.
-//   4. Open the appointment and choose "Check in".
+//   4. On the appointment's day, signed in again, open the appointment and choose "Check in".
 // Expected result: Step 1: the form shows the patient's banner, with the signed-in clinician chosen, and is one
 //   recorded read. Step 2: the chart lists the appointment under "Appointments" with its time, length, clinician and
 //   reason; the row's booker is the clinician and the write audit names them. Step 3: the day shows 09:30 to 09:50
@@ -62,6 +64,8 @@ public class TC_UC16_01_SuccessfulFlow(WebApps apps) : IClassFixture<WebApps>
         Assert.Contains(">Booked</span>", day);
         Assert.Contains($"href=\"/appointments/{appointment}\"", day);
 
+        SetClock(apps, At(Day(1), "09:25"));
+        session = await SignInAsync(apps.OnPrem, clinician);
         using var checkedIn = await ChangeAsync(session.Client, appointment, "CheckIn");
         var after = await ReadAsync(checkedIn);
         Assert.Contains("Checked in.", Words(after));

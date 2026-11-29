@@ -40,6 +40,12 @@ public class AppointmentModel(AppointmentDesk desk, Ehr.Domain.Time.ClinicTime c
 
     public bool CanChange => OnPanel && Detail.Appointment.Status == Ehr.Data.Scheduling.AppointmentStatus.Booked;
 
+    // Whether "Check in" and "Mark as a no-show" are offered: only when they can be saved now, by the schedule's rule
+    // (AppointmentDesk.CanCheckIn, CanNoShow). Otherwise the button is simply not there.
+    public bool CanCheckIn => CanChange && desk.CanCheckIn(Detail.Appointment);
+
+    public bool CanNoShow => CanChange && desk.CanNoShow(Detail.Appointment);
+
     public IReadOnlyDictionary<string, string> Errors { get; private set; } = new Dictionary<string, string>();
 
     // What just happened, for the notice at the top.
@@ -48,6 +54,9 @@ public class AppointmentModel(AppointmentDesk desk, Ehr.Domain.Time.ClinicTime c
 
     // Set when the appointment was changed by someone else first.
     public bool Gone { get; private set; }
+
+    // Why a check-in or no-show wasn't saved at this time (AppointmentChange.Refused), said after "Not saved.".
+    public string? NotNow { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(Guid appointmentId)
     {
@@ -98,11 +107,24 @@ public class AppointmentModel(AppointmentDesk desk, Ehr.Domain.Time.ClinicTime c
     }
 
     public async Task<IActionResult> OnPostCheckInAsync(Guid appointmentId) =>
-        await LoadAsync(appointmentId, changing: true) ?? Done(
-            (await desk.CheckInAsync(Detail, Version, HttpContext.RequestAborted)).Result!.Value, appointmentId, "checked-in");
+        await LoadAsync(appointmentId, changing: true) ?? Done(await desk.CheckInAsync(Detail, Version, HttpContext.RequestAborted), appointmentId, "checked-in");
 
     public async Task<IActionResult> OnPostNoShowAsync(Guid appointmentId) =>
-        await LoadAsync(appointmentId, changing: true) ?? Done((await desk.NoShowAsync(appointmentId, Version, HttpContext.RequestAborted)).Result!.Value, appointmentId, "no-show");
+        await LoadAsync(appointmentId, changing: true) ?? Done(await desk.NoShowAsync(Detail, Version, HttpContext.RequestAborted), appointmentId, "no-show");
+
+    // A check-in or no-show the rule refuses at this time: the page again, with why, and nothing saved.
+    IActionResult Done(AppointmentChange change, Guid appointmentId, string saved)
+    {
+        if (change.Refused is { } reason)
+        {
+            NotNow = reason;
+            Fill();
+            Response.StatusCode = StatusCodes.Status409Conflict;
+            return Page();
+        }
+
+        return Done(change.Result!.Value, appointmentId, saved);
+    }
 
     IActionResult Done(AppointmentResult result, Guid appointmentId, string saved)
     {

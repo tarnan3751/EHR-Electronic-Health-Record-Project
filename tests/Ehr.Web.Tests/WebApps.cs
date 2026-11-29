@@ -574,6 +574,9 @@ public sealed class WebApps : IAsyncLifetime
                 // The desktop token's 12 hours (step 19a) run on the same clock.
                 services.PostConfigure<AuthenticationSchemeOptions>(AccountSchemes.Desktop, options => options.TimeProvider = apps.Clock);
 
+                // And when an appointment can be checked in or marked a no-show (AppointmentDesk).
+                services.AddKeyedSingleton<TimeProvider>(Ehr.Domain.Scheduling.AppointmentDesk.Clock, apps.Clock);
+
                 if (onPrem is not null)
                 {
                     services.AddSingleton(onPrem);

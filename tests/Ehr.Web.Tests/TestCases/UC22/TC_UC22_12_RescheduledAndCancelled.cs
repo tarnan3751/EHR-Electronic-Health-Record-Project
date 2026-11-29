@@ -20,7 +20,8 @@ namespace Ehr.Web.Tests.TestCases.UC22;
 // Preconditions: The clinician has the patient on their panel and an appointment two days ahead with a GAD-7 and a
 //   PHQ-9 asked for before it. The patient is signed in to the portal.
 // Inputs and system conditions: POST /appointments/{id}?handler=Reschedule, ?handler=Cancel and ?handler=CheckIn as the
-//   clinician; the visit's start moved two hours back, and the visit ended, as the superuser; GET
+//   clinician, the check-in once the app's clock is moved to 15:50 UTC on its day (check-in is only on the
+//   appointment's day); the visit's start moved two hours back, and the visit ended, as the superuser; GET
 //   /portal/forms and /portal/forms/{form}, POST /portal/forms/{form} as the patient; GET /patients/{id}/forms.
 // Test data: Clinicians "Dr. Forms Twelve" and "Dr. Forms Twelve Late". Rescheduled to twelve days ahead, then to one
 //   day ahead, at 16:00 UTC. The PHQ-9 sent after the cancellation with question 9 "Several days".
@@ -128,7 +129,11 @@ public class TC_UC22_12_RescheduledAndCancelled(WebApps apps) : IClassFixture<We
 
         var gad = await RequestAsync(apps, visit.Appointment, Gad7);
         var phq = await RequestAsync(apps, visit.Appointment, Phq9);
-        using (var checkedIn = await AppointmentTests.ChangeAsync(visit.Session.Client, visit.Appointment, "CheckIn"))
+        // The patient arrives on the appointment's day, the only day it can be checked in: the app's clock moved on to
+        // ten minutes before its start, and the clinician signed in again.
+        AppointmentTests.SetClock(apps, AppointmentTests.At(Day(visit, 2), "15:50"));
+        var session = await SignInAsync(apps.OnPrem, visit.Clinician);
+        using (var checkedIn = await AppointmentTests.ChangeAsync(session.Client, visit.Appointment, "CheckIn"))
         {
             Assert.Equal(HttpStatusCode.OK, checkedIn.StatusCode);
         }
@@ -153,7 +158,7 @@ public class TC_UC22_12_RescheduledAndCancelled(WebApps apps) : IClassFixture<We
         }
 
         Assert.Contains($"until {DateTime.ParseExact(closes, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture):MMM d, yyyy HH:mm} UTC, while the visit is in progress.",
-            Text(await visit.Session.Client.GetStringAsync(FormsPath(visit.Patient) + "?sensitive=true", Cancel)));
+            Text(await session.Client.GetStringAsync(FormsPath(visit.Patient) + "?sensitive=true", Cancel)));
 
         // The visit ends: the form left closes.
         await QueryAsync(apps,
@@ -166,6 +171,6 @@ public class TC_UC22_12_RescheduledAndCancelled(WebApps apps) : IClassFixture<We
         }
 
         Assert.Empty(await QueryAsync(apps, "SELECT id::text FROM ehr.questionnaire_responses WHERE request_id = @request", ("request", phq)));
-        Assert.Contains("Not answered. Closed.", Text(await visit.Session.Client.GetStringAsync(FormsPath(visit.Patient) + "?sensitive=true", Cancel)));
+        Assert.Contains("Not answered. Closed.", Text(await session.Client.GetStringAsync(FormsPath(visit.Patient) + "?sensitive=true", Cancel)));
     }
 }
