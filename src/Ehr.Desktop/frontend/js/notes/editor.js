@@ -572,7 +572,11 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
     const fresh = nav.ticket();
     status.textContent = 'Starting the dictation…';
     const begun = await ask('notes_dictate_start', { ...ids(), version });
-    if (!fresh() || !control.isConnected) return;
+    if (!fresh() || !control.isConnected) {
+      // Left while it was starting: its review discarded, so the draft isn't left with a dictation nobody is recording.
+      if (begun.value) void ask('notes_discard_review', { ...ids(), reviewId: begun.value.reviewId });
+      return;
+    }
     status.textContent = '';
     if (!begun.value) {
       reset();
@@ -663,7 +667,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
       }, 250);
       control.textContent = 'Stop and send';
       control.disabled = false;
-      status.textContent = `Dictating. Stops at ${seconds % 60 === 0 ? `${seconds / 60} minutes` : `${seconds} seconds`}.`;
+      status.textContent = `Dictating. Stops at ${seconds % 60 === 0 ? `${seconds / 60} ${seconds === 60 ? 'minute' : 'minutes'}` : `${seconds} seconds`}.`;
     } catch {
       release();
       recorder = null;
