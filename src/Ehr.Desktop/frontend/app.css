@@ -201,6 +201,11 @@
     margin-top: var(--space-4);
   }
 
+  /* Offline charts: Download my charts apart from the list under it, in a window of any width. */
+  #offline-charts > .sc-actions {
+    margin-bottom: var(--space-4);
+  }
+
   .sc-quicktext-form > .desktop-answer {
     grid-column: 1 / -1;
   }

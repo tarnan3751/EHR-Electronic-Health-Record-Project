@@ -231,13 +231,14 @@
           <div class="desktop-work">
             <div>
               <form id="clinical-draft" class="sc-form" novalidate>
+                <!-- The answer to Save draft, above the form's field as on the other forms; it takes the focus
+                     (js/charts/drafts.js). -->
+                <div id="draft-answer" class="desktop-answer"></div>
                 <div class="sc-field sc-field--wide">
                   <label id="draft-label" class="sc-field__label" for="draft-body">New draft <span>(required)</span></label>
                   <textarea class="sc-field__input" id="draft-body" name="body" rows="5" required aria-describedby="draft-body-error"></textarea>
                   <p class="sc-field__error" id="draft-body-error" data-for="body"></p>
                 </div>
-                <!-- The answer to Save draft, beside the form it answers; it takes the focus (js/charts/drafts.js). -->
-                <div id="draft-answer" class="desktop-answer"></div>
                 <div class="sc-actions">
                   <button class="sc-btn">Save draft</button>
                   <button type="button" id="cancel-draft-edit" class="sc-btn sc-btn--quiet" hidden>Cancel</button>
