@@ -10,7 +10,13 @@ export const chartsView = {
   id: 'charts-view',
   // An administrator's sign-in has no offline charts: neither the view nor its link.
   for: 'clinician',
-  leave: stopOrCancelRecording,
+  // Left: a recording never runs out of sight, and the answers to what was done here are over (the chart open, and
+  // what is typed in its draft box, stay as they are).
+  leave() {
+    stopOrCancelRecording();
+    byId('download-answer').replaceChildren();
+    byId('draft-answer').replaceChildren();
+  },
   render(view, signedIn) {
     // Only a clinician is told the offline charts can't be opened: no one else is offered them.
     renderOfflineAccess(view.offlineAvailable, signedIn && view.lock.clinician);

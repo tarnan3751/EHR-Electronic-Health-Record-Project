@@ -359,11 +359,16 @@ export function noteScreen(noteId, { sensitive = false } = {}) {
   return draw;
 }
 
-// A note's sections, read-only, under the headings it was written with.
+// A note's sections, read-only, under the headings it was written with; one with nothing in it tagged "Left empty", as
+// the editor's conflict and the review tag it (a draft's, on Confirm signature and Discard draft).
 export function sectionsOf(sections) {
   const part = el('section', { className: 'sc-note' });
   if (sections.length && sections[0].title === 'History') part.append(muted('Earlier format: History, Assessment and Plan.'));
-  for (const section of sections) part.append(el('h3', { textContent: section.title }), el('p', { className: 'sc-note__text', textContent: section.text }));
+  for (const section of sections) {
+    part.append(el('h3', { textContent: section.title }), section.text?.trim()
+      ? el('p', { className: 'sc-note__text', textContent: section.text })
+      : el('p', {}, tag('Left empty')));
+  }
   return part;
 }
 

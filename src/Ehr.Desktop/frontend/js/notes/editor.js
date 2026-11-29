@@ -55,8 +55,16 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     const answer = await ask('notes_editor', { patient: nav.patient.id, draftId });
     holder.append(nav.backLink('Back to notes'), title(2, 'Clinical note', tag('Draft · unsigned', 'warning')));
     // What was just done (a review finished), or a warning about it: the answer, which takes the focus (notes.js).
-    if (extra.done) holder.append(asAnswer(notice(extra.done, '', 'success')));
-    if (extra.warning) holder.append(asAnswer(extra.warning));
+    // Each goes once the person edits, saves or signs (editorForm's `answered`), as any answer goes with the next action.
+    const answers = [];
+    if (extra.done) answers.push(asAnswer(notice(extra.done, '', 'success')));
+    if (extra.warning) answers.push(asAnswer(extra.warning));
+    // A dictation whose start wasn't confirmed (dictation(), below): with one waiting on the draft as read now, it may
+    // have started, and that is said above it (as it is when the draft couldn't be read); with none, it didn't, and the
+    // answer goes with the dictation control.
+    const startUnconfirmed = extra.dictationStart != null && (!answer.value || answer.value.dictationWaiting);
+    if (startUnconfirmed) answers.push(asAnswer(notice('Not confirmed.', extra.dictationStart, 'warning')));
+    holder.append(...answers);
     if (answer.failed) {
       // Asked under the lock: drawn again once it opens.
       if (answer.failed.kind === 'stopped') afterUnlock(nav, () => nav.redraw({}));
@@ -66,8 +74,10 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     }
     const draft = answer.value;
     nav.zone = draft.clinicTimeZone;
+    const notStarted = extra.dictationStart != null && !startUnconfirmed ? extra.dictationStart : null;
     // With the clinic's server out of reach, the draft as last saved, and no editor: nothing could be saved.
     if (!draft.canWrite) {
+      if (notStarted != null) holder.append(asAnswer(notice('Dictation not started.', notStartedWords(notStarted), 'danger')));
       holder.append(notice('Read-only.', 'Saving needs the clinic\'s server.', 'warning'), sectionsOf(draft.saved));
       return;
     }
@@ -86,11 +96,20 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     } else if (draft.origin === 'body') {
       holder.append(notice('Check before signing.', 'All the text from the desktop app is in Subjective. Sort it into the four sections.', 'warning'));
     }
-    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf }));
+    const answered = () => {
+      for (const each of answers.splice(0)) each.remove();
+    };
+    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf, notStarted, answered }));
   };
 }
 
-function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf }) {
+// What a dictation's start that wasn't confirmed says once the draft, read again, has no dictation waiting: it didn't
+// start, in the server's words ("Dictation isn't available right now."). Rust's sentence for an unconfirmed write asks
+// the person to check, which the read just did: then only "Try again.".
+const UNCONFIRMED = 'Check whether the change was saved before trying again.';
+const notStartedWords = (words) => (!words || words === UNCONFIRMED ? 'Try again.' : words);
+
+function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf, notStarted = null, answered = () => {} }) {
   const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
   // What is said above the sections: the way-out choice, then the save's notice, then Dictate, spaced as a stack. The
   // notice is a passive update (announced) while saving goes on by itself, and the answer (focused, by "Sign note…")
@@ -148,7 +167,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     if (pending) await pending;
     if (revision !== savedRevision) await save(false);
     return revision === savedRevision ? version : null;
-  }, closedNow: () => closed, openReview, setReadOnly });
+  }, closedNow: () => closed, openReview, setReadOnly, notStarted });
   if (dictated) top.append(dictated.element);
 
   // As the web editor: each change saved 750 ms after typing stops, one save at a time, each with the version the one
@@ -393,8 +412,9 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   const changed = () => {
     revision++;
     setStatus('Unsaved changes');
-    // An answer about dictating goes once the person edits.
+    // An answer about dictating, or the one the editor opened with, goes once the person edits.
     dictated?.clear();
+    answered();
     schedule();
   };
   for (const area of Object.values(areas)) {
@@ -420,6 +440,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   // "Save draft", and Ctrl+S or Cmd+S as on the web: what was typed since the last save, now.
   const saveNow = async () => {
     if (reviewing) return;
+    dictated?.clear();
+    answered();
     reviewing = true;
     buttons(true);
     try {
@@ -440,6 +462,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   // "Sign note…": saved, then checked for signing; with nothing in the way, the sign screen, at the saved version.
   signButton.addEventListener('click', async () => {
     if (reviewing) return;
+    dictated?.clear();
+    answered();
     const fresh = nav.ticket();
     reviewing = true;
     // What this save says is the answer to "Sign note…": it takes the focus, or puts the cursor in the first section
@@ -646,15 +670,22 @@ function vitalsHelper(nav, draft, objective) {
 // edits (`clear`). Returns { element, clear }.
 const DICTATION_SECONDS = 180;
 
-function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }) {
+function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly, notStarted = null }) {
   const status = el('p', { className: 'sc-status' });
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   const place = el('div');
-  const clear = () => place.replaceChildren();
+  // A start just refused (notStarted, editorScreen): the answer to "Dictate into this draft", focused as the editor is
+  // drawn again (notes.js), until the person next uses the control, edits or saves.
+  const refusal = () => asAnswer(notice('Dictation not started.', notStartedWords(notStarted), 'danger'));
   if (!draft.canDictate) {
-    return { element: el('div', {}, notice('Dictation unavailable.', '', 'warning'), place), clear };
+    // With no dictation to take, the standing line, or in its place the answer that just said so, until it is cleared.
+    const standing = () => notice('Dictation unavailable.', '', 'warning');
+    place.replaceChildren(notStarted != null ? refusal() : standing());
+    return { element: place, clear: () => { if (place.querySelector('[data-focus]')) place.replaceChildren(standing()); } };
   }
+  const clear = () => place.replaceChildren();
+  if (notStarted != null) place.replaceChildren(refusal());
   // An answer to the control, in its place, with the focus.
   const answer = (shown) => {
     place.replaceChildren(asAnswer(shown) ?? '');
@@ -697,8 +728,9 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
     setText(status, '');
     if (!begun.value) {
       reset();
-      // Not confirmed: it may have started. The draft drawn again says whether a dictation waits on it.
-      if (begun.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(begun.failed, 'Dictation not started.') });
+      // Not confirmed (a 5xx: "Dictation isn't available right now."): it may have started. The draft drawn again says
+      // whether a dictation waits on it, and editorScreen answers from that.
+      if (begun.failed.kind === 'unknown') return nav.redraw({ dictationStart: begun.failed.words ?? '' });
       if (begun.failed.kind === 'stopped') return afterUnlock(nav, () => nav.redraw({}), () => !control.isConnected);
       answer(failureNotice(begun.failed, 'Dictation not started.'));
       return;

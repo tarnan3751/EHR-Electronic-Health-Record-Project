@@ -1,6 +1,6 @@
 // Signing in, with both factors, and signing out, from the app bar or the lock.
 
-import { byId, fillNotice, focusAnswer } from './dom.js';
+import { byId, fillNotice, focusAnswer, showFields } from './dom.js';
 import { renderOfflineAccess, setOfflineSigningOut } from './charts/panel.js';
 import { applyLock } from './lock.js';
 import { setPatientsSigningOut } from './patients/view.js';
@@ -37,8 +37,22 @@ export function renderStartFailure(words) {
   showCard();
 }
 
+// The fields left empty, in the sign-in pages' words (the web's Credentials and Code pages): each message under its
+// field, and the cursor in the first. Returns whether there were any.
+const SIGN_IN_MESSAGES = { email: 'Enter your email address.', password: 'Enter your password.', code: 'Enter the code.' };
+
+function emptyFields(form, messages) {
+  const fields = Object.fromEntries(Object.entries(messages).filter(([name]) => !form.elements[name].value).map(([name, words]) => [name, [words]]));
+  showFields(form, fields);
+  const first = Object.keys(messages).find((name) => fields[name]);
+  if (first) form.elements[first].focus();
+  return Boolean(first);
+}
+
 signInForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  fillNotice(byId('sign-in-problem'), '', null);
+  if (emptyFields(signInForm, SIGN_IN_MESSAGES)) return;
   const { email, password, code } = signInForm.elements;
   // One at a time: sending the same code again would count as another attempt.
   const submit = signInForm.querySelector('button');
