@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
+using Ehr.Data.Inbox;
 using Ehr.Domain.Accounts;
 using Ehr.Domain.Authorization;
 using Ehr.Web.Api.Desktop;
@@ -506,7 +507,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
 
         Assert.Equal(Count(page, "data-inbox-item="), inbox.Items.Count);
         var item = Assert.Single(inbox.Items, i => i.EmergencyAccessId == access.Id);
-        Assert.Equal(("Break the glass to review", access.Patient, (string?)null), (item.KindName, item.PatientId, item.PatientName));
+        Assert.Equal(("Break the glass to review", access.Patient), (item.KindName, item.PatientId));
         Assert.Contains(WebUtility.HtmlEncode(item.Summary), page);
         Assert.Contains($"<td class=\"sc-table__id\">{access.Patient}</td>", page);
         Assert.Contains($"/admin/emergency-access/{access.Id}", page);
@@ -523,6 +524,49 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Contains(done.Items, i => i.EmergencyAccessId == access.Id && i.DoneAt is not null);
         Assert.DoesNotContain((await ReadAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox", token, null))).Items,
             i => i.EmergencyAccessId == access.Id);
+    }
+
+    // An administrator who is a clinician too gets their administrator's items alone here, whatever their clinician's
+    // inbox holds: patients by ID, no name or MRN anywhere in the answer, and no read recorded. The Inbox page still shows
+    // them everything, the patients by name, and records those reads, as before.
+    [Fact]
+    public async Task An_administrator_who_is_a_clinician_gets_only_the_administrators_items_by_patient_id()
+    {
+        var dual = await apps.CreateStaffAsync("Dr. Dual Inbox", StaffRoles.Admin, StaffRoles.Clinician);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, dual);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Dualinboxed");
+        await apps.AssignAsync(dual, patient);
+        var result = await InboxTests.AddAsync(apps, dual.Id, "Results are in", patient, InboxItemKind.Result);
+        var message = await InboxTests.AddAsync(apps, dual.Id, "A message from the patient", patient, InboxItemKind.Message);
+        var unrouted = await InboxTests.AddAsync(apps, dual.Id, "Results are in, and no clinician can receive them", patient, InboxItemKind.UnroutedResult);
+        var access = await GrantAsync(apps, "Dr. Dual Glass");
+
+        using var response = await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox", token, null);
+        var text = await response.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var inbox = JsonSerializer.Deserialize<AdminInbox>(text, JsonSerializerOptions.Web)!;
+        Assert.Equal([InboxItemKind.EmergencyAccessReview, InboxItemKind.UnroutedResult], inbox.Items.Select(i => i.Kind).Order());
+        Assert.Contains(inbox.Items, i => i.Id == unrouted && i.PatientId == patient);
+        Assert.Contains(inbox.Items, i => i.EmergencyAccessId == access.Id && i.PatientId == access.Patient);
+        Assert.DoesNotContain(inbox.Items, i => i.Id == result || i.Id == message);
+        Assert.False(inbox.More);
+        // The tests' MRNs are the end of the patient's ID (WebApps.MrnOf), so the MRN is looked for as a field.
+        foreach (var named in new[] { "Dualinboxed", "Reviewedchart", "patientName", "patientMrn", "mrn" })
+        {
+            Assert.DoesNotContain(named, text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: dual.Id));
+        var done = await ReadAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox?done=true", token, null));
+        Assert.Empty(done.Items);
+
+        // The web Inbox page, for the same account, as before: every item, the patient by name, and the reads recorded.
+        var page = await (await SignInAsync(apps.OnPrem, dual)).Client.GetStringAsync("/inbox", Cancel);
+        Assert.Equal(4, Count(page, "data-inbox-item="));
+        Assert.Contains("Dualinboxed, Synthetic", page);
+        Assert.Contains("Reviewedchart, Synthetic", page);
+        Assert.True(await apps.AuditEventsAsync(AuditActions.Read, actorId: dual.Id, patientId: patient) > 0);
     }
 
     // Off-site the reads come from the cloud app's copy and the writes cross to the clinic's server; with it cut off the

@@ -52,7 +52,7 @@ What the web's admin pages offer an administrator, as JSON, for the desktop app 
 | `GET /api/desktop/admin/audit` | A page of the audit log, with the audit page's filters (`action`, `part`, `actor`, `patient`, `from`, `to`, `flagged`, `review`) and `before` for the older page; patients by ID, never a value of patient data; each emergency access with its review's outcome |
 | `GET /api/desktop/admin/emergency-access/{id}` | An emergency access to review, as its page shows it |
 | `POST /api/desktop/admin/emergency-access/{id}/review` | Its review, `{"outcome", "note"}`: once, once the access has ended, by an administrator who isn't its clinician |
-| `GET /api/desktop/admin/inbox` | The administrator's inbox as the Inbox page builds it (`done=true` for what was done) |
+| `GET /api/desktop/admin/inbox` | The Inbox page's items of the kinds an administrator is given as one, emergency accesses to review and results no clinician could receive, whatever other roles the account holds (`done=true` for what was done); patients by ID only, and no read recorded |
 
 - **The same rules and words.** Each route calls the service its page calls, with its rules: an administrator acts on no account of their own, a review is held to the page's and the database's rules. A form that breaks a rule is a 400 with the page's words by field (`errors`); a rule that refuses is a 403 or 409 with them (`{"problem"}`); an unknown account or access a 404, but for the staff actions, which say "That account is not one you can change here." as the page does.
 - **Recorded the same.** Each write leaves the audit rows its page's does, by the same administrator, so the audit log reads the same whichever client acted.

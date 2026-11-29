@@ -40,7 +40,7 @@ namespace Ehr.Web.Api.Desktop;
 //   GET  /audit                                  the audit log, with the audit page's filters and paging
 //   GET  /emergency-access/{id}                  an emergency access to review
 //   POST /emergency-access/{id}/review           its review: an outcome and a note
-//   GET  /inbox                                  the administrator's inbox (done=true for what was done)
+//   GET  /inbox                                  the administrator's items in the inbox (done=true for what was done)
 public static class DesktopAdminApi
 {
     // Under the desktop group (DesktopApi), whose Desktop policy an administrator's token meets too.
@@ -261,19 +261,16 @@ public static class DesktopAdminApi
             : null,
         onPrem.IsReachable ? null : ReviewingNeedsTheClinic);
 
-    // The Inbox page's read (PhiReader.InboxAsync), with its limit: an administrator's items name a patient by ID, and
-    // its read records nothing; for an administrator who is a clinician too, the patients it names are recorded read, as
-    // on the page, which shows them by name.
-    static async Task<IResult> InboxAsync(bool? done, PhiReader phi, ClaimsPrincipal principal, CancellationToken cancellationToken)
+    // The administrator's inbox: the Inbox page's items of the kinds an administrator is given as one, for every
+    // caller, a clinician who is an administrator too included (PhiReader.AdministratorInboxAsync). Patients by ID only,
+    // and no read recorded. A clinician's own items are for the clinician's routes, never here.
+    static async Task<IResult> InboxAsync(bool? done, PhiReader phi, CancellationToken cancellationToken)
     {
-        var page = await phi.InboxAsync(done ?? false, InboxModel.Limit, cancellationToken);
-        var clinician = principal.IsInRole(StaffRoles.Clinician);
+        var page = await phi.AdministratorInboxAsync(done ?? false, InboxModel.Limit, cancellationToken);
         return Results.Ok(new AdminInbox(
             [.. page.Items.Select(item => new AdminInboxItem(
                 item.Id, item.Kind, InboxItemKind.Names.GetValueOrDefault(item.Kind, item.Kind), item.Summary, item.CreatedAt, item.DoneAt, item.PatientId,
-                clinician ? item.PatientName : null, clinician ? item.PatientMrn : null,
                 item.Kind == InboxItemKind.EmergencyAccessReview && item.SourceTable == "break_glass_accesses" ? item.SourceId : null,
-                item.Abnormal,
                 item.Kind == InboxItemKind.UnroutedResult && item.SourceTable == "orders" && item.DoneAt is null
                     ? "Ask a clinician to add this patient to their patients and acknowledge the results."
                     : null))],
