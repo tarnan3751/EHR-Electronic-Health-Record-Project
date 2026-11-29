@@ -1021,48 +1021,39 @@ struct Held {
     until_millis: i64,
 }
 
-/// What is held, and the one open an answer may still be held for.
-struct Emergency {
+/// What is held, and the one open an answer may still be held for. The app's own, kept beside its session by the sync
+/// client (Sync::emergency), so two apps (as the tests make) never share it.
+#[derive(Default)]
+pub struct Emergency {
     wanted: Option<(Uuid, u64)>,
     held: Option<Held>,
 }
 
-static EMERGENCY: Mutex<Emergency> = Mutex::new(Emergency {
-    wanted: None,
-    held: None,
-});
-
-fn emergency() -> std::sync::MutexGuard<'static, Emergency> {
-    EMERGENCY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn emergency(sync: &Sync) -> std::sync::MutexGuard<'_, Emergency> {
+    sync.emergency()
 }
 
-/// The tests that touch the one chart held take turns.
-#[cfg(test)]
-pub static EMERGENCY_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 /// Drops the chart held, and any answer on its way: the chart closed, the window locked, or the clinician signed out.
-pub fn forget_held() {
-    let mut emergency = emergency();
+pub fn forget_held(sync: &Sync) {
+    let mut emergency = emergency(sync);
     emergency.wanted = None;
     emergency.held = None;
 }
 
 /// Whether a chart is held, for the tests.
 #[cfg(test)]
-pub fn holds_a_chart() -> bool {
-    emergency().held.is_some()
+pub fn holds_a_chart(sync: &Sync) -> bool {
+    emergency(sync).held.is_some()
 }
 
 /// Each second (main.rs's lock loop): drops everything unless the window is open to use, and the chart held once its
 /// access ended by this computer's clock.
-pub fn forget_held_unless(open: bool) {
+pub fn forget_held_unless(sync: &Sync, open: bool) {
     if !open {
-        forget_held();
+        forget_held(sync);
         return;
     }
-    let mut emergency = emergency();
+    let mut emergency = emergency(sync);
     if emergency
         .held
         .as_ref()
@@ -1086,7 +1077,7 @@ fn emergency_view(chart: &Chart, until: &str, until_millis: i64) -> EmergencyCha
 /// The chart held for `patient`, for a redraw: only for the session that asked, while its access lasts by this
 /// computer's clock; otherwise it is dropped, and the page empties the chart.
 pub fn held_chart(sync: &Sync, patient: Uuid) -> Option<EmergencyChart> {
-    let mut emergency = emergency();
+    let mut emergency = emergency(sync);
     let keep = emergency.held.as_ref().is_some_and(|h| {
         h.patient == patient
             && sync.still_signed_in_with(&h.token)
@@ -1149,7 +1140,7 @@ pub async fn emergency_chart(
     {
         // Asked again for the chart held (Refresh), the copy shown stays until this answer replaces it; any other
         // chart's goes now.
-        let mut emergency = emergency();
+        let mut emergency = emergency(sync);
         emergency.wanted = Some((patient, open));
         if emergency
             .held
@@ -1169,7 +1160,7 @@ pub async fn emergency_chart(
             // Refused: no access in force now, so nothing of it stays. No answer: the copy held stays, while its
             // access lasts.
             if matches!(failure, Failure::Refused { .. }) {
-                forget_held();
+                forget_held(sync);
             }
             return Err(failure.into());
         }
@@ -1178,7 +1169,7 @@ pub async fn emergency_chart(
         words: "Closed.".to_owned(),
     };
     if !sync.still_signed_in_with(&answered.token) {
-        forget_held();
+        forget_held(sync);
         return Err(Failed::Stopped {
             words: asking::SIGNED_OUT.to_owned(),
         });
@@ -1192,7 +1183,7 @@ pub async fn emergency_chart(
             words: "Couldn't open this chart. The server's answer wasn't understood.".to_owned(),
         });
     }
-    let mut emergency = emergency();
+    let mut emergency = emergency(sync);
     if emergency.wanted != Some((patient, open)) {
         // Closed, or another chart opened, while it was on its way: nothing is held.
         return Err(closed());
@@ -1260,7 +1251,7 @@ pub async fn change_panel(
     };
     let mut changed =
         asking::post::<(), PanelChange>(sync, Role::Clinician, doing, &path, NO_BODY).await?;
-    forget_held();
+    forget_held(sync);
     if !changed.on_panel {
         // The server made the change: it stands whatever happens here, and a copy that couldn't be removed is said
         // apart from it.
@@ -2477,7 +2468,6 @@ mod tests {
     /// locked, another chart opened or the clinician signed out. A patient on the panel after all holds nothing.
     #[tokio::test]
     async fn a_chart_under_emergency_access_is_shown_held_in_memory_and_never_kept() {
-        let _turn = EMERGENCY_TESTS.lock().await;
         let server = FakeServer::start(emergency_api);
         let client = signed_in(&[&server.url]);
         let store = memory_store();
@@ -2513,29 +2503,29 @@ mod tests {
 
         // The lock, a sign-out, and the access's end each drop it.
         emergency_chart(&client, patient_id(), 2).await.unwrap();
-        forget_held_unless(true);
+        forget_held_unless(&client, true);
         assert!(
             held_chart(&client, patient_id()).is_some(),
             "still open, and in force"
         );
-        forget_held_unless(false);
-        assert!(!holds_a_chart(), "locked");
+        forget_held_unless(&client, false);
+        assert!(!holds_a_chart(&client), "locked");
         emergency_chart(&client, patient_id(), 3).await.unwrap();
         client.forget_kept().unwrap();
         assert!(held_chart(&client, patient_id()).is_none(), "signed out");
-        assert!(!holds_a_chart());
+        assert!(!holds_a_chart(&client));
         let client = signed_in(&[&server.url]);
         emergency_chart(&client, patient_id(), 4).await.unwrap();
-        emergency().held.as_mut().unwrap().until_millis = charts::now_millis() - 1;
-        forget_held_unless(true);
-        assert!(!holds_a_chart(), "ended");
+        client.emergency().held.as_mut().unwrap().until_millis = charts::now_millis() - 1;
+        forget_held_unless(&client, true);
+        assert!(!holds_a_chart(&client), "ended");
 
         // On the panel after all: a panel chart, nothing held.
         let panel = emergency_chart(&client, OTHER.parse().unwrap(), 5)
             .await
             .unwrap();
         assert!(panel.on_panel && panel.chart.is_none());
-        assert!(!holds_a_chart());
+        assert!(!holds_a_chart(&client));
         assert_eq!(kept_rows(&store), 0, "nothing of it was ever kept");
 
         let requests: Vec<(String, String)> = server
@@ -2559,8 +2549,6 @@ mod tests {
     /// by this computer's clock is neither held nor returned as a chart; an administrator's session sends nothing.
     #[tokio::test]
     async fn only_the_open_asked_for_is_held_and_never_past_its_end_by_this_clock() {
-        let _turn = EMERGENCY_TESTS.lock().await;
-
         for meanwhile in ["closed", "replaced"] {
             let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
             let (go, going) = std::sync::mpsc::channel::<()>();
@@ -2578,15 +2566,10 @@ mod tests {
             let (late, ()) = tokio::join!(emergency_chart(&client, patient_id(), 10), async {
                 hearing.recv().await.unwrap();
                 match meanwhile {
-                    "closed" => forget_held(),
-                    // Another chart opened (the panel's: nothing to hold), so the first's answer is for nobody.
-                    _ => {
-                        let other = FakeServer::start(emergency_api);
-                        let next = signed_in(&[&other.url]);
-                        emergency_chart(&next, OTHER.parse().unwrap(), 11)
-                            .await
-                            .unwrap();
-                    }
+                    "closed" => forget_held(&client),
+                    // Another chart opened meanwhile: its ask makes its own open the one wanted, so the first's answer
+                    // is for nobody.
+                    _ => client.emergency().wanted = Some((OTHER.parse().unwrap(), 11)),
                 }
                 go.send(()).unwrap();
             });
@@ -2594,7 +2577,7 @@ mod tests {
                 matches!(late, Err(Failed::Stopped { .. })),
                 "{meanwhile}: {late:?}"
             );
-            assert!(!holds_a_chart(), "{meanwhile}: nothing held");
+            assert!(!holds_a_chart(&client), "{meanwhile}: nothing held");
             assert!(held_chart(&client, patient_id()).is_none());
         }
 
@@ -2604,7 +2587,7 @@ mod tests {
         let client = signed_in(&[&server.url]);
         let ended = emergency_chart(&client, patient_id(), 12).await.unwrap();
         assert!(ended.clock_disagrees && ended.chart.is_none() && !ended.on_panel);
-        assert!(!holds_a_chart());
+        assert!(!holds_a_chart(&client));
         assert_eq!(
             server.requests().len(),
             1,
@@ -2644,7 +2627,6 @@ mod tests {
     /// both, and is sent once. An unconfirmed start of emergency access is said as unknown, sent once.
     #[tokio::test]
     async fn the_panels_changes_drop_what_is_held_only_when_confirmed() {
-        let _turn = EMERGENCY_TESTS.lock().await;
         let server = FakeServer::start(emergency_api);
         let client = signed_in(&[&server.url]);
         let store = memory_store();
@@ -2664,7 +2646,7 @@ mod tests {
             .await
             .unwrap();
         assert!(added.on_panel);
-        assert!(!holds_a_chart(), "confirmed: dropped");
+        assert!(!holds_a_chart(&client), "confirmed: dropped");
 
         emergency_chart(&client, patient_id(), 21).await.unwrap();
         let removed = change_panel(&client, &store, OTHER.parse().unwrap(), false)
@@ -2699,7 +2681,7 @@ mod tests {
                     "{status}: {failed:?}"
                 );
             }
-            assert!(holds_a_chart(), "{status}: still held");
+            assert!(holds_a_chart(&client), "{status}: still held");
             let started =
                 start_emergency_access(&client, patient_id(), "Covering the ED tonight.").await;
             if status != 403 {
@@ -2717,7 +2699,7 @@ mod tests {
                 2,
                 "{status}: each once"
             );
-            forget_held();
+            forget_held(&client);
         }
     }
 
@@ -2726,7 +2708,6 @@ mod tests {
     /// it at once.
     #[tokio::test]
     async fn asking_again_keeps_the_copy_held_until_the_answer_replaces_it() {
-        let _turn = EMERGENCY_TESTS.lock().await;
         let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
         let (go, going) = std::sync::mpsc::channel::<u16>();
         let going = StdMutex::new(going);
@@ -2762,7 +2743,7 @@ mod tests {
                 assert!(held_chart(&client, patient_id()).is_some(), "replaced");
             } else {
                 assert!(matches!(asked, Err(Failed::Refused { .. })));
-                assert!(!holds_a_chart(), "refused: dropped");
+                assert!(!holds_a_chart(&client), "refused: dropped");
             }
         }
 
@@ -2781,15 +2762,14 @@ mod tests {
             matches!(unreachable, Err(Failed::Unreachable { .. })),
             "{unreachable:?}"
         );
-        assert!(holds_a_chart(), "kept with no server");
-        forget_held();
+        assert!(holds_a_chart(&client), "kept with no server");
+        forget_held(&client);
     }
 
     /// A removal the server confirmed stands even when the kept copy can't be removed here: success, with the problem
     /// said apart from it.
     #[tokio::test]
     async fn a_confirmed_removal_is_a_success_even_if_the_kept_copy_stays() {
-        let _turn = EMERGENCY_TESTS.lock().await;
         let server = FakeServer::start(emergency_api);
         let client = signed_in(&[&server.url]);
         let store = memory_store();
@@ -2808,10 +2788,31 @@ mod tests {
         );
     }
 
+    /// The chart held is the app's own, beside its session: another app in the same process (as the tests make)
+    /// neither sees it nor drops it, by a lock, a sign-out or an ask of its own.
+    #[tokio::test]
+    async fn two_apps_never_share_the_chart_held() {
+        let server = FakeServer::start(emergency_api);
+        let one = signed_in(&[&server.url]);
+        let two = signed_in(&[&server.url]);
+        emergency_chart(&one, patient_id(), 1).await.unwrap();
+
+        assert!(holds_a_chart(&one) && !holds_a_chart(&two));
+        assert!(held_chart(&two, patient_id()).is_none());
+        forget_held_unless(&two, false);
+        forget_held(&two);
+        emergency_chart(&two, OTHER.parse().unwrap(), 1)
+            .await
+            .unwrap();
+        assert!(
+            held_chart(&one, patient_id()).is_some(),
+            "still held by the first app"
+        );
+    }
+
     /// Emergency access refused, and the access's end that the server writes, read as it writes it.
     #[tokio::test]
     async fn emergency_access_refusals_reach_the_page_and_times_are_read() {
-        let _turn = EMERGENCY_TESTS.lock().await;
         let server = FakeServer::start(|request| {
             if request.0.contains("emergency-access") {
                 (
@@ -2842,7 +2843,7 @@ mod tests {
             panic!("refused");
         };
         assert!(words.starts_with("Not one of your patients."));
-        assert!(!holds_a_chart());
+        assert!(!holds_a_chart(&client));
 
         assert_eq!(utc_millis("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(utc_millis("1970-01-01T01:00:00.5+01:00"), Some(500));

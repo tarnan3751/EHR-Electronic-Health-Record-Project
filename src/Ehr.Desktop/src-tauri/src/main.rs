@@ -546,7 +546,7 @@ async fn emergency_chart_in(
     open: u64,
 ) -> Result<patients::EmergencyChart, asking::Failed> {
     let locked = |words| {
-        patients::forget_held();
+        forget_emergency(app);
         asking::Failed::Stopped { words }
     };
     app.unlocked().map_err(locked)?;
@@ -575,7 +575,7 @@ fn held_patient_chart_in(
     match app.for_patients() {
         Ok((sync, _)) => Ok(patients::held_chart(sync, patient)),
         Err(words) => {
-            patients::forget_held();
+            forget_emergency(app);
             Err(words)
         }
     }
@@ -583,8 +583,15 @@ fn held_patient_chart_in(
 
 /// The chart under emergency access closed: it is dropped, and any answer on its way for it.
 #[tauri::command]
-fn forget_emergency_chart() {
-    patients::forget_held();
+fn forget_emergency_chart(app: State<'_, App>) {
+    forget_emergency(&app);
+}
+
+/// Drops the chart this app holds under emergency access, and any answer on its way for it.
+fn forget_emergency(app: &App) {
+    if let Ok(sync) = app.sync() {
+        patients::forget_held(sync);
+    }
 }
 
 #[tauri::command]
@@ -617,7 +624,9 @@ async fn change_panel_in(
 /// sign-out, and its access's end (patients.rs).
 fn drop_emergency_unless_open(app: &App) {
     let state = app.lock_view().state;
-    patients::forget_held_unless(state == "unlocked" || state == "warning");
+    if let Ok(sync) = app.sync() {
+        patients::forget_held_unless(sync, state == "unlocked" || state == "warning");
+    }
 }
 
 /// A patient's chart in the web app: for a patient off the panel, where emergency access is started, and for what the
@@ -782,7 +791,7 @@ async fn remember_sign_in(app: &App, email: &str, password: String) -> Result<()
 
 /// The sign-out's request, after dropping a chart held under emergency access at once (patients.rs).
 async fn sign_out_in(app: &App) -> Result<(), String> {
-    patients::forget_held();
+    forget_emergency(app);
     app.sync()?.sign_out().await
 }
 
@@ -829,7 +838,7 @@ fn lock_now(app: State<'_, App>) -> LockView {
 /// Locks at once, and drops a chart under emergency access with it (patients.rs).
 fn lock_now_in(app: &App) -> LockView {
     app.lock().lock_now(Moment::now());
-    patients::forget_held();
+    forget_emergency(app);
     app.lock_view()
 }
 
@@ -1702,7 +1711,6 @@ mod tests {
     /// The emergency access commands that ask a server are refused under the lock before anything is sent.
     #[tokio::test]
     async fn the_emergency_commands_are_refused_while_locked() {
-        let _turn = patients::EMERGENCY_TESTS.lock().await;
         let app = app_with_roles(Some(&["Clinician"]));
         let patient = Uuid::now_v7();
 
@@ -1717,7 +1725,7 @@ mod tests {
             Err(asking::Failed::Stopped { .. })
         ));
         assert_eq!(held_patient_chart_in(&app, patient).unwrap_err(), LOCKED);
-        assert!(!patients::holds_a_chart());
+        assert!(!patients::holds_a_chart(app.sync().unwrap()));
     }
 
     /// An unlocked clinician's app whose server answers with `respond`.
@@ -1757,7 +1765,6 @@ mod tests {
     /// drop it: held_patient_chart is refused and nothing is held.
     #[tokio::test]
     async fn the_lock_and_a_sign_out_drop_the_chart_held() {
-        let _turn = patients::EMERGENCY_TESTS.lock().await;
         let patient: Uuid = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
         let server = crate::test_support::FakeServer::start(|_| (200, emergency_answer()));
 
@@ -1787,7 +1794,10 @@ mod tests {
                     sign_out_in(&app).await.unwrap();
                 }
             }
-            assert!(!patients::holds_a_chart(), "{how}: nothing held");
+            assert!(
+                !patients::holds_a_chart(app.sync().unwrap()),
+                "{how}: nothing held"
+            );
             assert!(
                 held_patient_chart_in(&app, patient).is_err(),
                 "{how}: refused"
@@ -1800,7 +1810,6 @@ mod tests {
     #[tokio::test]
     async fn an_emergency_chart_answered_after_the_lock_or_another_sign_in_is_not_held() {
         use std::io::Write;
-        let _turn = patients::EMERGENCY_TESTS.lock().await;
         let patient: Uuid = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
         for meanwhile in ["nothing", "the lock", "another sign-in"] {
             let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
@@ -1858,15 +1867,18 @@ mod tests {
             match meanwhile {
                 "nothing" => {
                     assert!(opened.unwrap().chart.is_some());
-                    assert!(patients::holds_a_chart());
-                    patients::forget_held();
+                    assert!(patients::holds_a_chart(app.sync().unwrap()));
+                    patients::forget_held(app.sync().unwrap());
                 }
                 _ => {
                     assert!(
                         matches!(opened, Err(asking::Failed::Stopped { .. })),
                         "{meanwhile}: {opened:?}"
                     );
-                    assert!(!patients::holds_a_chart(), "{meanwhile}: nothing held");
+                    assert!(
+                        !patients::holds_a_chart(app.sync().unwrap()),
+                        "{meanwhile}: nothing held"
+                    );
                 }
             }
         }
