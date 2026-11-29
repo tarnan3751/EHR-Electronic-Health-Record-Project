@@ -6,6 +6,7 @@ import { byId, cell, dash, el, empty, failureNotice, link, loading, muted, table
 import { screens } from '../screens.js';
 import { clinicTime, clinicZone } from '../time.js';
 import { openReview } from './access.js';
+import { countInbox } from '../inbox/count.js';
 import { ask } from '../tauri.js';
 
 const section = byId('inbox');
@@ -25,6 +26,7 @@ async function load() {
     if (shown) list.replaceChildren(shown);
     return;
   }
+  countInbox();
   if (!inbox.items.length) {
     list.replaceChildren(empty(done ? 'Nothing done yet.' : 'Nothing needs your action.'));
     return;

@@ -5,6 +5,7 @@
 
 import { answerNotice, busy, el, focusAnswer, link, loading, screenTitle, tag } from '../dom.js';
 import { focusFirst, read, refusal, textField, typeNames, when } from './common.js';
+import { countInbox } from '../inbox/count.js';
 import { ask } from '../tauri.js';
 
 // The form for { kind, replaces, refill }, as a screen to open (common.js, navigator).
@@ -142,6 +143,7 @@ function orderFields(nav, form) {
     await busy(sign, async () => {
       const { value, failed } = await ask('orders_sign', { patient: nav.patient.id, order });
       if (value) {
+        if (value.refillApproved) countInbox();
         const done = value.refillApproved
           ? { state: 'Approved.' }
           : { state: value.changed ? 'Order changed.' : 'Order signed.' };

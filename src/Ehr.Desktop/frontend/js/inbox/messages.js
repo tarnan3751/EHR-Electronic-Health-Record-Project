@@ -10,6 +10,7 @@
 
 import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, pageHead, refuseFields, screenTitle, showFields, tag } from '../dom.js';
 import { clinicTime } from '../time.js';
+import { countInbox } from './count.js';
 import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
 
@@ -140,6 +141,8 @@ function replyForm(context, thread, shownAt, typed) {
       // Sent or not, an answer for a conversation no longer shown changes nothing on the screen.
       if (!current(context, shownAt)) return;
       if (!failed) {
+        // A reply answers the patient's message in the inbox.
+        countInbox();
         drawThread(context, thread, answerNotice('Sent.'));
       } else if (failed.kind === 'unknown') {
         // Asked again, with what was typed kept, so the person sees whether it went; never sent again from here.

@@ -4,6 +4,7 @@
 import { busy, el, empty, loading, muted, notice as standing, screenTitle, sheet, table, tag, trendFigure } from '../dom.js';
 import { clockInput } from '../schedule/parts.js';
 import { focusFirst, read, refusal, textField, when } from './common.js';
+import { countInbox } from '../inbox/count.js';
 import { ask } from '../tauri.js';
 
 export function results(orderId) {
@@ -65,6 +66,7 @@ function acknowledgment(nav, order) {
     button.addEventListener('click', () => busy(button, async () => {
       const { value, failed } = await ask('orders_acknowledge', { patient: nav.patient.id, order: order.orderId, seen: order.seen });
       if (failed?.kind === 'stopped') return;
+      if (value) countInbox();
       // Done, or not: drawn again from the server, saying which.
       await nav.reload(value ? { state: 'Results acknowledged.' } : failed);
     }));
@@ -110,6 +112,8 @@ function entry(nav, order, filedCount) {
         patient: nav.patient.id, order: order.orderId, values, collectedAt: collectedAt(form),
       });
       if (value) {
+        // Filed results are an item in the ordering clinician's inbox, who may be the one filing.
+        countInbox();
         await nav.reload({ state: 'Results filed.' });
         return;
       }
