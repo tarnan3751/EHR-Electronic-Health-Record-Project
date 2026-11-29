@@ -1,4 +1,3 @@
-using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using Ehr.Data;
@@ -54,16 +53,11 @@ public static class DesktopScheduleApi
 {
     public const string Path = "/api/desktop/schedule";
 
-    static readonly string NotYours =
-        $"Not one of your patients. Break the glass to open their chart: access is audited and lasts {Ehr.Domain.Patients.BreakGlass.Duration.TotalHours} hours. The patient can see this access in the portal.";
-
-    const string NotYoursNotNow = "Not one of your patients. Breaking the glass needs the clinic's server.";
-
     public static void MapDesktopSchedule(this RouteGroupBuilder data)
     {
-        var schedule = data.MapGroup("/schedule").AddEndpointFilter(IdentifyAsync);
+        var schedule = data.MapGroup("/schedule").AddEndpointFilter(DesktopPatientsApi.IdentifyAsync);
         schedule.MapGet("", DayAsync);
-        var appointments = data.MapGroup("/patients/{patientId:guid}/appointments").AddEndpointFilter(IdentifyAsync);
+        var appointments = data.MapGroup("/patients/{patientId:guid}/appointments").AddEndpointFilter(DesktopPatientsApi.IdentifyAsync);
         appointments.MapGet("/new", BookingFormAsync);
         appointments.MapPost("", BookAsync);
         appointments.MapGet("/{id:guid}", AppointmentAsync);
@@ -73,23 +67,13 @@ public static class DesktopScheduleApi
         appointments.MapPost("/{id:guid}/cancel", CancelAsync);
     }
 
-    // Never cached, and only for a signed-in clinician, whom UserContextMiddleware has already handed to the database
-    // (as DesktopPatientsApi's IdentifyAsync).
-    static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        context.HttpContext.Response.Headers.CacheControl = "no-store";
-        return context.HttpContext.RequestServices.GetRequiredService<UserContext>().UserId is null
-            ? Results.StatusCode(StatusCodes.Status403Forbidden)
-            : await next(context);
-    }
-
     static Task<IResult> DayAsync(
         Guid? clinician, string? day, EhrDbContext db, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic,
         CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var shown = await desk.DayAsync(user.UserId!.Value, clinician, day, cancellationToken);
-            return Results.Ok(new ScheduleAnswer(
+            return copy => Results.Ok(new ScheduleAnswer(
                 Day(shown.Date), shown.Date.ToString("dddd, MMMM d, yyyy", CultureInfo.InvariantCulture), Day(shown.Date.AddDays(-1)), Day(shown.Date.AddDays(1)),
                 shown.Shown, [.. shown.Clinicians.Select(c => new ScheduleClinician(c.Id, c.Name))],
                 [.. shown.Appointments.Select(a => new ScheduledAppointment(
@@ -101,12 +85,12 @@ public static class DesktopScheduleApi
     static Task<IResult> AppointmentAsync(
         Guid patientId, Guid id, EhrDbContext db, AppointmentDesk desk, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var opening = await desk.OpenAsync(id, changing: false, patientId, cancellationToken);
-            return opening.Access == AppointmentAccess.Open
+            return copy => opening.Access == AppointmentAccess.Open
                 ? Results.Ok(Describe(opening, copy, clinic, onPrem))
-                : Refused(opening.Access, onPrem, AppointmentDesk.ChangingNeedsThePanel);
+                : Refused(opening.Access, onPrem, AppointmentDesk.ChangingNeedsThePanel, copy);
         }, cancellationToken);
 
     static Task<IResult> CheckInAsync(
@@ -137,7 +121,7 @@ public static class DesktopScheduleApi
     static Task<IResult> ChangeAsync(
         Guid patientId, Guid id, string saved, EhrDbContext db, AppointmentDesk desk, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         Func<AppointmentDetail, Task<AppointmentChange>> change, CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             var opening = await desk.OpenAsync(id, changing: true, patientId, cancellationToken);
             if (opening.Access != AppointmentAccess.Open)
@@ -164,23 +148,23 @@ public static class DesktopScheduleApi
     static Task<IResult> BookingFormAsync(
         Guid patientId, EhrDbContext db, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var opening = await desk.OpenBookingAsync(patientId, cancellationToken);
             if (opening.Access != AppointmentAccess.Open)
             {
-                return Refused(opening.Access, onPrem, AppointmentDesk.BookingNeedsThePanel);
+                return copy => Refused(opening.Access, onPrem, AppointmentDesk.BookingNeedsThePanel, copy);
             }
 
             // As the page opens: the signed-in clinician, the clinic's tomorrow, 20 minutes.
-            return Results.Ok(new BookingForm(
+            return copy => Results.Ok(new BookingForm(
                 Banner(opening.Header!.Patient, opening.Header.Allergies), [.. opening.Clinicians.Select(c => new ScheduleClinician(c.Id, c.Name))],
                 user.UserId!.Value, Day(clinic.Today.AddDays(1)), 20, Form(clinic), copy, clinic.Id));
         }, cancellationToken);
 
     static Task<IResult> BookAsync(
         Guid patientId, BookingRequest request, EhrDbContext db, AppointmentDesk desk, OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        InTransactionAsync(db, async () =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             var opening = await desk.OpenBookingAsync(patientId, cancellationToken);
             if (opening.Access != AppointmentAccess.Open)
@@ -235,33 +219,17 @@ public static class DesktopScheduleApi
 
     // Missing: a 404, as the page's. Closed: the chart's refusal, as the patients API answers it. PanelOnly: the
     // page's words for changing (or booking) an appointment of a patient off the panel.
-    static IResult Refused(AppointmentAccess access, OnPremStatus onPrem, string panelOnly) => access switch
+    // A read names the copy that refused (copy), a write none.
+    static IResult Refused(AppointmentAccess access, OnPremStatus onPrem, string panelOnly, CopyOf? copy = null) => access switch
     {
         AppointmentAccess.Missing => Results.NotFound(),
-        AppointmentAccess.PanelOnly => Results.Json(new Refusal(panelOnly, ScheduleRefusalCodes.PanelOnly), statusCode: StatusCodes.Status403Forbidden),
-        _ => Results.Json(new Refusal(onPrem.IsReachable ? NotYours : NotYoursNotNow, RefusalCodes.NotOnPanel), statusCode: StatusCodes.Status403Forbidden),
+        AppointmentAccess.PanelOnly => Results.Json(new Refusal(panelOnly, ScheduleRefusalCodes.PanelOnly, copy), statusCode: StatusCodes.Status403Forbidden),
+        _ => DesktopPatientsApi.NotOpen(onPrem, copy),
     };
 
-    // One snapshot for the watermark and the reads, committed before the answer is written, so the reads' audit events
-    // are saved with them, as a page's are (DesktopPatientsApi.InSnapshotAsync). Not cancellable once done.
-    static async Task<IResult> InSnapshotAsync(EhrDbContext db, AuditSource site, Func<CopyOf, Task<IResult>> read, CancellationToken cancellationToken)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
-        var result = await read(await CopyAsync(db, site, cancellationToken));
-        await transaction.CommitAsync(CancellationToken.None);
-        return result;
-    }
-
-    // A write's one transaction, as a page's post has (DatabaseTransactionFilter), committed when the handler returns.
-    static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var result = await write();
-        await transaction.CommitAsync(CancellationToken.None);
-        return result;
-    }
-
-    // Which copy answers, and its snapshot's watermark (ChangeLog.WatermarkAsync).
+    // Which copy answers a write's re-read, the clinic's server's: its snapshot's watermark and WAL position, taken in
+    // the write's transaction, after the change (ChangeLog.WatermarkAsync, DesktopApi.PositionAfterReadsAsync).
     static async Task<CopyOf> CopyAsync(EhrDbContext db, AuditSource site, CancellationToken cancellationToken) =>
-        new(site.Name, (await ChangeLog.WatermarkAsync(db, cancellationToken)).ToString(CultureInfo.InvariantCulture));
+        new(site.Name, (await ChangeLog.WatermarkAsync(db, cancellationToken)).ToString(CultureInfo.InvariantCulture),
+            await DesktopApi.PositionAfterReadsAsync(db, site, null, cancellationToken));
 }
