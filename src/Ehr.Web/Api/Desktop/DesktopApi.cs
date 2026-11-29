@@ -70,6 +70,8 @@ public static class DesktopApi
         data.MapDesktopOrders();
         // The clinician's inbox (DesktopInboxApi.cs).
         data.MapDesktopInbox();
+        // The schedule, its appointments and booking (DesktopScheduleApi.cs): under this group, so a clinician's only.
+        data.MapDesktopSchedule();
         // What the web's admin pages offer, an administrator's only (DesktopAdminApi).
         desktop.MapDesktopAdmin();
         return endpoints;

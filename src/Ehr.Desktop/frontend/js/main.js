@@ -16,6 +16,8 @@
 // charts/drafts.js and charts/recording.js show the chart again with reopenChart() from charts/state.js.
 
 import { views } from './views.js';
+// The chart's actions register as they load (patients/actions.js).
+import './schedule/book.js';
 import { renderSignIn } from './sign-in.js';
 import { applyLock, applyLockAndRedraw, setServerAnswered, showDeleted } from './lock.js';
 import { renderAccount, renderStatus, renderUpdate, renderVersion } from './status.js';

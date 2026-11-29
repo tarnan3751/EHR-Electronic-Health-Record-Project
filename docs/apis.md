@@ -102,6 +102,26 @@ What the web's admin pages offer an administrator, as JSON, for the desktop app 
 - **Recorded the same.** Each write leaves the audit rows its page's does, by the same administrator, so the audit log reads the same whichever client acted.
 - **Off-site.** The cloud app answers the reads from its copy and forwards the writes to the on-prem app. While it can't reach it, a write is a 503 with `{"problem": "Not saved. The clinic's server can't be reached."}`, and the desktop sign-ins and emergency access reads say why their action can't be done yet (`notNow`), as those pages do.
 
+## Desktop API: schedule
+
+What the web's schedule pages offer a clinician (`Areas/Clinical/Pages/Schedule`: the day, an appointment and its changes, booking), as JSON, for the desktop app's **Schedule** view and a chart's **Book appointment** (`src/Ehr.Web/Api/Desktop/DesktopScheduleApi.cs`, its JSON in `DesktopScheduleContract.cs`; `src/Ehr.Desktop/src-tauri/src/schedule.rs`, one command per route). Every rule is the one the pages follow, in one domain service both call (`Ehr.Domain/Scheduling/AppointmentDesk`, with the form's rules in `AppointmentForm`), with the pages' words.
+
+| Request | What it does, as its page does |
+|---|---|
+| `GET /api/desktop/schedule?clinician=&day=` | A clinician's day: the clinic's calendar day (`day`, year-month-day; today's when not given or not a day), its heading and the days before and after, whose day (`clinician`: the signed-in clinician's unless another clinician is asked for) and the clinicians to choose from, and the day's appointments, earliest first, each with its time on the clinic's clock (`"09:30 to 09:50 CST"`), patient, status and reason; the reason is absent on a colleague's day for a patient off the caller's panel |
+| `GET /api/desktop/patients/{patientId}/appointments/{id}` | One appointment as its page shows it, with the patient's banner, the reschedule form's lengths and labels, whether it can be changed now (`canChange`), and otherwise, for one still booked, the page's words for why (`note`) |
+| `POST …/appointments/{id}/check-in`, `/no-show` | `{"version"}`: Check in (which starts the patient's visit) or Mark as a no-show; the page's words for it (`message`) and the appointment as it now is |
+| `POST …/appointments/{id}/reschedule` | `{"version", "day", "time", "minutes", "reason"}`: Save new time |
+| `POST …/appointments/{id}/cancel` | `{"version", "cancelReason"}`: Cancel appointment |
+| `GET /api/desktop/patients/{patientId}/appointments/new` | The booking form: the clinicians one can book with and what it opens with (the caller, the clinic's tomorrow, 20 minutes) |
+| `POST /api/desktop/patients/{patientId}/appointments` | `{"clinician", "day", "time", "minutes", "reason"}`: Book appointment; `{"message": "Appointment booked."}` |
+
+- **Who:** a clinician's desktop token only (`Desktop` and `DesktopClinician`, the minimum version), as for the patients routes.
+- **The chart's gate, where the pages apply it.** The day has none, as its page has none. An appointment opens when the patient's chart would (`ChartAccess`: on the caller's panel, or their emergency access in force), checked before anything is read; otherwise the chart's 403 (`"code": "not-on-panel"`), recording nothing. An appointment that isn't the path's patient's, or nobody's, is a 404. A change, and booking, need the patient on the panel: under emergency access alone they are a 403 with `"code": "panel-only"` and the page's words ("To change this appointment, add this patient to My patients."; for booking, "To book an appointment, add this patient to My patients.").
+- **The forms' rules and words.** A field that breaks a rule is a 400 with its words by field (`day`, `time`, `minutes`, `reason`, `clinician`, `cancelReason`); a time the clinician is already booked for is the same with a 409 on `time` ("This clinician is already booked at that time."), as the page answers; a change from a version someone else changed first is a 409 `{"problem": "This appointment changed while the page was open.", "code": "appointment-changed"}`, and nothing is saved.
+- **Recorded the same.** The day records a read of each patient named, with the schedule's part; an appointment, the booking form and each post the read their page's GET or post records, with the appointments' part; a saved change, the page's write and the read of the appointment as it now is (the page's redirect reads it again).
+- **Off-site.** Reads are answered from the cloud's copy, naming it (`copy`), as the patients routes' are; writes are forwarded to the clinic's server, and while it can't be reached each is a 503 with `{"problem": "Not saved. The clinic's server can't be reached."}`, and an appointment says "Changing an appointment needs the clinic's server." Nothing of the schedule is kept on the computer.
+
 ## Lab interface
 
 A lab's system is handed the lab orders waiting for results and files their results through a door of its own on the on-prem app (`src/Ehr.Web/Api/Lab`, UC 20 in `docs/UC20.md`). The database checks it too (`db/policies/76-lab.sql`).
