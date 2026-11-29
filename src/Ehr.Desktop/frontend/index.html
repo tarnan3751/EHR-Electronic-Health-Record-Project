@@ -25,6 +25,7 @@
          Audit, an account with both roles both. -->
     <nav id="views" class="sc-appbar__nav" aria-label="Main" hidden>
       <a class="sc-appbar__link" href="#patients" data-view="patients-view">Patients</a>
+      <a class="sc-appbar__link" href="#schedule" data-view="schedule">Schedule</a>
       <a class="sc-appbar__link" href="#charts" data-view="charts-view">Offline charts</a>
       <a class="sc-appbar__link" href="#inbox" data-view="inbox">Inbox</a>
       <a class="sc-appbar__link" href="#staff" data-view="staff">Staff</a>
@@ -143,6 +144,28 @@
         </div>
         <div id="patient-feature" hidden></div>
       </div>
+    </section>
+
+    <!-- Schedule, as on the web (Areas/Clinical/Pages/Schedule): a clinician's day, and one appointment over it (its
+         screens, js/screens.js), asked of the server each time and kept nowhere here (js/schedule/,
+         src-tauri/src/schedule.rs). -->
+    <section id="schedule" hidden>
+      <div data-screen="main">
+        <h1 tabindex="-1">Schedule</h1>
+        <form id="schedule-filters" class="sc-filters">
+          <div class="sc-field">
+            <label class="sc-field__label" for="schedule-clinician">Clinician</label>
+            <select id="schedule-clinician" class="sc-field__input" name="clinician"></select>
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="schedule-date">Day</label>
+            <input type="date" id="schedule-date" class="sc-field__input" name="day">
+          </div>
+          <button class="sc-btn">Show</button>
+        </form>
+        <div id="schedule-day"></div>
+      </div>
+      <div data-screen="appointment" hidden></div>
     </section>
 
     <!-- Offline charts: its title with the way to the web app beside it, which is offered while a
