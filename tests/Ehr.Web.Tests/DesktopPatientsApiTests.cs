@@ -202,7 +202,7 @@ public class DesktopPatientsApiTests(WebApps apps)
         Assert.Equal(HttpStatusCode.Forbidden, answers[0].Item1);
         Assert.Equal(answers[0], answers[1]);
         Assert.Equal(new Refusal(
-                "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.",
+                "Not one of your patients.",
                 RefusalCodes.NotOnPanel),
             answers[0].Item2);
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));

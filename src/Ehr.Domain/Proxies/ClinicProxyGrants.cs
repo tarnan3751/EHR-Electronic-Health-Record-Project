@@ -16,7 +16,7 @@ public sealed class ClinicProxyGrants(ProxyAccess access, ProxyInvitations invit
         Guid patientId, IReadOnlyList<ProxyGrantEntry> grants, string? email, string? scope, int days, Func<string, string> portalLink,
         CancellationToken cancellationToken)
     {
-        var errors = ProxyAccess.Check(email, scope, days);
+        var errors = ProxyAccess.Check(email, scope, days, staff: true);
         if (errors.Count > 0)
         {
             return errors;

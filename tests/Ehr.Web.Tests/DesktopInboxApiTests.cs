@@ -28,7 +28,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Reply(Guid patient, Guid thread) => $"/api/desktop/patients/{patient}/messages/{thread}/reply";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     // The inbox lists what the page lists for a clinician, names the patient as it does, and records the same reads; each
     // item says where it opens and whether "Mark done" is offered, as the page does.
@@ -71,6 +71,44 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(new[] { $"{other} patients inbox", $"{patient} patients inbox" }.Order(), pageReads);
     }
 
+    // The app bar's count, as the web's: what needs the caller's own action, for a clinician's token and an
+    // administrator's alike, never cached, no read recorded; down by one once an item is done; signed out, a 401.
+    [Fact]
+    public async Task The_count_is_the_callers_own_items_waiting_for_either_token()
+    {
+        var (clinician, patient, _, _) = await CareAsync(apps, "Dr. Desk Count");
+        var admin = await apps.CreateStaffAsync("Desk Count Admin", StaffRoles.Admin);
+        var first = await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: count one", patient);
+        await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: count two", patient);
+        await InboxTests.AddAsync(apps, admin.Id, "Synthetic: for the administrator", patient);
+        var clinicianToken = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var adminToken = await apps.DesktopSignInAsync(apps.OnPrem, admin);
+        var reads = await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id);
+
+        async Task<int> CountAsync(string token)
+        {
+            using var response = await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Inbox}/count", token, null);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+            return (await response.Content.ReadFromJsonAsync<InboxCount>(JsonSerializerOptions.Web, Cancel))!.Waiting;
+        }
+
+        var waiting = await CountAsync(clinicianToken);
+        Assert.Equal(2, waiting);
+        Assert.Equal(1, await CountAsync(adminToken));
+        Assert.Equal(reads, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
+
+        using (var done = await PostAsync(apps.OnPrem, $"{Inbox}/{first}/done", clinicianToken, null))
+        {
+            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        }
+
+        Assert.Equal(waiting - 1, await CountAsync(clinicianToken));
+
+        using var anonymous = await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Inbox}/count", null, null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
     // "Mark done": as the page's, the item done and the same write recorded; done again, or not theirs, the page's words.
     [Fact]
     public async Task Marking_done_records_what_the_page_records_and_says_when_there_was_nothing_to_mark()
@@ -101,7 +139,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             using var again = await PostAsync(apps.OnPrem, $"{Inbox}/{item}/done", token, null);
             Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
-            Assert.Equal("Nothing to mark. That item may already be done.", await ProblemAsync(again));
+            Assert.Equal("Nothing to mark.", await ProblemAsync(again));
         }
 
         Assert.False(await InboxTests.IsDoneAsync(apps, someoneElses));
@@ -162,7 +200,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             using var refused = await PostAsync(apps.OnPrem, $"{Inbox}/{item}/done", token, null);
             Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
-            Assert.Equal("Nothing to mark. That item may already be done.", await ProblemAsync(refused));
+            Assert.Equal("Nothing to mark.", await ProblemAsync(refused));
             Assert.False(await InboxTests.IsDoneAsync(apps, item));
             Assert.Empty(await WritesAsync(dual.Id, item));
         }
@@ -554,7 +592,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("Marking an item done needs the clinic's server.", cutInbox.NotNow);
         Assert.False(Assert.Single(cutInbox.Items).MarkDone);
         var cutThread = await DesktopHttp.ReadAsync<Conversation>(apps.CloudCutOff, Thread(patient, thread), token);
-        Assert.Equal((false, "Messages can't be sent until the clinic's server is back."), (cutThread.MayReply, cutThread.CannotReply));
+        Assert.Equal((false, "Sending messages needs the clinic's server."), (cutThread.MayReply, cutThread.CannotReply));
         Assert.False((await DesktopHttp.ReadAsync<PatientConversations>(apps.CloudCutOff, Threads(patient), token)).MayWrite);
 
         foreach (var (path, body) in new (string, object?)[]

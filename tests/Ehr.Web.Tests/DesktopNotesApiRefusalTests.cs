@@ -87,7 +87,7 @@ public class DesktopNotesApiRefusalTests(WebApps apps)
         Assert.All(answers, a => Assert.True(a.Status is HttpStatusCode.OK or HttpStatusCode.Conflict or HttpStatusCode.NotFound, $"{(int)a.Status}: {a.Body}"));
         Assert.All(answers.Where(a => a.Status == HttpStatusCode.Conflict), a => Assert.Contains(
             JsonSerializer.Deserialize<Refusal>(a.Body, JsonSerializerOptions.Web)!.Problem,
-            new[] { NoteWriteExceptionFilter.Message, "This note is signed.", "This draft changed elsewhere. It's shown here as it is now. Check it before discarding it." }));
+            new[] { NoteWriteExceptionFilter.Message, "This note is signed.", "This draft changed while the page was open. Check it before discarding." }));
         Assert.Equal([signedRounds.ToString(System.Globalization.CultureInfo.InvariantCulture)],
             await apps.QueryAsync("SELECT count(*)::text FROM ehr.clinical_notes WHERE patient_id = @p", ("p", patient)));
         Assert.Equal(signedRounds, await apps.AuditEventsAsync(AuditActions.SignNote, actorId: clinician.Id, patientId: patient));
@@ -223,7 +223,7 @@ public class DesktopNotesApiRefusalTests(WebApps apps)
         var here = await DesktopHttp.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(patient, d.Draft), token);
         Assert.Equal((true, false), (away.DiscardAtTheClinic, here.DiscardAtTheClinic));
 
-        await AssertFieldAsync(await PostAsync(apps.Cloud, Draft(patient, d.Draft) + "/discard", token, new { version = here.Version }), "draft", "Finish this review at the clinic.");
+        await AssertFieldAsync(await PostAsync(apps.Cloud, Draft(patient, d.Draft) + "/discard", token, new { version = here.Version }), "draft", "Discard this draft at the clinic.");
         Assert.Equal(["false"], await apps.QueryAsync("SELECT (discarded_at IS NOT NULL)::text FROM ehr.clinical_drafts WHERE id = @d", ("d", d.Draft)));
 
         using var discarded = await PostAsync(apps.OnPrem, Draft(patient, d.Draft) + "/discard", token, new { version = here.Version });

@@ -47,6 +47,5 @@ public sealed record ObjectiveVitals(string? Day, bool Today, string Text)
         return new(shown, day == clinic.Day(clinic.Now), text);
     }
 
-    static string Shown(string name, string value, string? unit) =>
-        Units.Shown(unit) is { } shown ? $"{name} {value} {shown}" : $"{name} {value}";
+    static string Shown(string name, string value, string? unit) => $"{name} {Units.After(value, Units.Shown(unit))}";
 }

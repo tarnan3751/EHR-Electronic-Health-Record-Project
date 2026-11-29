@@ -26,11 +26,12 @@ use crate::sync::request::Failure;
 /// What a command answers for a session that isn't an administrator's, or a clinician's, without asking the server.
 pub const NOT_ADMIN: &str = "Only an administrator can do this.";
 pub const NOT_CLINICIAN: &str = "Only a clinician can do this.";
+pub const NOT_STAFF: &str = "Only a clinician or an administrator can do this.";
 
 /// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
 pub const SIGNED_OUT: &str = "Signed out.";
 
-/// How a request didn't happen, for the page (frontend/js/admin/common.js), by `kind`.
+/// How a request didn't happen, for the page (frontend/js/dom.js), by `kind`.
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Failed {
@@ -74,6 +75,8 @@ pub enum Role {
     #[allow(dead_code)]
     Clinician,
     Admin,
+    /// Either: a request about the account's own work, such as the inbox's count.
+    Staff,
 }
 
 /// Only a session with the role is sent: signed out, the sign-in takes over; anyone else is refused here.
@@ -86,6 +89,7 @@ fn has(sync: &Sync, role: Role, doing: &str) -> Result<(), Failed> {
     let (allowed, words) = match role {
         Role::Clinician => (sync.is_clinician(), NOT_CLINICIAN),
         Role::Admin => (sync.is_admin(), NOT_ADMIN),
+        Role::Staff => (sync.is_clinician() || sync.is_admin(), NOT_STAFF),
     };
     if !allowed {
         return Err(Failed::Refused {

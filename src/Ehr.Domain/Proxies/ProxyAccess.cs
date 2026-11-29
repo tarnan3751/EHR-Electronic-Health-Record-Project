@@ -19,14 +19,15 @@ public sealed class ProxyAccess(EhrDbContext db, IEmailSender email)
     public static string ScopeLabel(string scope) =>
         scope == ProxyScope.RecordAndMessages ? "Record, results, appointments and messages" : "Record, results and appointments";
 
-    // What is wrong with what was typed, by field: empty when it can be sent.
-    public static Dictionary<string, string> Check(string? proxyEmail, string? scope, int days)
+    // What is wrong with what was typed, by field: empty when it can be sent. `staff`: the clinic's form, whose missing
+    // address reads as staff pages' validation does ("Email is required."); the portal's asks the patient for it.
+    public static Dictionary<string, string> Check(string? proxyEmail, string? scope, int days, bool staff = false)
     {
         var errors = new Dictionary<string, string>();
         var address = proxyEmail?.Trim() ?? "";
         if (address.Length == 0)
         {
-            errors["Email"] = "Enter the person's email address.";
+            errors["Email"] = staff ? "Email is required." : "Enter the person's email address.";
         }
         // Only the characters a portal account's address may have (ASP.NET Core Identity's defaults for a user name):
         // an address with any other could be given access and then never accept it.

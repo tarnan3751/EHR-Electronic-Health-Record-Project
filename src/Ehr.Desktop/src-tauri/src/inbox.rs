@@ -126,6 +126,13 @@ pub struct ConversationSent {
     pub thread_id: Uuid,
 }
 
+/// How many items in the signed-in account's inbox still need action, for the app bar, a clinician's or an
+/// administrator's (GET /api/desktop/inbox/count).
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct InboxCount {
+    pub waiting: i64,
+}
+
 #[derive(Serialize, Debug)]
 struct NewConversation<'a> {
     subject: &'a str,
@@ -164,6 +171,17 @@ async fn items(sync: &Sync, done: bool) -> Result<ClinicianInbox, Failed> {
         INBOX.to_owned()
     };
     get(sync, "load the inbox", &path).await
+}
+
+/// The count, for either role: the page shows nothing when it fails.
+async fn count(sync: &Sync) -> Result<InboxCount, Failed> {
+    asking::get(
+        sync,
+        Role::Staff,
+        "count the inbox",
+        &format!("{INBOX}/count"),
+    )
+    .await
 }
 
 async fn mark_done(sync: &Sync, id: Uuid) -> Result<InboxItemDone, Failed> {
@@ -217,6 +235,12 @@ pub async fn inbox_items(
     done: bool,
 ) -> Result<ClinicianInbox, Failed> {
     asked!(app, handle, |sync| items(sync, done))
+}
+
+/// The app bar's count, for a clinician or an administrator; the page decides when to ask.
+#[tauri::command]
+pub async fn inbox_count(app: State<'_, App>, handle: AppHandle) -> Result<InboxCount, Failed> {
+    asked!(app, handle, |sync| count(sync))
 }
 
 #[tauri::command]
@@ -334,6 +358,7 @@ mod tests {
         let (method_and_path, _, _) = request;
         let (method, path) = method_and_path.split_once(' ').unwrap();
         let answer = match (method, path) {
+            ("GET", path) if path.ends_with("/inbox/count") => json!({ "waiting": 3 }),
             ("GET", path) if path.starts_with(INBOX) => json!({ "items": [{
                 "id": ITEM, "kind": "message", "kindName": "Message", "summary": "A patient sent a message",
                 "createdAt": "2026-11-28T10:00:00+00:00", "doneAt": null, "patientId": PATIENT,
@@ -418,6 +443,27 @@ mod tests {
         }
     }
 
+    /// The app bar's count is asked for a clinician's session and an administrator's alike; signed out, nothing is sent.
+    #[tokio::test]
+    async fn the_count_is_asked_for_either_role() {
+        let server = FakeServer::start(the_api);
+        for roles in [&["Clinician"][..], &["Admin"][..]] {
+            let sync = signed_in(&[&server.url], Some(roles));
+            assert_eq!(count(&sync).await.unwrap(), InboxCount { waiting: 3 });
+        }
+        let nobody = signed_in(&[&server.url], None);
+        assert!(matches!(
+            count(&nobody).await.unwrap_err(),
+            Failed::Stopped { .. }
+        ));
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2);
+        for request in &requests {
+            assert_eq!(request.0, "GET /api/desktop/inbox/count");
+            assert_eq!(request.1.as_deref(), Some("Bearer the-token"));
+        }
+    }
+
     /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in
     /// takes over: nothing reaches the network. An account with both roles is a clinician's.
     #[tokio::test]
@@ -462,10 +508,7 @@ mod tests {
         else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let not_saved = FakeServer::start(|_| {
             (
@@ -503,11 +546,7 @@ mod tests {
                     json!({ "problem": "To reply, add this patient to My patients." }).to_string(),
                 )
             } else if request.0.ends_with("/done") {
-                (
-                    409,
-                    json!({ "problem": "Nothing to mark. That item may already be done." })
-                        .to_string(),
-                )
+                (409, json!({ "problem": "Nothing to mark." }).to_string())
             } else if request.0.ends_with("/messages") {
                 (
                     403,
@@ -542,7 +581,7 @@ mod tests {
         assert_eq!(
             mark_done(&sync, item()).await.unwrap_err(),
             Failed::Refused {
-                words: "Nothing to mark. That item may already be done.".to_owned(),
+                words: "Nothing to mark.".to_owned(),
                 fields: BTreeMap::new(),
             }
         );
@@ -557,8 +596,7 @@ mod tests {
         assert_eq!(
             items(&sync, false).await.unwrap_err(),
             Failed::Problem {
-                words: "Couldn't load the inbox. The server answered 429 Too Many Requests."
-                    .to_owned()
+                words: "Try again.".to_owned()
             }
         );
 

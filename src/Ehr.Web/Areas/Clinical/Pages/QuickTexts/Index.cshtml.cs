@@ -55,7 +55,7 @@ public class IndexModel(EhrDbContext db, QuickTextSaver saver) : PageModel
                 ModelState.Clear();
                 return Partial("_Added", saved.QuickText);
             case QuickTextSaveOutcome.ShortcutTaken:
-                ModelState.AddModelError(nameof(form.Shortcut), $"{saved.QuickText!.Shortcut} is already in use.");
+                ModelState.AddModelError(nameof(form.Shortcut), "Shortcut is already in use.");
                 return Partial("_AddForm", form);
             default:
                 throw new InvalidOperationException($"Adding a new phrase can't end {saved.Outcome}.");
@@ -78,7 +78,7 @@ public class IndexModel(EhrDbContext db, QuickTextSaver saver) : PageModel
                 // Nothing was saved. Show both versions and let the person choose.
                 return Partial("_Conflict", new QuickTextConflict(form, saved.QuickText!));
             case QuickTextSaveOutcome.ShortcutTaken:
-                ModelState.AddModelError(nameof(form.Shortcut), $"{saved.QuickText!.Shortcut} is already in use.");
+                ModelState.AddModelError(nameof(form.Shortcut), "Shortcut is already in use.");
                 return Partial("_EditForm", form);
             default:
                 return NotFound();

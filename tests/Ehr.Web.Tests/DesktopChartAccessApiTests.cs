@@ -205,7 +205,7 @@ public class DesktopChartAccessApiTests(WebApps apps)
                 Assert.Equal("no-store", refused.Headers.CacheControl?.ToString());
                 var refusal = (await refused.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!;
                 Assert.Equal(RefusalCodes.NotOnPanel, refusal.Code);
-                Assert.StartsWith("Not one of your patients. Break the glass", refusal.Problem);
+                Assert.Equal("Not one of your patients.", refusal.Problem);
             }
         }
 
@@ -296,7 +296,7 @@ public class DesktopChartAccessApiTests(WebApps apps)
 
         foreach (var (body, field, problem) in new (object, string, string)[]
         {
-            (new { email = "", scope = "record", days = 90 }, "email", "Enter the person's email address."),
+            (new { email = "", scope = "record", days = 90 }, "email", "Email is required."),
             (new { email = "not an address", scope = "record", days = 90 }, "email", "Enter an email address, like name@example.com."),
             (new { email = "a@example.com", scope = "everything", days = 90 }, "scope", "Choose what they can see."),
             (new { email = "a@example.com", scope = "record", days = 7 }, "days", "Choose how long the access lasts."),

@@ -574,6 +574,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         var inbox = await AnswerAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox", token, null));
 
         Assert.Equal(Count(page, "data-inbox-item="), inbox.Items.Count);
+        Assert.Equal("UTC", inbox.ClinicTimeZone);
         var item = Assert.Single(inbox.Items, i => i.EmergencyAccessId == access.Id);
         Assert.Equal(("Break the glass to review", access.Patient), (item.KindName, item.PatientId));
         Assert.Contains(WebUtility.HtmlEncode(item.Summary), page);

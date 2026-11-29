@@ -44,7 +44,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps)
     static string Unassign(Guid patient) => $"/api/desktop/patients/{patient}/unassign";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     // One access started on the web's Reason page and one through the API leave the same audit rows, by the same
     // clinician, and the same item in each administrator's inbox; the API answers until when it lasts.

@@ -53,7 +53,7 @@ static class DesktopChartAccessApi
 
     const string ChangeNotOnPanel = "To give or remove access, add this patient to My patients.";
 
-    const string NotFound = "Not found. The form may have been removed, or isn't this patient's.";
+    const string NotFound = "Form not found.";
 
     public static void MapDesktopChartAccess(this RouteGroupBuilder patients)
     {

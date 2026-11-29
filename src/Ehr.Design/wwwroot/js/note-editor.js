@@ -88,7 +88,7 @@
                 setStatus(revision === savedRevision ? 'Saved' : 'Unsaved changes');
             } catch {
                 setStatus('Not saved');
-                showErrors(['The clinic\'s server didn\'t confirm this save. Select Save draft to try again.']);
+                showErrors(['Not confirmed. Select Save draft to try again.']);
             }
         })();
         pending = operation;
@@ -195,7 +195,7 @@
                     vitalsStatus.textContent = '';
                     (result.text ? add : vitals).focus();
                 } catch {
-                    vitalsStatus.textContent = 'The vital signs couldn\'t be loaded. Try again.';
+                    vitalsStatus.textContent = 'Vital signs not loaded. Try again.';
                 }
             });
             add.addEventListener('click', () => {
@@ -246,7 +246,7 @@
                     showErrors(result.errors || ['Not signed. Go back to the draft and check it.']);
                     setStatus('Not signed');
                 } catch {
-                    showErrors(['The clinic\'s server didn\'t confirm the signature. Try again, or check the chart to see if the note was signed.']);
+                    showErrors(['Not confirmed. Check whether the note was signed before trying again.']);
                     setStatus('Signature not confirmed');
                 }
             })();

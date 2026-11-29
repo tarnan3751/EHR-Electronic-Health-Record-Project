@@ -180,7 +180,7 @@ static class DesktopNotesApi
 
             if (!authority.IsPrimaryHost)
             {
-                return Refused(StatusCodes.Status503ServiceUnavailable, ["Saving or signing needs the clinic's server. Your work is still here."]);
+                return Refused(StatusCodes.Status503ServiceUnavailable, ["Saving or signing needs the clinic's server."]);
             }
 
             return await notes.CreateAsync(id, cancellationToken) is { } draft

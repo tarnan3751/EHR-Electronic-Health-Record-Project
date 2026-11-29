@@ -908,6 +908,8 @@ mod tests {
             notes: vec![],
             clinic_time_zone: None,
             latest_vitals: None,
+            family_name: None,
+            given_name: None,
         };
         store.replace_panel(clinician, &[chart]).unwrap();
         assert!(
@@ -967,6 +969,8 @@ mod tests {
             notes: vec![],
             clinic_time_zone: None,
             latest_vitals: None,
+            family_name: None,
+            given_name: None,
         };
 
         // The draft exists: written on the chart and saved by the server as version 1, before going offline.
@@ -1473,6 +1477,8 @@ mod tests {
             notes: vec![],
             clinic_time_zone: None,
             latest_vitals: None,
+            family_name: None,
+            given_name: None,
         }
     }
 }

@@ -10,7 +10,13 @@ public sealed record SignInRequest(string? Email, string? Password, string? Code
 // Token is what the app keeps, and sends as "Authorization: Bearer <token>"; it is never shown again. Roles are the
 // account's StaffRoles: the app offers the offline charts only to a clinician. A build from before Roles ignores it,
 // and a build with it takes a sign-in without it, from an older server, for a clinician's, the only kind there was.
-public sealed record SignInResponse(string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess, IReadOnlyList<string> Roles);
+// ClinicTimeZone: the clinic's time zone, an IANA name, which the desktop writes its own times in (when it last synced).
+public sealed record SignInResponse(
+    string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess, IReadOnlyList<string> Roles,
+    string? ClinicTimeZone = null);
+
+// How many items in the signed-in staff member's inbox still need action, for the app bar (GET /api/desktop/inbox/count).
+public sealed record InboxCount(int Waiting);
 
 // Why a sign-in, an unlock or a request was refused, in words for the person. Code: a stable name for the refusal, for
 // the desktop to act on rather than the words, given only where one is said here (RefusalCodes); absent otherwise, so

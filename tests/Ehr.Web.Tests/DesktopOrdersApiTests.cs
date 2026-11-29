@@ -299,7 +299,7 @@ public class DesktopOrdersApiTests(WebApps apps)
         Assert.Equal([true, false], trend.Points.Select(p => p.Outside));
         Assert.NotNull(trend.Band);
         Assert.Contains("2 values from", trend.Summary);
-        Assert.Contains("Latest 13 g/dL, up from 10. Reference range 12 to 17.5.", trend.Summary);
+        Assert.Contains("Latest 13 g/dL. First 10 g/dL. Reference range 12 to 17.5.", trend.Summary);
         Assert.Equal("Values outside the shaded reference range are diamonds.", trend.Note);
         Assert.Equal(["13", "10, outside the range"], trend.Rows.Select(r => r.Value));
     }

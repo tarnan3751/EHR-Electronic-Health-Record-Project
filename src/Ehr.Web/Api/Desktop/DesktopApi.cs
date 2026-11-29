@@ -70,6 +70,9 @@ public static class DesktopApi
         desktop.MapPost("/unlock", UnlockAsync);
         desktop.MapPost("/sign-out", SignOutAsync);
         desktop.MapDesktopUpdates();
+        // How many inbox items wait for the signed-in staff member, for the app bar, as the web's (InboxCountFilter):
+        // either token, since the web shows it to clinicians and administrators alike.
+        desktop.MapGet("/inbox/count", InboxCountAsync).RequireDesktopVersion().AddEndpointFilter(DesktopPatientsApi.IdentifyAsync);
         // The desktop's patient data, a clinician's only, and refused to a build older than the minimum
         // (DesktopVersionFilter).
         var data = desktop.MapGroup("").RequireAuthorization(EhrPolicies.DesktopClinician).RequireDesktopVersion();
@@ -104,7 +107,13 @@ public static class DesktopApi
         return result;
     }
 
-    static async Task<IResult> SignInAsync(SignInRequest request, DesktopSessions sessions, EhrDbContext db, CancellationToken cancellationToken)
+    // The count only: a number about the caller's own work, which says nothing about any patient, so no read is recorded
+    // (PhiReader.InboxCountAsync), as on the web.
+    static Task<IResult> InboxCountAsync(EhrDbContext db, PhiReader phi, CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InTransactionAsync(db, async () => Results.Ok(new InboxCount(await phi.InboxCountAsync(cancellationToken))), cancellationToken);
+
+    static async Task<IResult> SignInAsync(
+        SignInRequest request, DesktopSessions sessions, EhrDbContext db, Ehr.Domain.Time.ClinicTime clinic, CancellationToken cancellationToken)
     {
         var missing = new Dictionary<string, string[]>();
         Require(missing, "email", request.Email);
@@ -125,7 +134,7 @@ public static class DesktopApi
         {
             DesktopSignInOutcome.SignedIn => Results.Ok(new SignInResponse(
                 signIn.Token!, signIn.ExpiresAt!.Value, signIn.DisplayName!,
-                new OfflineAccess(signIn.AccountId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()), signIn.Roles!)),
+                new OfflineAccess(signIn.AccountId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()), signIn.Roles!, clinic.Id)),
             DesktopSignInOutcome.LockedOut => Results.Json(
                 new Refusal("Account locked. Try again in 15 minutes."), statusCode: StatusCodes.Status401Unauthorized),
             DesktopSignInOutcome.NotSetUp => Results.Json(
