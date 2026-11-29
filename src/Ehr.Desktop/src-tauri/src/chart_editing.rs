@@ -11,28 +11,20 @@
 //! (`Sync::post`): when it isn't confirmed the screen reloads, so the clinician sees whether it was applied.
 
 use std::collections::BTreeMap;
-use std::future::Future;
 
 use reqwest::Url;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::admin::Failed;
+use crate::asking::{self, Failed, Role, asked};
 use crate::sync::Sync;
 use crate::sync::request::NO_BODY;
 
 /// The patients API, under which these routes are.
 const PATIENTS: &str = "/api/desktop/patients";
-
-/// What a command answers for a session that isn't a clinician's, without asking the server.
-const NOT_CLINICIAN: &str = "Only a clinician can do this.";
-
-/// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
-const SIGNED_OUT: &str = "Signed out.";
 
 /// The three lists, by their name in the API's paths.
 const LISTS: [&str; 3] = ["allergies", "medications", "diagnoses"];
@@ -80,43 +72,24 @@ fn refused(words: &str) -> Failed {
     }
 }
 
-fn clinician(sync: &Sync, doing: &str) -> Result<(), Failed> {
-    if sync.account().is_none() {
-        return Err(Failed::Stopped {
-            words: format!("Sign in to {doing}."),
-        });
-    }
-    if !sync.is_clinician() {
-        return Err(refused(NOT_CLINICIAN));
-    }
-    Ok(())
+async fn get(sync: &Sync, doing: &str, path: &str) -> Result<Value, Failed> {
+    asking::get(sync, Role::Clinician, doing, &format!("{PATIENTS}{path}")).await
 }
 
-fn for_the_same_session<T>(sync: &Sync, token: String, value: T) -> Result<T, Failed> {
-    if sync.still_signed_in_with(&token) {
-        Ok(value)
-    } else {
-        Err(Failed::Stopped {
-            words: SIGNED_OUT.to_owned(),
-        })
-    }
-}
-
-async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
-    clinician(sync, doing)?;
-    let answered = sync.get(doing, &format!("{PATIENTS}{path}")).await?;
-    for_the_same_session(sync, answered.token, answered.value)
-}
-
-async fn post<B: Serialize, T: DeserializeOwned>(
+async fn post<B: Serialize>(
     sync: &Sync,
     doing: &str,
     path: &str,
     body: Option<&B>,
-) -> Result<T, Failed> {
-    clinician(sync, doing)?;
-    let answered = sync.post(doing, &format!("{PATIENTS}{path}"), body).await?;
-    for_the_same_session(sync, answered.token, answered.value)
+) -> Result<Value, Failed> {
+    asking::post(
+        sync,
+        Role::Clinician,
+        doing,
+        &format!("{PATIENTS}{path}"),
+        body,
+    )
+    .await
 }
 
 /// A path with its query, each value encoded; a value that is None or false is left out.
@@ -258,27 +231,8 @@ async fn codes(sync: &Sync, kind: &str, typed: &str) -> Result<Value, Failed> {
     get(sync, "search the codes", &path).await
 }
 
-// The commands. Each checks the lock first and once the answer is in, and afterwards hands a sign-in the server ended
-// to the lock, and an update the server asked for to the update check, as the administrator's commands do.
-
-async fn answered<'a, T, F: Future<Output = Result<T, Failed>>>(
-    app: &'a App,
-    request: impl FnOnce(&'a Sync) -> F,
-) -> Result<T, Failed> {
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    let sync = app.sync().map_err(|words| Failed::Problem { words })?;
-    let answer = request(sync).await;
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    answer
-}
-
-macro_rules! asked {
-    ($app:expr, $handle:expr, |$sync:ident| $request:expr) => {{
-        let answer = answered(&$app, |$sync| $request).await;
-        $app.after_request(&$handle);
-        answer
-    }};
-}
+// The commands, run by asking.rs's asked!: the lock checked before the request and once the answer is in, then a
+// sign-in the server ended handed to the lock and an update it asked for to the update check.
 
 #[tauri::command]
 pub async fn chart_vitals(
@@ -404,6 +358,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::asking::{NOT_CLINICIAN, SIGNED_OUT, answered};
     use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
 
     const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
