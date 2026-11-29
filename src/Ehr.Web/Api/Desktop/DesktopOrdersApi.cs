@@ -33,7 +33,8 @@ namespace Ehr.Web.Api.Desktop;
 //
 //   GET  /patients/{id}/orders                               active orders and results (the chart's Orders and Results)
 //   GET  /patients/{id}/orders/discontinued                  the discontinued orders
-//   GET  /patients/{id}/orders/form?type=&item=&replaces=&refill=   the order form; with an item, its duplicates and warnings
+//   GET  /patients/{id}/orders/form?type=&item=&replaces=&refill=&proposal=   the order form; with an item, its
+//                                                            duplicates and warnings; with a proposal, the dictation's words
 //   GET  /patients/{id}/orders/catalog?type=&q=              the items matching what was typed
 //   POST /patients/{id}/orders                               "Sign order": a new order, a change, or a refill's approval
 //   POST /patients/{id}/orders/{orderId}/discontinue         "Discontinue order", with the reason
@@ -144,7 +145,8 @@ static class DesktopOrdersApi
     // The order form's GET: the page's gate and checks of what the address asks for, then its one recorded read. With an
     // item, the read is the one the page's post makes for it, so its duplicates and warnings are the page's.
     static Task<IResult> FormAsync(
-        Guid id, string? type, string? item, Guid? replaces, Guid? refill, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalOrders orders,
+        Guid id, string? type, string? item, Guid? replaces, Guid? refill, Guid? proposal, EhrDbContext db, PhiReader phi, ChartAccess access,
+        ClinicalOrders orders,
         AuditSource site, ClinicTime clinic, OnPremStatus onPrem, CancellationToken cancellationToken) =>
         DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
@@ -158,9 +160,14 @@ static class DesktopOrdersApi
                 return _ => Results.BadRequest(new Refusal("A refill request is approved by a new medication order."));
             }
 
+            if (proposal is not null && (replaces is not null || refill is not null))
+            {
+                return _ => Results.BadRequest(new Refusal("An order a dictation proposed is a new order of its own."));
+            }
+
             var known = refill is not null ? OrderType.Medication : type is not null && OrderForms.Fields.ContainsKey(type) ? type : null;
             var found = known is null || string.IsNullOrWhiteSpace(item) ? null : (await orders.CheckAsync(known, item, new Dictionary<string, string?>(), cancellationToken)).Item;
-            if (await phi.OrderFormAsync(id, found?.Code, replaces, cancellationToken, refill) is not { } form)
+            if (await phi.OrderFormAsync(id, found?.Code, replaces, cancellationToken, refill, proposal) is not { } form)
             {
                 return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
@@ -169,6 +176,13 @@ static class DesktopOrdersApi
             {
                 return _ => closed;
             }
+
+            if (proposal is not null && ProposalClosed(form) is { } decided)
+            {
+                return _ => decided;
+            }
+
+            var proposed = proposal is null ? null : Areas.Clinical.Pages.Patients.Notes.ProposedFromDictation.From(form.Proposal!);
 
             if (replaces is not null && form.Replaced is null)
             {
@@ -192,7 +206,7 @@ static class DesktopOrdersApi
                     ? new RefillShown(asked.Id, asked.MedicationDisplay, asked.Sensitive, asked.AskedBy, asked.RequestedAt, OnChart(asked.Medication), asked.Note)
                     : null,
                 found is null ? null : Check(found, form),
-                OrderForms.MaximumLength, OrderForms.MaximumReasonLength, copy, clinic.Id));
+                OrderForms.MaximumLength, OrderForms.MaximumReasonLength, copy, clinic.Id, proposed is null ? null : Proposed(proposed)));
         }, cancellationToken);
 
     static Task<IResult> CatalogAsync(
@@ -232,10 +246,15 @@ static class DesktopOrdersApi
                 return Results.BadRequest(new Refusal("A refill request is approved by a new medication order."));
             }
 
+            if (request.Proposal is not null && (request.Replaces is not null || request.Refill is not null))
+            {
+                return Results.BadRequest(new Refusal("An order a dictation proposed is a new order of its own."));
+            }
+
             var entry = new OrderEntry(type, request.Item, request.Details ?? [], request.DuplicateReason, request.SafetyReason, request.SafetySeen,
                 request.ChangeReason);
             var (item, errors) = await orders.CheckAsync(type, entry.Item, entry.Details, cancellationToken);
-            if (await phi.OrderFormAsync(id, item?.Code, request.Replaces, cancellationToken, request.Refill) is not { } form)
+            if (await phi.OrderFormAsync(id, item?.Code, request.Replaces, cancellationToken, request.Refill, request.Proposal) is not { } form)
             {
                 return DesktopPatientsApi.NotOpen(onPrem);
             }
@@ -243,6 +262,11 @@ static class DesktopOrdersApi
             if (request.Refill is not null && RefillClosed(form) is { } closed)
             {
                 return closed;
+            }
+
+            if (request.Proposal is not null && ProposalClosed(form) is { } decided)
+            {
+                return decided;
             }
 
             if (request.Replaces is not null && form.Replaced is null)
@@ -266,17 +290,19 @@ static class DesktopOrdersApi
                 return Conflict("Not signed. These don't stop the order. Sign again to continue.", OrderRefusalCodes.Notes);
             }
 
-            var (order, refusal) = await OrderSigning.SignAsync(orders, id, item!, form, entry, request.Replaces, request.Refill, proposal: null, cancellationToken);
+            var (order, refusal) = await OrderSigning.SignAsync(orders, id, item!, form, entry, request.Replaces, request.Refill, request.Proposal, cancellationToken);
             switch (refusal)
             {
                 case SignRefusal.Gone:
                     return Conflict("Not saved. This order is no longer active.", OrderRefusalCodes.Gone);
                 case SignRefusal.Answered or SignRefusal.NotRenewable:
                     return Conflict($"Not saved. {RefillWords(refusal.Value)}", OrderRefusalCodes.RefillClosed);
+                case SignRefusal.ProposalDecided:
+                    return Conflict(ProposalDecidedWords, OrderRefusalCodes.ProposalDecided);
                 case SignRefusal.Unsafe or SignRefusal.Duplicate:
                     // Something against the order appeared after the form was read: read it again, as the page does, so
                     // the form the desktop asks for next shows it.
-                    await phi.OrderFormAsync(id, item!.Code, request.Replaces, cancellationToken, request.Refill);
+                    await phi.OrderFormAsync(id, item!.Code, request.Replaces, cancellationToken, request.Refill, request.Proposal);
                     return Problems(OrderSigning.AfterRefusal(refusal.Value));
             }
 
@@ -286,7 +312,7 @@ static class DesktopOrdersApi
                 await refills.NotifyAnsweredAsync(id, Links.Build(addresses.Value.PortalBaseUrl, "/portal"), cancellationToken);
             }
 
-            return Results.Ok(new OrderSigned(order!.Id, item!.Display, request.Replaces is not null, request.Refill is not null));
+            return Results.Ok(new OrderSigned(order!.Id, item!.Display, request.Replaces is not null, request.Refill is not null, request.Proposal is not null));
         }, cancellationToken);
 
     // The discontinue page's post: its gate and read, then its rule for the reason.
@@ -458,6 +484,22 @@ static class DesktopOrdersApi
             : !refill.Renewable
             ? Conflict($"Not saved. {RefillWords(refill.Waiting ? SignRefusal.NotRenewable : SignRefusal.Answered)}", OrderRefusalCodes.RefillClosed)
             : null;
+
+    const string ProposalDecidedWords = "Not saved. This proposal was already decided.";
+
+    // A dictation's proposal the form can't order: not an order proposed from this clinician's dictation of this patient,
+    // or decided already, as the page finds them.
+    static IResult? ProposalClosed(OrderForm form) =>
+        form.Proposal is null || Areas.Clinical.Pages.Patients.Notes.ProposedFromDictation.From(form.Proposal) is not { } proposed
+            ? Results.NotFound(new Refusal("No such proposal for this patient."))
+            : !proposed.Waiting
+            ? Conflict(ProposalDecidedWords, OrderRefusalCodes.ProposalDecided)
+            : null;
+
+    static ProposedShown Proposed(Areas.Clinical.Pages.Patients.Notes.ProposedFromDictation proposed) =>
+        new(proposed.Row.Id, proposed.DraftId, proposed.Row.ReviewId, proposed.Before, proposed.Words, proposed.After, proposed.HeardAfter,
+            [.. proposed.Warnings.Select(w => $"Check. {Areas.Clinical.Pages.Patients.Notes.ProposedFromDictation.WarningWords(w.Code)} “{w.Said}”")],
+            proposed.DictatedAt);
 
     // The order form's words for a refill it can't approve.
     static string RefillWords(SignRefusal why) => why == SignRefusal.Answered

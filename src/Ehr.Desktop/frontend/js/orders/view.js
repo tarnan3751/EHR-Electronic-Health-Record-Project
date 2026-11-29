@@ -1,8 +1,9 @@
 // The chart's orders, as the web chart's Orders and Results panels show them (Chart.cshtml): the active orders with
 // "Change", "Discontinue…" and, for a lab order, "Enter results", the way to the discontinued orders, and the lab
 // orders with results in. Registered as two of the chart's actions (patients/actions.js): "Orders", and "New order",
-// which opens the order form; and a third with no button, "refill-request", which another screen (the inbox) opens
-// with openChartAction('refill-request', { request }). The server decides what is offered: change and discontinue only
+// which opens the order form; and two with no button, which other screens open: "refill-request" (the inbox, with
+// openChartAction('refill-request', { request })) and "order-from-proposal" (the dictation's review, with
+// openChartAction('order-from-proposal', { proposal })). The server decides what is offered: change and discontinue only
 // for a patient on the clinician's panel while the clinic's server answers (OrdersAnswer.Writable).
 
 import { el } from '../dom.js';
@@ -24,6 +25,15 @@ registerChartAction({
   label: 'New order',
   // Signed or cancelled, the form goes back to the orders, which say what was done.
   open: (patient, screen) => navigator(patient, screen).under(orders).open(orderForm({})),
+});
+
+// An order the clinician's dictation proposed (step 15), from the dictation's review: openChartAction('order-from-proposal',
+// { proposal }). Signed, the form goes back to the orders. No button, as for a refill request.
+registerChartAction({
+  id: 'order-from-proposal',
+  label: 'Order from dictation',
+  panel: 'requests',
+  open: (patient, screen, params) => navigator(patient, screen).under(orders).open(orderForm({ proposal: params?.proposal })),
 });
 
 // No panel of the chart's is named "requests", so no button is drawn for it: it opens from another screen.

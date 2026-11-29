@@ -40,6 +40,19 @@ pub struct OrderRequest {
     pub change_reason: Option<String>,
     pub replaces: Option<Uuid>,
     pub refill: Option<Uuid>,
+    pub proposal: Option<Uuid>,
+}
+
+/// What the order form is asked for: the type chosen, the item typed (for its duplicates and warnings), and the order a
+/// change replaces, the refill request it approves or the dictation's proposal it was opened from.
+#[derive(serde::Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FormQuery {
+    pub kind: Option<String>,
+    pub item: Option<String>,
+    pub replaces: Option<Uuid>,
+    pub refill: Option<Uuid>,
+    pub proposal: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -107,23 +120,18 @@ async fn discontinued(sync: &Sync, patient: Uuid) -> Result<Value, Failed> {
     get(sync, "load the discontinued orders", &path).await
 }
 
-async fn form(
-    sync: &Sync,
-    patient: Uuid,
-    kind: Option<&str>,
-    item: Option<&str>,
-    replaces: Option<Uuid>,
-    refill: Option<Uuid>,
-) -> Result<Value, Failed> {
-    let replaces = replaces.map(|id| id.to_string());
-    let refill = refill.map(|id| id.to_string());
+async fn form(sync: &Sync, patient: Uuid, query: &FormQuery) -> Result<Value, Failed> {
+    let replaces = query.replaces.map(|id| id.to_string());
+    let refill = query.refill.map(|id| id.to_string());
+    let proposal = query.proposal.map(|id| id.to_string());
     let path = with_query(
         &patient_path(patient, "/orders/form"),
         &[
-            ("type", kind),
-            ("item", item),
+            ("type", query.kind.as_deref()),
+            ("item", query.item.as_deref()),
             ("replaces", replaces.as_deref()),
             ("refill", refill.as_deref()),
+            ("proposal", proposal.as_deref()),
         ],
     );
     get(sync, "load the order form", &path).await
@@ -223,19 +231,9 @@ pub async fn orders_form(
     app: State<'_, App>,
     handle: AppHandle,
     patient: Uuid,
-    kind: Option<String>,
-    item: Option<String>,
-    replaces: Option<Uuid>,
-    refill: Option<Uuid>,
+    query: FormQuery,
 ) -> Result<Value, Failed> {
-    asked!(app, handle, |sync| form(
-        sync,
-        patient,
-        kind.as_deref(),
-        item.as_deref(),
-        replaces,
-        refill
-    ))
+    asked!(app, handle, |sync| form(sync, patient, &query))
 }
 
 #[tauri::command]
@@ -409,22 +407,25 @@ mod tests {
             json!({ "asked": format!("GET /api/desktop/patients/{PATIENT}/orders") })
         );
         discontinued(&sync, patient).await.unwrap();
-        form(&sync, patient, Some("lab"), None, None, None)
-            .await
-            .unwrap();
-        form(
-            &sync,
-            patient,
-            Some("medication"),
-            Some("Amoxicillin 500 mg & co"),
-            Some(order_id),
-            Some(request),
-        )
-        .await
-        .unwrap();
-        form(&sync, patient, None, Some("  "), None, None)
-            .await
-            .unwrap();
+        let lab = FormQuery {
+            kind: Some("lab".to_owned()),
+            ..FormQuery::default()
+        };
+        form(&sync, patient, &lab).await.unwrap();
+        let everything = FormQuery {
+            kind: Some("medication".to_owned()),
+            item: Some("Amoxicillin 500 mg & co".to_owned()),
+            replaces: Some(order_id),
+            refill: Some(request),
+            proposal: None,
+        };
+        form(&sync, patient, &everything).await.unwrap();
+        let proposed = FormQuery {
+            item: Some("  ".to_owned()),
+            proposal: Some(request),
+            ..FormQuery::default()
+        };
+        form(&sync, patient, &proposed).await.unwrap();
         catalog(&sync, patient, "lab", "complete blood")
             .await
             .unwrap();
@@ -455,7 +456,7 @@ mod tests {
                 ),
                 None,
             ),
-            (format!("GET {base}/orders/form"), None),
+            (format!("GET {base}/orders/form?proposal={REQUEST}"), None),
             (
                 format!("GET {base}/orders/catalog?type=lab&q=complete+blood"),
                 None,
@@ -465,7 +466,7 @@ mod tests {
                 Some(
                     json!({ "type": "medication", "item": "Lisinopril 10 mg tablet", "details": { "dose": "10 mg" },
                     "duplicateReason": null, "safetyReason": null, "safetySeen": true, "changeReason": null,
-                    "replaces": null, "refill": REQUEST }),
+                    "replaces": null, "refill": REQUEST, "proposal": null }),
                 ),
             ),
             (

@@ -369,6 +369,55 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(["update refill_requests"], await WritesSinceAsync(clinician.Id, patient, webBefore, "refill_requests"));
     }
 
+    // An order the dictation proposed: the form shows the clinician's words and fills in nothing; signing it decides the
+    // proposal, recording what the page's post records; once decided, nothing more is saved.
+    [Fact]
+    public async Task An_order_from_a_dictation_proposal_decides_it_as_the_page_does()
+    {
+        var dictated = await DictationProposalTests.DictateAsync(apps);
+        var token = await apps.DesktopTokenAsync();
+        var clinicianId = (await apps.ClinicianAsync()).Id;
+        var form = await ReadAsync<OrderFormAnswer>($"{Orders(dictated.Patient)}/form?type=lab&proposal={dictated.Order}", token);
+        var proposed = form.Proposed!;
+        Assert.Equal((dictated.Order, dictated.Draft, dictated.Review), (proposed.Id, proposed.DraftId, proposed.ReviewId));
+        Assert.NotEmpty(proposed.Words);
+        Assert.Null(form.Item);
+        Assert.Empty(form.Details);
+        Assert.Equal(4, form.Types.Count);
+
+        using (var mixed = await PostAsync(Orders(dictated.Patient), token, Lab("Lipid panel", replaces: Guid.NewGuid()) with { Proposal = dictated.Order }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, mixed.StatusCode);
+        }
+
+        var before = DateTimeOffset.UtcNow;
+        var signed = await AnswerAsync<OrderSigned>(await PostAsync(Orders(dictated.Patient), token, Lab("Lipid panel") with { Proposal = dictated.Order }));
+        Assert.True(signed.ProposalOrdered);
+        Assert.Equal($"ordered|{signed.Id}|-", await DictationProposalTests.StateAsync(apps, dictated.Order));
+        var apiWrites = await WritesSinceAsync(clinicianId, dictated.Patient, before);
+
+        using (var again = await PostAsync(Orders(dictated.Patient), token, Lab("Lipid panel", duplicateReason: "Synthetic: again") with { Proposal = dictated.Order }))
+        {
+            await AssertRefusedAsync(again, HttpStatusCode.Conflict, "Not saved. This proposal was already decided.", OrderRefusalCodes.ProposalDecided);
+        }
+
+        using (var decided = await SendAsync(HttpMethod.Get, $"{Orders(dictated.Patient)}/form?type=lab&proposal={dictated.Order}", token, null))
+        {
+            await AssertRefusedAsync(decided, HttpStatusCode.Conflict, "Not saved. This proposal was already decided.", OrderRefusalCodes.ProposalDecided);
+        }
+
+        // The page's post for a second dictation's proposal records the same writes.
+        var second = await DictationProposalTests.DictateAsync(apps, dictated.Session, dictated.Patient);
+        var webBefore = DateTimeOffset.UtcNow;
+        using (var page = await DictationProposalTests.UC1OrderAsync(second, "Basic metabolic panel (BMP)"))
+        {
+            Assert.Equal(second.ReviewPath, PathOf(page));
+        }
+
+        Assert.Equal(apiWrites, await WritesSinceAsync(clinicianId, dictated.Patient, webBefore));
+        Assert.StartsWith("ordered|", await DictationProposalTests.StateAsync(apps, second.Order), StringComparison.Ordinal);
+    }
+
     // A chart not open to the clinician, and an ID that is nobody's: every route answers the chart's 403 and reads and
     // records nothing. Under emergency access the lists and results are open, as their pages are; the form, the writes
     // and the refill request need the patient on the panel.
