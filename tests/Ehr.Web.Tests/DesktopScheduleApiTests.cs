@@ -100,6 +100,61 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Empty(mine.Appointments);
     }
 
+    // A clinician= that is no clinician one can book with (an administrator's account, a patient's ID, nobody's) is not
+    // shown: the day is the caller's own, here empty, and nothing is read or recorded of the account named.
+    [Fact]
+    public async Task A_clinician_that_isnt_one_shows_the_callers_own_day_and_records_nothing()
+    {
+        var (colleague, patient, session) = await ClinicianAsync(apps, "Dr. Desk Real");
+        Assert.Equal(HttpStatusCode.OK, (await BookAsync(session.Client, patient, colleague.Id, Day(50), "09:00", Reason)).StatusCode);
+        var admin = await apps.CreateStaffAsync("Desk Not A Clinician", StaffRoles.Admin);
+        var me = await apps.CreateStaffAsync("Dr. Desk Asking", StaffRoles.Clinician);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, me);
+
+        foreach (var asked in new[] { admin.Id, patient, Guid.NewGuid() })
+        {
+            var day = await ReadAsync<ScheduleAnswer>(apps.OnPrem, Schedule($"clinician={asked}&day={Day(50)}"), token);
+            Assert.Equal(me.Id, day.Clinician);
+            Assert.Empty(day.Appointments);
+            Assert.DoesNotContain(day.Clinicians, c => c.Id == admin.Id);
+        }
+
+        Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: me.Id));
+    }
+
+    // A path naming one patient with another patient's appointment is a 404 for the read and every change, whichever
+    // of the two is on the caller's panel: nothing is read, changed or recorded.
+    [Fact]
+    public async Task An_appointment_under_another_patients_path_is_not_found_and_nothing_is_recorded()
+    {
+        var (clinician, theirs, session) = await ClinicianAsync(apps, "Dr. Desk Paths");
+        var named = await apps.InsertPatientAsync("Synthetic", "Deskpathnamed");
+        await apps.AssignAsync(clinician, named);
+        Assert.Equal(HttpStatusCode.OK, (await BookAsync(session.Client, theirs, clinician.Id, Day(51), "09:00", Reason)).StatusCode);
+        var id = await IdAsync(apps, theirs);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var reads = await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id);
+        var writes = await apps.AuditEventsAsync(AuditActions.Update, actorId: clinician.Id);
+
+        foreach (var (method, path, body) in new (HttpMethod, string, object?)[]
+        {
+            (HttpMethod.Get, Appointment(named, id), null),
+            (HttpMethod.Post, Appointment(named, id) + "/check-in", new { version = 1 }),
+            (HttpMethod.Post, Appointment(named, id) + "/no-show", new { version = 1 }),
+            (HttpMethod.Post, Appointment(named, id) + "/reschedule", new { version = 1, day = Day(51), time = "10:00", minutes = 20, reason = Reason }),
+            (HttpMethod.Post, Appointment(named, id) + "/cancel", new { version = 1, cancelReason = "Synthetic: wrong path" }),
+        })
+        {
+            using var response = await JsonAsync(apps.OnPrem, method, path, token, body);
+            Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{method} {path}: {(int)response.StatusCode}");
+        }
+
+        Assert.Equal(reads, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
+        Assert.Equal(writes, await apps.AuditEventsAsync(AuditActions.Update, actorId: clinician.Id));
+        Assert.Equal(["booked"], await RowsAsync(apps, theirs));
+        Assert.Empty(await apps.QueryAsync("SELECT id::text FROM ehr.encounters WHERE patient_id = ANY(@p)", ("p", new[] { theirs, named })));
+    }
+
     // One appointment as its page shows it, recorded as the page records it: one read with the appointments' part.
     [Fact]
     public async Task An_appointment_is_shown_as_its_page_shows_it_and_recorded_as_the_page_records_it()
