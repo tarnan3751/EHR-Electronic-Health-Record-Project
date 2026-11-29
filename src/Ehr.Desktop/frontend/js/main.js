@@ -6,11 +6,11 @@
 // Imports go one way: a module imports only modules after it in this list, so there are no cycles.
 //   main.js, sign-in.js, lock.js, status.js, views.js,
 //   patients/view.js, patients/list.js, patients/chart.js, patients/parts.js,
+//   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
 //   charts/state.js, charts/clock.js, state.js, tauri.js, dom.js
 // Nothing imports main.js: a module that needs a redraw calls refresh() from state.js, which runs the one below, and
-// charts/drafts.js and charts/recording.js show the chart again with reopenChart() from charts/state.js; the Patients
-// view's two screens reach each other through patients/parts.js.
+// charts/drafts.js and charts/recording.js show the chart again with reopenChart() from charts/state.js.
 
 import { views } from './views.js';
 import { renderSignIn } from './sign-in.js';
@@ -36,7 +36,7 @@ async function refresh() {
     renderStatus(view.status, view.waiting);
     renderVersion(view.version);
     renderUpdate(view.update);
-    renderAccount(view.status.account, view.lock.clinician);
+    renderAccount(view.status.account, view.lock);
     renderSignIn(view);
     // Each view draws its part, in the registry's order (views.js).
     for (const each of views) each.render?.(view, signedIn);

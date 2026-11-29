@@ -42,7 +42,7 @@ The desktop app's own API, on both servers, under `/api/desktop` (`src/Ehr.Web/A
 
 ## Desktop API: administration
 
-What the web's admin pages offer an administrator, as JSON, for the desktop app to draw as its own screens (`src/Ehr.Web/Api/Desktop/DesktopAdminApi.cs`, its JSON in `DesktopAdminContract.cs`). No desktop screen uses it yet. Every route takes an administrator's desktop session token, `Authorization: Bearer <token>` from `/api/desktop/sign-in` (the `DesktopAdmin` policy, on the whole group): a clinician's token gets a 403; no token, a bad one, a staff cookie (an administrator's included) or a portal cookie a 401, never a redirect; a token whose sign-in ended or was revoked a 401 saying so (`Ehr-Sign-In`); a build older than `Ehr:Desktop:MinimumVersion` a 426.
+What the web's admin pages offer an administrator, as JSON, for the desktop app to draw as its own screens (`src/Ehr.Web/Api/Desktop/DesktopAdminApi.cs`, its JSON in `DesktopAdminContract.cs`). The desktop app's **Inbox**, **Staff** and **Audit** use it, one command per route (`src/Ehr.Desktop/src-tauri/src/admin.rs`). Every route takes an administrator's desktop session token, `Authorization: Bearer <token>` from `/api/desktop/sign-in` (the `DesktopAdmin` policy, on the whole group): a clinician's token gets a 403; no token, a bad one, a staff cookie (an administrator's included) or a portal cookie a 401, never a redirect; a token whose sign-in ended or was revoked a 401 saying so (`Ehr-Sign-In`); a build older than `Ehr:Desktop:MinimumVersion` a 426.
 
 | Request | What it does, as its page does |
 |---|---|
