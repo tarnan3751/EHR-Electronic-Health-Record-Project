@@ -223,7 +223,7 @@ static class DesktopNotesApi
 
     // The Edit page's reads, in its order, recorded as it records them.
     static Task<IResult> EditorAsync(
-        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, AuditSource site, ClinicTime clinic,
+        Guid id, Guid draftId, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
         DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
@@ -256,7 +256,7 @@ static class DesktopNotesApi
                     $"{t.Title}: {t.AssessmentPrompt}", $"{t.Title}: {t.PlanPrompt}"))],
                 NoteSections.Definitions, Sections(NoteSections.AsSaved(draft)),
                 reviews.Any(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording), waiting.Count, onPrem.IsReachable, copy, clinic.Id,
-                reviews.FirstOrDefault(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording)?.Id));
+                reviews.FirstOrDefault(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording)?.Id, CanListen(context)));
         }, cancellationToken);
 
     // The Edit page's Save and Review posts: saved at the version the editor last had acknowledged, and, for "Sign
@@ -624,6 +624,15 @@ static class DesktopNotesApi
     }
 
     static readonly string[] SummaryFields = ["talkedAbout", "found", "nextSteps"];
+
+    // Listening to a visit offered, as the Edit page offers it: switched on, the dictation service set up, at the clinic.
+    static bool CanListen(HttpContext context)
+    {
+        var services = context.RequestServices;
+        return services.GetRequiredService<Ehr.Web.Ambient.AmbientListening>().Enabled
+            && services.GetService<Ehr.Web.Api.Dictation.DictationSidecar>() is { IsConfigured: true }
+            && ClinicNetwork.AtTheClinic(context.Request, services.GetRequiredService<NoteWriteAuthority>());
+    }
 
     // "To write a note, add this patient to My patients.", as the chart says it.
     const string WriteOffPanel = "To write a note, add this patient to My patients.";

@@ -21,6 +21,7 @@ import { locked } from '../state.js';
 import { call } from '../tauri.js';
 import { editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
+import { listenScreen } from './listen.js';
 import { reviewScreen } from './review.js';
 
 // Opened with `{ note }` (openChartAction('notes', { note }), as the inbox opens a signed note), that note's screen at
@@ -206,6 +207,10 @@ const editor = (nav, draftId) => editorScreen(nav, draftId, {
   openSign: () => nav.open(draftScreen(draftId)),
   openDiscard: () => nav.open(draftScreen(draftId)),
   openReview: (reviewId) => nav.open(reviewScreen(nav, draftId, reviewId, { sectionsOf })),
+  // Listening, then its review in its place, so the way back from the review is the draft.
+  openListen: (version) => nav.open(listenScreen(nav, draftId, version, {
+    openReview: (reviewId) => nav.replace(reviewScreen(nav, draftId, reviewId, { sectionsOf })),
+  })),
   sectionsOf,
 });
 

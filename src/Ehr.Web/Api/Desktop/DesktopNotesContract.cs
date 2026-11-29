@@ -107,13 +107,14 @@ public sealed record NoteChanged(string Done, bool ShowSensitive);
 // version, which a save names, and its visit type. VisitTypes: the visit types in the editor's order, each with its
 // prompts for the four sections as the page shows them ("Title: prompt"). Definitions: what each section holds, as the
 // page says under its heading, by section. DictationWaiting: a dictation into it is being recorded or waits for its
-// review, ActiveReviewId that review ("Resume dictation review"). WaitingProposals: the orders and allergies its
+// review, ActiveReviewId that review. CanListen: listening to a visit is offered (switched on at this clinic, the
+// dictation service set up, and this request made on the clinic's network) ("Resume dictation review"). WaitingProposals: the orders and allergies its
 // dictations proposed that still wait. CanWrite: the clinic's
 // server can be reached; while it can't, the page shows the draft as last saved (Saved) and no editor.
 public sealed record EditorAnswer(
     Guid Id, long Version, string Subjective, string Objective, string Assessment, string Plan, string Origin, string? NoteTemplateCode,
     IReadOnlyList<VisitType> VisitTypes, IReadOnlyDictionary<string, string> Definitions, IReadOnlyList<NoteSectionText> Saved, bool DictationWaiting,
-    int WaitingProposals, bool CanWrite, CopyOf Copy, string ClinicTimeZone, Guid? ActiveReviewId = null);
+    int WaitingProposals, bool CanWrite, CopyOf Copy, string ClinicTimeZone, Guid? ActiveReviewId = null, bool CanListen = false);
 
 public sealed record VisitType(string Code, string Title, string Subjective, string Objective, string Assessment, string Plan);
 
