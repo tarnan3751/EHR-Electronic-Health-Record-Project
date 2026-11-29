@@ -11,6 +11,8 @@ const HOURS = 4;
 
 // The place for the banner of a chart under emergency access, above the chart's actions.
 const banner = el('div', { id: 'patient-emergency', hidden: true });
+// Announced when it appears: the chart is open under emergency access.
+banner.setAttribute('role', 'status');
 byId('patient-main').prepend(banner);
 
 // The chart's "Break the glass. Not one of your patients. Access is audited until …" on the clinic's clock, or none.
@@ -21,32 +23,41 @@ export function showEmergencyBanner(until, write) {
     : []));
 }
 
-// The Reason page in `place`: its words, its one field, and "Break the glass". `started` is called with the server's
-// answer once the access is recorded; a refusal shows the page's words beside the field.
-export function drawReason(place, patient, started) {
+// The Reason page in `place`: its words, its one field, and "Break the glass". Every answer is acted on, whatever
+// redraws happened meanwhile (chart.js never redraws over it): `then.started` once the access is recorded, which opens
+// the chart; `then.unknown(notice)` when it wasn't confirmed, which asks once whether it exists. The button stays
+// disabled until that is settled, so a second press can't record a second access unprompted. A refusal shows the
+// page's words beside the field.
+export function drawReason(place, patient, then) {
   const heading = el('h2', { tabIndex: -1, textContent: 'Break the glass' });
   const reason = el('textarea', { className: 'sc-field__input', rows: 3, required: true });
   const submit = el('button', { type: 'submit', className: 'sc-btn sc-btn--primary', textContent: 'Break the glass' });
   const notices = el('div');
   const form = el('form', { className: 'sc-form', noValidate: true }, notices, field('Reason', 'reason', reason), submit);
-  form.addEventListener('submit', async (event) => {
+  form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const answer = await busy(submit, () => ask('start_emergency_access', { patient: patient.id, reason: reason.value }));
-    if (!place.isConnected || !form.isConnected) return;
-    if (answer.value) {
-      await started(answer.value);
-      return;
-    }
-    const fields = answer.failed.kind === 'refused' ? answer.failed.fields : {};
-    showFields(form, fields);
-    if (Object.keys(fields).length) {
-      notices.replaceChildren();
-      reason.focus();
-      return;
-    }
-    const why = failureNotice(answer.failed, 'Not saved.');
-    notices.replaceChildren(...(why ? [why] : []));
-    submit.focus();
+    if (submit.disabled) return;
+    busy(submit, async () => {
+      const answer = await ask('start_emergency_access', { patient: patient.id, reason: reason.value });
+      if (answer.value) {
+        await then.started(answer.value);
+        return;
+      }
+      if (answer.failed.kind === 'unknown') {
+        await then.unknown(failureNotice(answer.failed, 'Not saved.'));
+        return;
+      }
+      const fields = answer.failed.kind === 'refused' ? answer.failed.fields : {};
+      showFields(form, fields);
+      if (Object.keys(fields).length) {
+        notices.replaceChildren();
+        reason.focus();
+        return;
+      }
+      const why = failureNotice(answer.failed, 'Not saved.');
+      notices.replaceChildren(...(why ? [why] : []));
+      submit.focus();
+    });
   });
   place.replaceChildren(el('div', { className: 'sc-formcard sc-formcard--wide' }, heading,
     el('div', { className: 'sc-prose' }, el('p', { textContent: 'Not one of your patients.' }),

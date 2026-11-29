@@ -523,32 +523,62 @@ async fn start_emergency_access(
     ))
 }
 
-/// The chart under emergency access, asked of the server again each time it's shown.
+/// The chart under emergency access, asked of the server once for the page's open `open` (patients.rs).
 #[tauri::command]
 async fn emergency_chart(
     app: State<'_, App>,
     handle: AppHandle,
     patient: Uuid,
+    open: u64,
 ) -> Result<patients::EmergencyChart, asking::Failed> {
-    let opened = asking::asked!(app, handle, |sync| patients::emergency_chart(sync, patient));
-    if opened.is_err() {
-        // Locked or signed out while it was on its way: nothing is held.
-        patients::forget_held();
-    }
+    let opened = emergency_chart_in(&app, patient, open).await;
+    app.after_request(&handle);
     opened
 }
 
-/// The chart held under emergency access, for a redraw; none once it has been dropped or its access has ended.
+/// emergency_chart, past the lock's check before and after the request: locked meanwhile, nothing is held or given.
+async fn emergency_chart_in(
+    app: &App,
+    patient: Uuid,
+    open: u64,
+) -> Result<patients::EmergencyChart, asking::Failed> {
+    let locked = |words| {
+        patients::forget_held();
+        asking::Failed::Stopped { words }
+    };
+    app.unlocked().map_err(locked)?;
+    let sync = app
+        .sync()
+        .map_err(|words| asking::Failed::Problem { words })?;
+    let opened = patients::emergency_chart(sync, patient, open).await;
+    app.unlocked().map_err(locked)?;
+    opened
+}
+
+/// The chart held under emergency access, for a redraw; none once it has been dropped or its access has ended. Refused
+/// under the lock, which drops it.
 #[tauri::command]
 fn held_patient_chart(
     app: State<'_, App>,
     patient: Uuid,
 ) -> Result<Option<patients::EmergencyChart>, String> {
-    app.unlocked()?;
-    Ok(patients::held_chart(app.sync()?, patient))
+    held_patient_chart_in(&app, patient)
 }
 
-/// The chart under emergency access closed: it is dropped.
+fn held_patient_chart_in(
+    app: &App,
+    patient: Uuid,
+) -> Result<Option<patients::EmergencyChart>, String> {
+    match app.for_patients() {
+        Ok((sync, _)) => Ok(patients::held_chart(sync, patient)),
+        Err(words) => {
+            patients::forget_held();
+            Err(words)
+        }
+    }
+}
+
+/// The chart under emergency access closed: it is dropped, and any answer on its way for it.
 #[tauri::command]
 fn forget_emergency_chart() {
     patients::forget_held();
@@ -561,9 +591,30 @@ async fn change_panel(
     patient: Uuid,
     add: bool,
 ) -> Result<patients::PanelChange, asking::Failed> {
-    asking::asked!(app, handle, |sync| patients::change_panel(
-        sync, patient, add
-    ))
+    let changed = change_panel_in(&app, patient, add).await;
+    app.after_request(&handle);
+    changed
+}
+
+async fn change_panel_in(
+    app: &App,
+    patient: Uuid,
+    add: bool,
+) -> Result<patients::PanelChange, asking::Failed> {
+    let (sync, store) = app
+        .for_patients()
+        .map_err(|words| asking::Failed::Stopped { words })?;
+    let changed = patients::change_panel(sync, store, patient, add).await;
+    app.unlocked()
+        .map_err(|words| asking::Failed::Stopped { words })?;
+    changed
+}
+
+/// What the lock loop does each second, and lock_now at once: a chart under emergency access goes at the lock, a
+/// sign-out, and its access's end (patients.rs).
+fn drop_emergency_unless_open(app: &App) {
+    let state = app.lock_view().state;
+    patients::forget_held_unless(state == "unlocked" || state == "warning");
 }
 
 /// A patient's chart in the web app: for a patient off the panel, where emergency access is started, and for what the
@@ -764,6 +815,11 @@ fn recording(app: State<'_, App>, active: bool) {
 
 #[tauri::command]
 fn lock_now(app: State<'_, App>) -> LockView {
+    lock_now_in(&app)
+}
+
+/// Locks at once, and drops a chart under emergency access with it (patients.rs).
+fn lock_now_in(app: &App) -> LockView {
     app.lock().lock_now(Moment::now());
     patients::forget_held();
     app.lock_view()
@@ -1116,9 +1172,9 @@ async fn lock_in_background(handle: AppHandle) {
     let mut shown = None;
     loop {
         every.tick().await;
-        let view = app.lock_view();
         // A chart under emergency access goes at the lock, a sign-out, and its access's end (patients.rs).
-        patients::forget_held_unless(view.state == "unlocked" || view.state == "warning");
+        drop_emergency_unless_open(&app);
+        let view = app.lock_view();
         let showing = (view.state, view.need, view.last, view.sign_in_ended);
         if shown != Some(showing) {
             shown = Some(showing);
@@ -1603,10 +1659,188 @@ mod tests {
         assert_eq!(patient_chart_in(&app, patient).unwrap_err(), LOCKED);
         assert_eq!(app.for_patients().err(), Some(LOCKED.to_owned()));
 
+        assert_eq!(held_patient_chart_in(&app, patient).unwrap_err(), LOCKED);
+
         app.lock().unlocked(Moment::now());
         assert!(patients_panel_in(&app).unwrap().patients.is_empty());
         assert!(patient_chart_in(&app, patient).unwrap().chart.is_none());
         assert!(app.for_patients().is_ok());
+    }
+
+    /// The emergency access commands that ask a server are refused under the lock before anything is sent.
+    #[tokio::test]
+    async fn the_emergency_commands_are_refused_while_locked() {
+        let _turn = patients::EMERGENCY_TESTS.lock().await;
+        let app = app_with_roles(Some(&["Clinician"]));
+        let patient = Uuid::now_v7();
+
+        assert_eq!(
+            emergency_chart_in(&app, patient, 1).await.unwrap_err(),
+            asking::Failed::Stopped {
+                words: LOCKED.to_owned()
+            }
+        );
+        assert!(matches!(
+            change_panel_in(&app, patient, true).await,
+            Err(asking::Failed::Stopped { .. })
+        ));
+        assert_eq!(held_patient_chart_in(&app, patient).unwrap_err(), LOCKED);
+        assert!(!patients::holds_a_chart());
+    }
+
+    /// An unlocked clinician's app whose server answers with `respond`.
+    fn emergency_app(server: &str) -> App {
+        let (store, sync) = kept_session_with_roles(
+            vec![server.to_owned()],
+            4_102_444_800,
+            false,
+            Some(&["Clinician"]),
+        );
+        let mut lock = Lock::new(times(), Some(SystemTime::now()), false, Moment::now());
+        lock.unlocked(Moment::now());
+        App {
+            store,
+            sync,
+            status: Mutex::new(Status::default()),
+            wake: Notify::new(),
+            lock: Mutex::new(lock),
+            notice: Mutex::new(None),
+            database: None,
+            deleted: Mutex::new(None),
+            version: "0.2.0".to_owned(),
+            updates: updates::Updates::default(),
+        }
+    }
+
+    /// A chart under emergency access, as the patients API answers it.
+    fn emergency_answer() -> String {
+        serde_json::json!({ "chart": { "id": "018f0000-0000-7000-8000-000000000001", "name": "Avery Synthetic",
+            "mrn": "SYN0000001", "birthDate": "1980-05-02", "gender": "female", "allergies": [], "medications": [],
+            "conditions": [], "visits": [], "clinicTimeZone": "UTC" },
+            "copy": { "site": "onprem", "watermark": "1" }, "emergencyAccess": { "until": "2099-01-01T00:00:00Z" } })
+        .to_string()
+    }
+
+    /// With a chart held under emergency access, the timed lock (the lock loop's check), lock_now and a sign-out each
+    /// drop it: held_patient_chart is refused and nothing is held.
+    #[tokio::test]
+    async fn the_lock_and_a_sign_out_drop_the_chart_held() {
+        let _turn = patients::EMERGENCY_TESTS.lock().await;
+        let patient: Uuid = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
+        let server = crate::test_support::FakeServer::start(|_| (200, emergency_answer()));
+
+        for how in ["timed lock", "lock now", "sign-out"] {
+            let app = emergency_app(&server.url);
+            let opened = emergency_chart_in(&app, patient, 1).await.unwrap();
+            assert!(opened.chart.is_some(), "{how}");
+            assert!(
+                held_patient_chart_in(&app, patient).unwrap().is_some(),
+                "{how}"
+            );
+            match how {
+                "timed lock" => {
+                    // Idle past the lock's time: the next tick locks, and the loop's check drops the chart.
+                    let later = Moment {
+                        mono: std::time::Instant::now() + Duration::from_secs(60 * 60),
+                        wall: SystemTime::now() + Duration::from_secs(60 * 60),
+                    };
+                    app.lock().tick(later);
+                    drop_emergency_unless_open(&app);
+                }
+                "lock now" => {
+                    lock_now_in(&app);
+                }
+                _ => {
+                    // As sign_out does here, and a sign-out the server made: the lock is signed out, and the lock
+                    // loop's check drops the chart (the command also drops it at once).
+                    app.sync().unwrap().forget_kept().unwrap();
+                    app.lock().signed_out(Moment::now());
+                    drop_emergency_unless_open(&app);
+                }
+            }
+            assert!(!patients::holds_a_chart(), "{how}: nothing held");
+            assert!(
+                held_patient_chart_in(&app, patient).is_err(),
+                "{how}: refused"
+            );
+        }
+    }
+
+    /// An emergency chart's answer arrives after the window locked, or after a sign-out and another sign-in: Stopped,
+    /// and nothing is held. Answered while nothing changed, it is held.
+    #[tokio::test]
+    async fn an_emergency_chart_answered_after_the_lock_or_another_sign_in_is_not_held() {
+        use std::io::Write;
+        let _turn = patients::EMERGENCY_TESTS.lock().await;
+        let patient: Uuid = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
+        for meanwhile in ["nothing", "the lock", "another sign-in"] {
+            let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
+            let (go, going) = std::sync::mpsc::channel::<()>();
+            let going = std::sync::Arc::new(std::sync::Mutex::new(going));
+            // A connection each, on threads of their own, so the sign-in is answered while the chart's request waits.
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let (heard, going) = (heard.clone(), std::sync::Arc::clone(&going));
+                    std::thread::spawn(move || {
+                        let stream = stream.unwrap();
+                        let request = crate::test_support::read_request(&stream);
+                        let body = if request.0.starts_with("POST /api/desktop/sign-in") {
+                            serde_json::json!({ "token": "another-token", "displayName": "Dr. Other",
+                                "expiresAt": "2099-01-01T00:00:00Z", "roles": ["Clinician"],
+                                "offlineAccess": { "clinicianId": CLINICIAN, "expiresUnixSeconds": 4_102_444_800u64 } })
+                            .to_string()
+                        } else {
+                            heard.send(()).unwrap();
+                            going.lock().unwrap().recv().unwrap();
+                            emergency_answer()
+                        };
+                        write!(
+                            &stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                             Connection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .unwrap();
+                    });
+                }
+            });
+            let app = emergency_app(&url);
+
+            let (opened, ()) = tokio::join!(emergency_chart_in(&app, patient, 7), async {
+                hearing.recv().await.unwrap();
+                match meanwhile {
+                    "the lock" => {
+                        lock_now_in(&app);
+                    }
+                    "another sign-in" => {
+                        let sync = app.sync().unwrap();
+                        sync.forget_kept().unwrap();
+                        sync.sign_in("other@example.com", "synthetic", "123456")
+                            .await
+                            .unwrap();
+                    }
+                    _ => {}
+                }
+                go.send(()).unwrap();
+            });
+
+            match meanwhile {
+                "nothing" => {
+                    assert!(opened.unwrap().chart.is_some());
+                    assert!(patients::holds_a_chart());
+                    patients::forget_held();
+                }
+                _ => {
+                    assert!(
+                        matches!(opened, Err(asking::Failed::Stopped { .. })),
+                        "{meanwhile}: {opened:?}"
+                    );
+                    assert!(!patients::holds_a_chart(), "{meanwhile}: nothing held");
+                }
+            }
+        }
     }
 
     /// A search's answer arrives after the window locked, or after the clinician signed out: the names, MRNs and dates

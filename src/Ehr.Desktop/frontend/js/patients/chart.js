@@ -6,7 +6,7 @@
 import { ask, failureNotice } from '../admin/common.js';
 import { button, byId, el } from '../dom.js';
 import { locked } from '../state.js';
-import { call } from '../tauri.js';
+import { call, listen } from '../tauri.js';
 import { actionButtons, closeChartAction, setChartHost } from './actions.js';
 import { drawReason, panelButton, showEmergencyBanner } from './emergency.js';
 import { clinicTime, showNotice, signingOut, withAttributes } from './parts.js';
@@ -21,15 +21,26 @@ let shownChart = '';
 let request = 0;
 // Moves on with each chart opened, so an open overtaken by another doesn't ask the server too.
 let opens = 0;
-// The chart open only under emergency access: { until }, while it is. Such a chart is never kept: the Rust side holds
-// it for this chart only (patients.rs), and it is asked of the server again for each view.
+// The chart open only under emergency access: { until, untilMs }, while it is. Such a chart is never kept: the Rust side
+// holds it for this open only (patients.rs), and the page draws it only from what Rust holds. When Rust holds nothing
+// (the access ended, the window locked, a sign-out), or the access's end passes by this computer's clock, or the
+// person goes back, leaves the view or opens another chart, the whole chart is emptied at once, before anything is
+// asked. Nothing asks the server again on its own: once per thing the person does.
 let emergency = null;
 let emergencyEnds = null;
+// Moves on with each ask for a chart under emergency access, so Rust holds an answer only for the latest (patients.rs).
+let emergencyAsks = 0;
+// What #patient-chart shows in place of a chart, for the patient open: null (the chart), or "reason" (the Reason
+// screen), "closed" or "failed". A redraw never touches it; only what the person does changes it.
+let pane = null;
+// A patient a search listed off the panel: asked for plainly first, and only when refused as not open, under
+// emergency access (a chart on the panel is never asked for with it).
+let breakGlassOnRefusal = false;
 // Whether the chart shown is on the panel, as the last answer said, for "Add to my patients" or "Remove from my patients".
 let onPanel = true;
 // My patients asked of the server again, after the panel changed (view.js gives it).
 let refreshPanelList = async () => {};
-// Why the panel's change didn't happen, shown above the chart until it is drawn again.
+// Why the panel's change didn't happen, shown above the chart until the person does something else.
 let panelProblem = null;
 
 export function setPanelRefresh(given) {
@@ -39,14 +50,22 @@ export function setPanelRefresh(given) {
 const browserButton = (patient) =>
   button('Open in browser', () => call('open_patient_in_browser', { patient }), 'sc-btn sc-btn--compact');
 
+function clearPanelProblem() {
+  panelProblem?.remove();
+  panelProblem = null;
+}
+
 // Opens `patient`'s chart: the kept copy at once, then the server's.
 export async function openChart(patient) {
   leaveEmergency();
+  clearPanelProblem();
   open = patient;
   notice = null;
   openInBrowser = false;
   shownChart = '';
-  onPanel = patient.onPanel !== false;
+  pane = null;
+  onPanel = true;
+  breakGlassOnRefusal = patient.onPanel === false;
   closeChartAction();
   drawBanner(null);
   byId('patient-actions').replaceChildren();
@@ -55,11 +74,6 @@ export async function openChart(patient) {
   showNotice(byId('patient-notice'), null);
   byId('patient-name').focus();
   const mine = ++opens;
-  // Off the panel, as a search listed them: asked for under emergency access, never from the store.
-  if (!onPanel) {
-    await openEmergency(patient);
-    return;
-  }
   await drawChart(true);
   if (mine !== opens) return;
   await refreshChart();
@@ -68,77 +82,151 @@ export async function openChart(patient) {
 export function closeChart() {
   open = null;
   request++;
+  pane = null;
+  clearPanelProblem();
   leaveEmergency();
   closeChartAction();
 }
 
-// No chart under emergency access any more: the Rust side drops what it held.
+// Empties everything that shows a chart: the banner's fields and allergies, the sections, the actions and the screen
+// one opened, the notices, and what the module remembers of it.
+function emptyChart() {
+  closeChartAction();
+  shownChart = '';
+  showEmergencyBanner(null);
+  for (const id of ['patient-name', 'patient-mrn', 'patient-born', 'patient-gender']) byId(id).textContent = '';
+  byId('patient-allergies').replaceChildren();
+  byId('patient-banner').hidden = true;
+  byId('patient-actions').replaceChildren();
+  byId('patient-chart').replaceChildren();
+  byId('patient-sensitive').hidden = true;
+  byId('patient-sensitive').replaceChildren();
+  notice = null;
+  openInBrowser = false;
+  showNotice(byId('patient-notice'), null);
+}
+
+// No chart under emergency access any more: the Rust side drops what it held and any answer on its way, always, and a
+// chart that was shown under it is emptied.
 function leaveEmergency() {
   clearTimeout(emergencyEnds);
-  showEmergencyBanner(null);
-  if (emergency) call('forget_emergency_chart');
+  call('forget_emergency_chart');
+  if (emergency) emptyChart();
   emergency = null;
 }
 
-// Asks for the chart under emergency access: shown when an access of the clinician's is in force, the Reason screen
-// when none is, or the panel chart when the patient turns out to be on the panel.
-async function openEmergency(patient) {
+// The chart under emergency access ended (its end passed, the window locked, or Rust holds it no more): emptied at
+// once, and in its place what happened, with the way to open it again, which asks the server once.
+function endEmergency(why) {
+  const patient = open;
+  if (!emergency || !patient) return;
+  leaveEmergency();
+  const words = {
+    ended: ['Access ended.', 'The emergency access to this chart has ended.'],
+    locked: ['Closed.', 'A chart open under emergency access closes when the window locks.'],
+  }[why] ?? ['Closed.', 'This chart is no longer open under emergency access.'];
+  const again = button('Open again', () => openEmergency(patient), 'sc-btn sc-btn--compact');
+  showPane('closed', [withAttributes(paneNotice(words[0], words[1], 'info'), { role: 'status' }), el('div', { className: 'sc-actions' }, again)]);
+}
+
+const paneNotice = (state, text, tone) =>
+  el('p', { className: `sc-notice sc-notice--${tone}` }, el('span', { className: 'sc-notice__state', textContent: state }), ` ${text}`);
+
+// Shows `content` in place of the chart, as `kind`; a redraw leaves it.
+function showPane(kind, content) {
+  pane = kind;
+  byId('patient-chart').replaceChildren(...content);
+}
+
+// The Reason page in place of the chart, with `above` (a notice) over it. Starting the access opens the chart, whatever
+// redraws happened meanwhile; an unconfirmed start asks once whether the access exists.
+function showReason(patient, above) {
+  leaveEmergency();
+  emptyChart();
+  const place = el('div');
+  showPane('reason', [...(above ? [above] : []), place]);
+  drawReason(place, patient, {
+    started: () => (open === patient ? openEmergency(patient) : undefined),
+    unknown: (why) => (open === patient ? openEmergency(patient, why) : undefined),
+  });
+}
+
+// Asks once for the chart under emergency access: shown when an access of the clinician's is in force, the Reason
+// screen when none is, or the panel chart when the patient turns out to be on the panel. `above`: a notice for the
+// Reason screen, should it come to that.
+async function openEmergency(patient, above) {
   if (open !== patient || locked || signingOut) return;
+  clearPanelProblem();
   const mine = ++request;
-  const answer = await ask('emergency_chart', { patient: patient.id });
-  if (mine !== request || open !== patient) return;
-  if (answer.value?.onPanel) {
+  const asked = ++emergencyAsks;
+  const answer = await ask('emergency_chart', { patient: patient.id, open: asked });
+  if (mine !== request || open !== patient || asked !== emergencyAsks) return;
+  const value = answer.value;
+  if (value?.onPanel) {
     leaveEmergency();
+    pane = null;
     onPanel = true;
     await drawChart(true);
     await refreshChart();
     return;
   }
-  if (answer.value) {
-    emergency = { until: answer.value.until };
-    zone = answer.value.zone ?? zone;
-    clearTimeout(emergencyEnds);
-    // When the access ends, the chart goes, and the server is asked again (the Reason screen).
-    const left = Date.parse(emergency.until) - Date.now();
-    emergencyEnds = setTimeout(() => drawChart(), Math.max(0, Math.min(left + 1500, 2 ** 31 - 1)));
+  if (value?.chart && value.untilMillis > Date.now()) {
+    pane = null;
+    onPanel = false;
+    emergency = { until: value.until, untilMs: value.untilMillis };
+    zone = value.zone ?? zone;
     notice = null;
     openInBrowser = false;
+    shownChart = '';
+    clearTimeout(emergencyEnds);
+    // The page ends the chart itself at the access's end, by this computer's clock, as Rust does.
+    emergencyEnds = setTimeout(() => endEmergency('ended'), Math.min(Math.max(0, value.untilMillis - Date.now()), 2 ** 31 - 1));
     await drawChart();
+    if (emergency && open === patient) byId('patient-name').focus();
+    return;
+  }
+  if (value) {
+    // In force by the server's clock, ended by this computer's: shown as ended, and nothing asks again.
+    showReason(patient, withAttributes(paneNotice('Not opened.',
+      "This computer's clock and the server's disagree: by this computer's clock the emergency access has already ended. Correct the clock, then try again.",
+      'warning'), { role: 'alert' }));
+    return;
+  }
+  if (answer.failed.kind === 'stopped') return;
+  if (answer.failed.kind === 'refused') {
+    // Not open to this clinician: the Reason page.
+    showReason(patient, above);
     return;
   }
   leaveEmergency();
-  shownChart = '';
-  byId('patient-actions').replaceChildren();
-  if (answer.failed.kind === 'refused') {
-    // Not open to this clinician: the Reason page.
-    notice = null;
-    drawNotice(patient);
-    drawReason(byId('patient-chart'), patient, () => openEmergency(patient));
-    return;
-  }
-  byId('patient-chart').replaceChildren();
+  emptyChart();
   const why = failureNotice(answer.failed, 'Not opened.', () => openEmergency(patient));
-  if (why) byId('patient-chart').replaceChildren(why);
+  showPane('failed', why ? [why] : []);
 }
 
-// A chart under emergency access, held by the Rust side, as the store's view gives one. Gone (its access ended, the
-// window locked, or a sign-out), the server is asked again.
-async function heldView(patient) {
-  const held = await call('held_patient_chart', { patient: patient.id });
-  if (held?.chart) return { chart: held.chart, zone: held.zone, notice: null };
-  emergency = null;
-  showEmergencyBanner(null);
-  await openEmergency(patient);
-  return null;
-}
-
-// The chart from the store. `fresh` takes the kept copy's own notice, when it opens.
+// The chart from the store, or under emergency access from what Rust holds. `fresh` takes the kept copy's own notice,
+// when it opens. Never over a pane.
 export async function drawChart(fresh = false) {
   const patient = open;
-  if (!patient || locked || signingOut) return;
-  panelProblem?.remove();
-  panelProblem = null;
-  const view = emergency ? await heldView(patient) : await call('patient_chart', { patient: patient.id });
+  if (!patient || locked || signingOut || pane) return;
+  let view;
+  if (emergency) {
+    if (Date.now() >= emergency.untilMs) {
+      endEmergency('ended');
+      return;
+    }
+    const held = await call('held_patient_chart', { patient: patient.id });
+    if (open !== patient || !emergency || pane) return;
+    if (!held?.chart) {
+      endEmergency(locked ? 'locked' : 'gone');
+      return;
+    }
+    view = { chart: held.chart, zone: held.zone, notice: null };
+  } else {
+    view = await call('patient_chart', { patient: patient.id });
+    // An emergency chart opened meanwhile is drawn from what Rust holds, never from this.
+    if (emergency || pane) return;
+  }
   if (!view || open !== patient) return;
   showEmergencyBanner(emergency?.until, (until) => clinicTime(until, zone));
   zone = view.zone;
@@ -168,55 +256,50 @@ function drawNotice(patient) {
   const place = byId('patient-notice');
   // Refused as not open to this clinician: "Break the glass", as the web chart sends them to the Reason page.
   if (showNotice(place, notice, zone, openInBrowser) && openInBrowser) {
-    place.append(' ', button('Break the glass', () => breakGlass(patient), 'sc-btn sc-btn--compact'), ' ', browserButton(patient.id));
+    place.append(' ', button('Break the glass', () => openEmergency(patient), 'sc-btn sc-btn--compact'), ' ', browserButton(patient.id));
   }
 }
 
-function breakGlass(patient) {
-  onPanel = false;
-  notice = null;
-  openInBrowser = false;
-  drawNotice(patient);
-  return openEmergency(patient);
-}
-
-// "Add to my patients" or "Remove from my patients"; then My patients and the chart are asked of the server again.
+// "Add to my patients" or "Remove from my patients"; then the chart and My patients are asked of the server again.
+// Emergency access is switched off before anything is awaited, so no redraw asks for a panel chart with it.
 function panelChange(patient) {
   return panelButton(patient, onPanel && !emergency, async (changed) => {
+    clearPanelProblem();
     onPanel = changed.onPanel;
     // Drawn again, whatever the chart says: its button changes.
     shownChart = '';
-    await refreshPanelList();
-    if (open !== patient) return;
     if (changed.onPanel) {
       leaveEmergency();
+      pane = null;
       await drawChart(true);
       await refreshChart();
     } else if (changed.emergencyAccess) {
+      // Off the panel, an access still in force: the kept copy went (patients.rs); the chart under the access.
+      emergency = null;
       await openEmergency(patient);
     } else {
-      // Off the panel with no access in force: the server refuses the chart, and the kept copy goes.
+      // Off the panel with no access in force: the server refuses the chart, which offers Break the glass.
       leaveEmergency();
       await refreshChart();
     }
-    byId('patient-actions').querySelector('[data-panel-change]')?.focus();
+    await refreshPanelList();
+    if (open === patient) byId('patient-actions').querySelector('[data-panel-change]')?.focus();
   }, async (why, reread) => {
-    notice = null;
-    byId('patient-notice').hidden = true;
-    panelProblem?.remove();
+    // Kept until the person does something else.
+    clearPanelProblem();
     panelProblem = why;
     byId('patient-chart').before(why);
     if (reread) await (emergency ? openEmergency(patient) : refreshChart());
   });
 }
 
-// Asks the server for the chart open: when it opens, or Refresh is pressed.
+// Asks the server for the chart open: when it opens, or Refresh is pressed. Under emergency access, or over a pane
+// other than the Reason screen, the chart under the access is asked for again.
 export async function refreshChart() {
   const patient = open;
   if (!patient || locked || signingOut) return;
-  // Under emergency access: asked again, with the access.
-  if (emergency) {
-    await openEmergency(patient);
+  if (emergency || pane) {
+    if (pane !== 'reason') await openEmergency(patient);
     return;
   }
   const mine = ++request;
@@ -230,6 +313,15 @@ export async function refreshChart() {
       notice = answer.notice;
       openInBrowser = answer.openInBrowser;
       zone = answer.zone ?? zone;
+      // A search listed them off the panel, and the plain chart was refused: under emergency access.
+      if (breakGlassOnRefusal && openInBrowser) {
+        breakGlassOnRefusal = false;
+        notice = null;
+        openInBrowser = false;
+        await openEmergency(patient);
+        return;
+      }
+      breakGlassOnRefusal = false;
     } else {
       // The command failed, and call() says why in words the store's answer would clear, so the store isn't read:
       // the notice just no longer says a check is under way.
@@ -248,6 +340,12 @@ export async function refreshChart() {
   }
   await drawChart();
 }
+
+// The lock (and a sign-out) close a chart under emergency access at once, as Rust drops it: nothing of it stays in the
+// page under the lock, and after the unlock the person opens it again.
+listen('lock', ({ payload }) => {
+  if (payload?.state === 'locked' || payload?.state === 'signedOut') endEmergency('locked');
+});
 
 byId('patient-refresh').addEventListener('click', refreshChart);
 // The patient as the actions see them: off the panel while the chart is open only under emergency access.

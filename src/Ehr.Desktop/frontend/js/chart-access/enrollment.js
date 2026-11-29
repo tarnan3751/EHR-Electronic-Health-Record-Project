@@ -4,11 +4,19 @@
 
 import { announced, ask, busy, failureNotice } from '../admin/common.js';
 import { button, el } from '../dom.js';
+import { listen } from '../tauri.js';
 import { draw, head, muted } from './common.js';
 
 const TITLE = 'Portal enrollment code';
 
+// The screen open, if any: the lock closes it, so the code isn't on screen again after the unlock.
+let shown = null;
+listen('lock', ({ payload }) => {
+  if ((payload?.state === 'locked' || payload?.state === 'signedOut') && shown?.isOpen()) shown.close();
+});
+
 export function openEnrollment(patient, screen) {
+  shown = screen;
   // As the server's rule: only for a patient on the clinician's panel, never under emergency access alone.
   if (!patient.onPanel) {
     draw(screen, [...head(screen, TITLE), muted('To issue an enrollment code, add this patient to My patients.')]);
