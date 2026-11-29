@@ -275,8 +275,10 @@ struct Status {
     /// The server that answered; none while offline.
     server: Option<String>,
     problem: Option<String>,
-    /// When the round ended, in milliseconds since 1970, for the page to show in local time.
+    /// When the round ended, in milliseconds since 1970, for the page to show on the clinic's clock.
     checked_at: Option<u64>,
+    /// The clinic's time zone, an IANA name, from the sign-in; none while signed out or from an older server's.
+    clinic_time_zone: Option<String>,
 }
 
 #[derive(Serialize, Default)]
@@ -344,6 +346,11 @@ fn view(app: State<'_, App>) -> Result<View, String> {
         },
         status: Status {
             account: app.sync.as_ref().ok().and_then(sync::Sync::account),
+            clinic_time_zone: app
+                .sync
+                .as_ref()
+                .ok()
+                .and_then(sync::Sync::clinic_time_zone),
             ..app.status().clone()
         },
     })

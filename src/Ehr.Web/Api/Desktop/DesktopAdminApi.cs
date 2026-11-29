@@ -9,6 +9,7 @@ using Ehr.Domain.Accounts;
 using Ehr.Domain.Audit;
 using Ehr.Domain.Authorization;
 using Ehr.Domain.Phi;
+using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
 using Ehr.Web.Areas.Clinical.Pages.Admin;
 using Ehr.Web.Forwarding;
@@ -264,7 +265,7 @@ public static class DesktopAdminApi
     // The administrator's inbox: the Inbox page's items of the kinds an administrator is given as one, for every
     // caller, a clinician who is an administrator too included (PhiReader.AdministratorInboxAsync). Patients by ID only,
     // and no read recorded. A clinician's own items are for the clinician's routes, never here.
-    static async Task<IResult> InboxAsync(bool? done, PhiReader phi, CancellationToken cancellationToken)
+    static async Task<IResult> InboxAsync(bool? done, PhiReader phi, ClinicTime clinic, CancellationToken cancellationToken)
     {
         var page = await phi.AdministratorInboxAsync(done ?? false, InboxModel.Limit, cancellationToken);
         return Results.Ok(new AdminInbox(
@@ -275,6 +276,7 @@ public static class DesktopAdminApi
                     ? "Ask a clinician to add this patient to their patients and acknowledge the results."
                     : null))],
             page.More,
-            InboxModel.Limit));
+            InboxModel.Limit,
+            clinic.Id));
     }
 }

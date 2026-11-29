@@ -269,6 +269,14 @@ impl Sync {
             .map(|session| session.display_name.clone())
     }
 
+    /// The clinic's time zone the sign-in named, for the window's own times; none while signed out, or from a sign-in
+    /// to an older server.
+    pub fn clinic_time_zone(&self) -> Option<String> {
+        self.session()
+            .as_ref()
+            .and_then(|session| session.clinic_time_zone.clone())
+    }
+
     /// Whether the kept session is a clinician's, who has offline charts; false while signed out.
     pub fn is_clinician(&self) -> bool {
         self.session().as_ref().is_some_and(Session::is_clinician)
@@ -1827,6 +1835,8 @@ pub(crate) mod tests {
                         notes: vec![],
                         clinic_time_zone: None,
                         latest_vitals: None,
+                        family_name: None,
+                        given_name: None,
                     }],
                 )
                 .unwrap();
@@ -2144,7 +2154,24 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(client.account().as_deref(), Some("Dr. Example"));
+        assert_eq!(client.clinic_time_zone(), None, "none from an older server");
         assert_eq!(saved(&credentials), Some(session()));
+
+        let mut zoned = session();
+        zoned["clinicTimeZone"] = json!("America/Chicago");
+        let answer = zoned.clone();
+        let newer = FakeServer::start(move |_| (200, answer.to_string()));
+        let kept = self::credentials(None);
+        let client = client_with(&[&newer.url], &kept);
+        client
+            .sign_in("clinician@example.com", "a password", "123456")
+            .await
+            .unwrap();
+        assert_eq!(
+            client.clinic_time_zone().as_deref(),
+            Some("America/Chicago")
+        );
+        assert_eq!(saved(&kept), Some(zoned));
     }
 
     /// The first server to answer decides, so a wrong code is never tried twice.
@@ -2249,6 +2276,8 @@ pub(crate) mod tests {
                     notes: vec![],
                     clinic_time_zone: None,
                     latest_vitals: None,
+                    family_name: None,
+                    given_name: None,
                 }],
             )
             .unwrap();
