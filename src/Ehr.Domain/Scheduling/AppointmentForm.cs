@@ -17,7 +17,11 @@ public static class AppointmentForm
         {
             errors["Day"] = "Day must be a date in the form year-month-day.";
         }
-        else if (!TimeOnly.TryParseExact(time?.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var clock))
+        else if (string.IsNullOrWhiteSpace(time))
+        {
+            errors["Time"] = "Time is required.";
+        }
+        else if (!TimeOnly.TryParseExact(time.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var clock))
         {
             errors["Time"] = "Time must be hours and minutes on the 24-hour clock.";
         }

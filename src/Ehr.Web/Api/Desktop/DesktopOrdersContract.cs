@@ -126,7 +126,7 @@ public sealed record OrderDiscontinued(Guid Id);
 public sealed record ResultShown(
     string Code, string Name, string? FullName, string Value, string? Flag, string Range, DateTimeOffset CollectedAt);
 
-// A test still waiting for its result, as the entry form labels it: the short name and "(mmol/L; reference 3.5 to 5.1)".
+// A test still waiting for its result, as the entry form labels it: the short name and "(mmol/L; reference range 3.5 to 5.1)".
 public sealed record WaitingTest(string Code, string Name, string? FullName, string Hint);
 
 // GET .../orders/{orderId}/results: the order's results, abnormal first, as the results page shows them. Abnormal: how

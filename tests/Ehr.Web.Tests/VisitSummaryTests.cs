@@ -157,8 +157,8 @@ public class VisitSummaryTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal(HttpStatusCode.UnprocessableEntity, empty.StatusCode);
             Assert.Equal([("summary-talked-about", "summary-error-0", "true"), ("summary-next-steps", "summary-error-1", "true")], Fields(page));
             Assert.DoesNotMatch("<textarea id=\"summary-found\"[^>]*aria-invalid", page);
-            Assert.Equal("Not released. “What we talked about” is required.", Message(page, 0));
-            Assert.Equal("Not released. “What happens next” is required.", Message(page, 1));
+            Assert.Equal("Not released. What we talked about is required.", Message(page, 0));
+            Assert.Equal("Not released. What happens next is required.", Message(page, 1));
         }
 
         // Each part's ID, what describes it and whether it is invalid, in the page's order.

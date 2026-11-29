@@ -237,7 +237,7 @@ public class DesktopOrdersApiTests(WebApps apps)
         var empty = await ReadAsync<ResultsAnswer>(path, token);
         Assert.Empty(empty.Filed);
         Assert.True(empty.OpenToResults && empty.CanEnter && !empty.CanAcknowledge);
-        Assert.Contains(empty.Waiting, test => test.Code == ResultTests.Hemoglobin && test.Hint == "(g/dL; reference 12 to 17.5)");
+        Assert.Contains(empty.Waiting, test => test.Code == ResultTests.Hemoglobin && test.Hint == "(g/dL; reference range 12 to 17.5)");
         Assert.Equal("UTC", empty.ClockName);
 
         var collected = (await apps.Database.NowAsync()).AddMinutes(-5).ToString("yyyy-MM-ddTHH:mm");
