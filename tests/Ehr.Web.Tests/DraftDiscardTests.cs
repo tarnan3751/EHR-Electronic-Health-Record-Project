@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Ehr.Data.Accounts;
 using Ehr.Testing;
+using Ehr.Web.Api.Dictation;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
 
@@ -32,8 +35,23 @@ public class DraftDiscardTests(WebApps apps) : IClassFixture<WebApps>
         return new(session, clinician, patient, Guid.Parse(path.Split('/')[^1]), path);
     }
 
-    static Task<HttpResponseMessage> DiscardAsync(DraftPage page, HttpClient? client = null) =>
-        PostFormAsync(client ?? page.Session.Client, page.Path + "/discard", page.Path + "/discard");
+    // Posted as the page's form posts it: its token, and the draft's version as the page showed it.
+    static async Task<HttpResponseMessage> DiscardAsync(DraftPage page, HttpClient? client = null)
+    {
+        var html = await (client ?? page.Session.Client).GetStringAsync(page.Path + "/discard", Cancel);
+        return await PostDiscardAsync(client ?? page.Session.Client, page.Path, Token(html), ShownVersion(html));
+    }
+
+    static Task<HttpResponseMessage> PostDiscardAsync(HttpClient client, string path, string token, long version) =>
+        client.PostAsync(path + "/discard", Form(("Version", version), ("__RequestVerificationToken", token)), Cancel);
+
+    // The version the discard page's form sends back.
+    static long ShownVersion(string html)
+    {
+        var shown = Regex.Match(html, "<input type=\"hidden\" name=\"Version\" value=\"(\\d+)\" />");
+        Assert.True(shown.Success, "The page has no form to discard the draft with.");
+        return long.Parse(shown.Groups[1].Value, CultureInfo.InvariantCulture);
+    }
 
     async Task<HttpClient> DesktopAsync(StaffAccount clinician)
     {
@@ -205,5 +223,128 @@ public class DraftDiscardTests(WebApps apps) : IClassFixture<WebApps>
 
         Assert.Equal(["0"], await apps.QueryAsync(
             "SELECT count(*) FROM ehr.clinical_drafts WHERE id = @id AND (body <> '' OR discarded_at IS NULL)", ("id", page.Draft)));
+    }
+
+    // Text saved after the page asking was shown, in another tab or pushed by the desktop, is never discarded unseen:
+    // the button refuses, as the editor's save refuses a stale version, and the page shows the draft as it is now, with
+    // that version in its form, so a second press discards what the author has now seen.
+    [Theory]
+    [InlineData("editor")]
+    [InlineData("desktop")]
+    public async Task Text_saved_after_the_page_was_shown_holds_the_discard_and_is_shown(string savedFrom)
+    {
+        var page = await DraftAsync();
+        var asking = await page.Session.Client.GetStringAsync(page.Path + "/discard", Cancel);
+        Assert.Equal(2, ShownVersion(asking));
+        const string Later = "Synthetic subjective: saved after the page was shown.";
+        if (savedFrom == "editor")
+        {
+            using var saved = await PostFormAsync(page.Session.Client, page.Path + "?handler=Save", page.Path,
+                ("Version", 2), ("Subjective", Later), ("Objective", ""), ("Assessment", ""), ("Plan", ""));
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        }
+        else
+        {
+            using var desktop = await DesktopAsync(page.Clinician);
+            using var pushed = await desktop.PostAsJsonAsync("/api/desktop/drafts/push",
+                new { Key = Guid.NewGuid(), Id = page.Draft, PatientId = page.Patient, BaseVersion = 2L, Body = Later }, Cancel);
+            Assert.Equal("applied", (await JsonAsync(pushed)).GetProperty("outcome").GetString());
+        }
+
+        using var refused = await PostDiscardAsync(page.Session.Client, page.Path, Token(asking), 2);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        var shown = await refused.Content.ReadAsStringAsync(Cancel);
+        Assert.Contains("Can't be discarded. This draft changed elsewhere. It's shown here as it is now. Check it before discarding it.", Words(shown));
+        Assert.Contains(Later, Words(shown));
+        Assert.DoesNotContain(Text, Words(shown));
+        Assert.Equal(3, ShownVersion(shown));
+        Assert.Equal(["1"], await apps.QueryAsync(
+            "SELECT count(*) FROM ehr.clinical_drafts WHERE id = @id AND version = 3 AND discarded_at IS NULL AND (body = @later OR subjective = @later)",
+            ("id", page.Draft), ("later", Later)));
+
+        using var discarded = await PostDiscardAsync(page.Session.Client, page.Path, Token(shown), ShownVersion(shown));
+        Assert.Equal(HttpStatusCode.OK, discarded.StatusCode);
+        Assert.Contains("Draft discarded.", Words(await ReadAsync(discarded)));
+    }
+
+    // UC 23, "Decided at the clinic": discarding the draft of a recorded visit whose review is open finishes the review
+    // and deletes its transcript, so while the transcript is kept it is done at the clinic only, as finishing the review
+    // is. Through the cloud app, and with the cloud app's forwarding header on a request to the on-prem app, the page says
+    // so with no button, and a post discards nothing; at the clinic the draft is discarded with its review.
+    [Fact]
+    public async Task A_recorded_visits_draft_is_discarded_only_at_the_clinic_while_its_transcript_is_kept()
+    {
+        apps.Dictation.Reset();
+        var d = await AmbientFlows.DraftAsync(apps);
+        var l = d.Listening;
+        var path = $"/patients/{l.Patient}/notes/drafts/{d.Draft}";
+        var offSite = await SignInAsync(apps.Cloud, await apps.ClinicianAsync(), via: apps.OnPrem);
+        var forwarded = await SignInAsync(apps.OnPrem, await apps.ClinicianAsync());
+        forwarded.Client.DefaultRequestHeaders.Add(AccountRateLimits.ForwardedHeader, AccountRateLimits.ForwardedProof(WebApps.CloudAuditKey));
+        const string Kept = """
+            SELECT concat_ws('|', r.state, (SELECT count(*) FROM ehr.ambient_transcripts t WHERE t.id = r.id), d.discarded_at IS NOT NULL,
+                (SELECT count(*) FROM ehr.ai_field_proposals p WHERE p.review_id = r.id AND p.state = 'pending') > 0)
+            FROM ehr.ai_note_reviews r JOIN ehr.clinical_drafts d ON d.id = r.draft_id WHERE r.id = @id
+            """;
+
+        foreach (var client in new[] { offSite.Client, forwarded.Client })
+        {
+            var html = await client.GetStringAsync(path + "/discard", Cancel);
+            Assert.Contains("Read-only here. Finish this review at the clinic.", Words(html));
+            Assert.DoesNotContain("data-discard-draft", html);
+            Assert.DoesNotContain("name=\"Version\"", html);
+
+            using var refused = await PostDiscardAsync(client, path, Token(html), d.Version);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+            Assert.Contains("Finish this review at the clinic.", Words(await refused.Content.ReadAsStringAsync(Cancel)));
+            Assert.Equal(["pending|1|f|t"], await apps.QueryAsync(Kept, ("id", l.Review)));
+        }
+
+        var page = new DraftPage(l.Session, await apps.ClinicianAsync(), l.Patient, d.Draft, path);
+        Assert.Contains("The dictation waiting on this draft is discarded with it.",
+            Words(await l.Session.Client.GetStringAsync(path + "/discard", Cancel)));
+        using var discarded = await DiscardAsync(page);
+        Assert.Equal(HttpStatusCode.OK, discarded.StatusCode);
+        Assert.Contains("Draft discarded.", Words(await ReadAsync(discarded)));
+        Assert.Equal(["completed|0|t|f"], await apps.QueryAsync(Kept, ("id", l.Review)));
+    }
+
+    // The pages and APIs that start or show a dictation into a draft read a discarded one as a draft that isn't there:
+    // the review of a dictation it had, Dictate and Listen into it, and the two APIs that start a dictation or a visit's
+    // recording into it.
+    [Fact]
+    public async Task Dictation_pages_and_the_start_apis_read_a_discarded_draft_as_one_that_isnt_there()
+    {
+        var stopped = await DictationProposalTests.StopAsync(apps);
+        var page = new DraftPage(stopped.Session, await apps.ClinicianAsync(), stopped.Patient, stopped.Draft,
+            $"/patients/{stopped.Patient}/notes/drafts/{stopped.Draft}");
+        var version = ShownVersion(await page.Session.Client.GetStringAsync(page.Path + "/discard", Cancel));
+        using (var discarded = await DiscardAsync(page))
+        {
+            Assert.Equal(HttpStatusCode.OK, discarded.StatusCode);
+        }
+
+        var client = page.Session.Client;
+        foreach (var gone in new[]
+        {
+            $"{page.Path}/review/{stopped.Review}",
+            $"/patients/{page.Patient}/dictate?draftId={page.Draft}",
+            $"/patients/{page.Patient}/listen?draftId={page.Draft}",
+        })
+        {
+            using var response = await client.GetAsync(gone, Cancel);
+            Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{gone}: {(int)response.StatusCode}");
+        }
+
+        var token = Token(await client.GetStringAsync($"/patients/{page.Patient}/listen", Cancel));
+        var now = version + 1;
+        using var dictation = await AmbientFlows.Post(client, token, DictationApi.Path + "/for-note",
+            new { reviewId = Guid.NewGuid(), patientId = page.Patient, draftId = page.Draft, version = now });
+        using var visit = await AmbientFlows.Post(client, token, AmbientFlows.ListenApi + "/start",
+            new { reviewId = Guid.NewGuid(), patientId = page.Patient, draftId = page.Draft, version = now, speakers = 2, givenBy = "patient", agreed = true });
+        Assert.Equal(HttpStatusCode.NotFound, dictation.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, visit.StatusCode);
+        Assert.Equal(["1"], await apps.QueryAsync("SELECT count(*) FROM ehr.ai_note_reviews WHERE draft_id = @id", ("id", page.Draft)));
     }
 }
