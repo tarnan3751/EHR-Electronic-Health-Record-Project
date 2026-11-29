@@ -36,7 +36,7 @@ public class DesktopEndpointTests
     public void Every_desktop_endpoint_takes_the_desktop_token_and_each_role_only_its_own_routes()
     {
         var endpoints = new Endpoints();
-        endpoints.MapDesktopApi();
+        endpoints.MapDesktopApi(reportWalPosition: true);
         endpoints.MapQuickTextSync();
         var routes = endpoints.DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToList();
         var policies = new AuthorizationOptions().AddEhrPolicies();
@@ -85,6 +85,12 @@ public class DesktopEndpointTests
         {
             "/api/desktop/patients/{id:guid}/chart", "/api/desktop/patients/{id:guid}/emergency-access", "/api/desktop/patients/{id:guid}/assign",
             "/api/desktop/patients/{id:guid}/unassign", "/api/desktop/offline-panel", "/api/desktop/drafts/pull", "/api/sync/quick-texts/", "/api/desktop/admin/staff",
+            "/api/desktop/inbox/", "/api/desktop/inbox/{id:guid}/done", "/api/desktop/patients/{id:guid}/messages", "/api/desktop/patients/{id:guid}/messages/{thread:guid}",
+            "/api/desktop/patients/{id:guid}/messages/{thread:guid}/reply",
+            "/api/desktop/schedule/", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}", "/api/desktop/patients/{patientId:guid}/appointments/",
+            "/api/desktop/patients/{patientId:guid}/appointments/new", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/check-in",
+            "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/no-show", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/reschedule",
+            "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/cancel",
         })
         {
             Assert.Contains(routes, route => route.RoutePattern.RawText == expected);

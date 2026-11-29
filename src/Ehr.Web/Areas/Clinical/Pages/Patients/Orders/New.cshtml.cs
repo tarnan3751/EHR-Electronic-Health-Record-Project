@@ -166,51 +166,21 @@ public class NewModel(PhiReader phi, PatientAssignments assignments, ClinicalOrd
             return refused;
         }
 
-        var reason = string.IsNullOrWhiteSpace(DuplicateReason) ? null : DuplicateReason.Trim();
-        if (Form.Duplicates.Count > 0 && reason is null)
-        {
-            errors["DuplicateReason"] = "Reason for duplicate order is required.";
-        }
-        else if (reason?.Length > OrderForms.MaximumReasonLength)
-        {
-            errors["DuplicateReason"] = $"Reason must be {OrderForms.MaximumReasonLength} characters or less.";
-        }
-
-        // Step 8: what the database knows against this order was read with the form. Signing needs a reason then.
-        var safetyReason = string.IsNullOrWhiteSpace(SafetyReason) ? null : SafetyReason.Trim();
-        if (Form.Warnings.Any(OrderSafetyText.NeedsReason) && safetyReason is null)
-        {
-            errors["SafetyReason"] = "Override reason is required.";
-        }
-        else if (safetyReason?.Length > OrderForms.MaximumReasonLength)
-        {
-            errors["SafetyReason"] = $"Reason must be {OrderForms.MaximumReasonLength} characters or less.";
-        }
-
-        var changeReason = string.IsNullOrWhiteSpace(ChangeReason) ? null : ChangeReason.Trim();
-        if (changeReason?.Length > OrderForms.MaximumReasonLength)
-        {
-            errors["ChangeReason"] = $"Reason must be {OrderForms.MaximumReasonLength} characters or less.";
-        }
-
-        if (Form.Refill is { } asked && !Form.RenewsRefill)
-        {
-            errors["Item"] = $"Item must be {asked.CatalogItem} for this refill.";
-        }
-
+        // The form's rules, which the desktop's orders API holds an order to too (OrderSigning).
+        var entry = new OrderEntry(type, Item, Details, DuplicateReason, SafetyReason, SafetySeen, ChangeReason);
+        OrderSigning.Check(Form, entry, errors);
         if (errors.Count > 0)
         {
             return Refused(errors);
         }
 
-        if (Form.Warnings.Count > 0 && !Form.Warnings.Any(OrderSafetyText.NeedsReason) && !SafetySeen)
+        if (OrderSigning.ShowsNotesFirst(Form, entry))
         {
             ShowingNotes = true;
             return Refused([]);
         }
 
-        var (order, refusal) = await orders.SignAsync(id, item!, OrderForms.Details(type, Details), Form.Duplicates.Count > 0 ? reason : null,
-            HttpContext.RequestAborted, Replaces, changeReason, Form.Warnings.Any(OrderSafetyText.NeedsReason) ? safetyReason : null, Refill, Proposal);
+        var (order, refusal) = await OrderSigning.SignAsync(orders, id, item!, Form, entry, Replaces, Refill, Proposal, HttpContext.RequestAborted);
         if (refusal == SignRefusal.Gone)
         {
             return NoLongerActive();
@@ -235,7 +205,7 @@ public class NewModel(PhiReader phi, PatientAssignments assignments, ClinicalOrd
                 return changed;
             }
 
-            return Refused(new Dictionary<string, string> { ["SafetyReason"] = "Override reason is required." });
+            return Refused(OrderSigning.AfterRefusal(SignRefusal.Unsafe));
         }
 
         if (order is null)
@@ -246,7 +216,7 @@ public class NewModel(PhiReader phi, PatientAssignments assignments, ClinicalOrd
                 return gone;
             }
 
-            return Refused(new Dictionary<string, string> { ["DuplicateReason"] = "Reason for duplicate order is required." });
+            return Refused(OrderSigning.AfterRefusal(SignRefusal.Duplicate));
         }
 
         string url;

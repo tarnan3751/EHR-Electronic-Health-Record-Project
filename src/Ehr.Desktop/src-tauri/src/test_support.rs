@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A status for `FakeServer` to close the connection without answering.
@@ -19,6 +20,8 @@ pub type Request = (String, Option<String>, String);
 pub struct FakeServer {
     pub url: String,
     requests: Arc<Mutex<Vec<Request>>>,
+    /// Each request's Ehr-Last-Save header, if any, in the same order (request.rs).
+    last_saves: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl FakeServer {
@@ -37,11 +40,14 @@ impl FakeServer {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
+        let last_saves = Arc::new(Mutex::new(Vec::new()));
+        let seen_last_saves = Arc::clone(&last_saves);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let stream = stream.unwrap();
-                let request = read_request(&stream);
+                let (request, last_save) = read_request_and_last_save(&stream);
                 let (status, json, headers) = respond(&request);
+                seen_last_saves.lock().unwrap().push(last_save);
                 seen.lock().unwrap().push(request);
                 if status == HANG_UP {
                     continue;
@@ -60,21 +66,35 @@ impl FakeServer {
                 .unwrap();
             }
         });
-        FakeServer { url, requests }
+        FakeServer {
+            url,
+            requests,
+            last_saves,
+        }
     }
 
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
     }
+
+    pub fn last_saves(&self) -> Vec<Option<String>> {
+        self.last_saves.lock().unwrap().clone()
+    }
 }
 
 /// Reads one request from `stream`, as `FakeServer` does.
 pub fn read_request(stream: &TcpStream) -> Request {
+    read_request_and_last_save(stream).0
+}
+
+/// read_request, with the request's Ehr-Last-Save header, if any.
+fn read_request_and_last_save(stream: &TcpStream) -> (Request, Option<String>) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let mut length = 0;
     let mut authorization = None;
+    let mut last_save = None;
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).unwrap();
@@ -86,6 +106,8 @@ pub fn read_request(stream: &TcpStream) -> Request {
                 length = value.trim().parse().unwrap();
             } else if name.eq_ignore_ascii_case("authorization") {
                 authorization = Some(value.trim().to_owned());
+            } else if name.eq_ignore_ascii_case("ehr-last-save") {
+                last_save = Some(value.trim().to_owned());
             }
         }
     }
@@ -93,14 +115,22 @@ pub fn read_request(stream: &TcpStream) -> Request {
     reader.read_exact(&mut body).unwrap();
     let method_and_path = line.rsplit_once(' ').unwrap().0.to_owned();
     (
-        method_and_path,
-        authorization,
-        String::from_utf8(body).unwrap(),
+        (
+            method_and_path,
+            authorization,
+            String::from_utf8(body).unwrap(),
+        ),
+        last_save,
     )
 }
 
-/// An address where nothing is listening.
+/// An address where nothing is listening: one of a few low ports no test binds and nothing serves on a developer's
+/// machine or a CI runner, a different one each time so one test can name several. Never a port taken from the system
+/// and given back: the tests run side by side, and another test's `FakeServer` can be handed that port the moment it
+/// is free (Windows reuses them at once), so that "nothing there" then answers.
 pub fn nothing_there() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}", listener.local_addr().unwrap())
+    const PORTS: [u16; 6] = [1, 2, 3, 4, 5, 6];
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let port = PORTS[NEXT.fetch_add(1, Ordering::Relaxed) % PORTS.len()];
+    format!("http://127.0.0.1:{port}")
 }

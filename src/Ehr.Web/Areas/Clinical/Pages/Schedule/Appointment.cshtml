@@ -9,14 +9,7 @@
     var patient = Model.Detail.Patient;
     var appointment = Model.Detail.Appointment;
     ViewData["Title"] = "Appointment";
-    var saved = Model.Saved switch
-    {
-        "rescheduled" => "Appointment rescheduled.",
-        "cancelled" => "Appointment cancelled.",
-        "checked-in" => "Checked in.",
-        "no-show" => "Marked as a no-show.",
-        _ => null,
-    };
+    var saved = Model.Saved is { } done ? AppointmentDesk.SavedWords.GetValueOrDefault(done) : null;
 }
 @section Banner {
     <partial name="_PatientBanner" model="new PatientBanner(patient, Model.Detail.Allergies)" />

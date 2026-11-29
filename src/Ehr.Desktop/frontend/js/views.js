@@ -28,16 +28,18 @@
 // views.js or main.js; it asks for a redraw with refresh() from state.js.
 
 import { auditView } from './admin/audit.js';
-import { inboxView } from './admin/inbox.js';
+import { inboxView } from './inbox/view.js';
 import { staffView } from './admin/staff.js';
 import { chartsView } from './charts/view.js';
 import { byId } from './dom.js';
 import { patientsView } from './patients/view.js';
 import { quickTextView } from './quick-text.js';
+import { scheduleView } from './schedule/view.js';
 
 // In the web app bar's order: the clinician's work, then the administrator's, then Quick text on the right.
 export const views = [
   patientsView,
+  scheduleView,
   chartsView,
   inboxView,
   staffView,

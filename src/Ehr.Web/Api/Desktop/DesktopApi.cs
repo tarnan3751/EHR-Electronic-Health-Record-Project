@@ -38,11 +38,22 @@ namespace Ehr.Web.Api.Desktop;
 //
 // The updates, and the minimum version below which the desktop's data is refused (the expansion plan's step 20), are
 // in DesktopUpdates.cs: sign-in, unlock and sign-out are never refused for the version.
+//
+// On-prem, the answer to every request that can change data reports how far the primary's WAL has got, as a page's
+// post does (DatabaseTransactionFilter), so the cloud app can send this desktop's reads to the on-prem app until its
+// replica has the save (Forwarding/LastSaveCookie.cs).
 public static class DesktopApi
 {
-    public static IEndpointRouteBuilder MapDesktopApi(this IEndpointRouteBuilder endpoints)
+    public const string Path = "/api/desktop";
+
+    public static IEndpointRouteBuilder MapDesktopApi(this IEndpointRouteBuilder endpoints, bool reportWalPosition)
     {
-        var desktop = endpoints.MapGroup("/api/desktop").RequireAuthorization(EhrPolicies.Desktop);
+        var desktop = endpoints.MapGroup(Path).RequireAuthorization(EhrPolicies.Desktop);
+        if (reportWalPosition)
+        {
+            desktop.AddEndpointFilter(ReportWalPositionAsync);
+        }
+
         desktop.MapPost("/sign-in", SignInAsync).AllowAnonymous();
         desktop.MapPost("/unlock", UnlockAsync);
         desktop.MapPost("/sign-out", SignOutAsync);
@@ -55,9 +66,30 @@ public static class DesktopApi
         data.MapOfflineDictation();
         // The panel, search and one chart, read-only (DesktopPatientsApi.cs): under this group, so a clinician's only.
         data.MapDesktopPatients();
+        // Orders, results and refill requests (DesktopOrdersApi.cs), under the same group.
+        data.MapDesktopOrders();
+        // The clinician's inbox (DesktopInboxApi.cs).
+        data.MapDesktopInbox();
+        // The schedule, its appointments and booking (DesktopScheduleApi.cs): under this group, so a clinician's only.
+        data.MapDesktopSchedule();
         // What the web's admin pages offer, an administrator's only (DesktopAdminApi).
         desktop.MapDesktopAdmin();
         return endpoints;
+    }
+
+    // After the handler has returned: every handler commits before it does (InTransactionAsync and the others), so the
+    // position read then is at or past its commit. Not after a handler that failed, as for a page.
+    static async ValueTask<object?> ReportWalPositionAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var result = await next(context);
+        var http = context.HttpContext;
+        if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) && !http.Response.HasStarted)
+        {
+            var db = http.RequestServices.GetRequiredService<EhrDbContext>();
+            http.Response.Headers[DatabaseTransactionFilter.WalPositionHeader] = await WalPosition.OfPrimaryAsync(db, CancellationToken.None);
+        }
+
+        return result;
     }
 
     static async Task<IResult> SignInAsync(SignInRequest request, DesktopSessions sessions, EhrDbContext db, CancellationToken cancellationToken)

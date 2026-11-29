@@ -420,6 +420,25 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         return new DiscontinuedOrders(patient, allergies, [.. orders.Take(limit)], orders.Count > limit);
     }
 
+    // UC 1 and step 7, for the desktop's orders screen (Ehr.Web's Api/Desktop/DesktopOrdersApi): a patient's active orders,
+    // newest first, as the chart lists them, and their lab orders with results in, as the chart's Results panel lists
+    // them, which the desktop's chart read leaves out. One view of one patient: one recorded read of the patient, with the
+    // orders' part, as the order pages record theirs.
+    public async Task<PatientOrders?> OrdersAsync(Guid id, int resulted, CancellationToken cancellationToken)
+    {
+        var patient = await db.Patients.AsNoTracking().SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
+        if (patient is null)
+        {
+            return null;
+        }
+
+        var active = await ActiveOrders(id, catalogCode: null).ToListAsync(cancellationToken);
+        var results = await ResultedOrdersAsync(id, resulted, cancellationToken);
+        audit.Record(AuditActions.Read, patient.Id, PatientsTable, patient.Id, part: AuditParts.Orders);
+        await db.SaveChangesAsync(cancellationToken);
+        return new PatientOrders(patient, active, results);
+    }
+
     // The allergies a patient has now, the high-risk ones first.
     IQueryable<AllergyIntolerance> CurrentAllergies(Guid id) =>
         db.AllergyIntolerances.AsNoTracking()
@@ -966,7 +985,22 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     public Task<InboxPage> AdministratorInboxAsync(bool done, int limit, CancellationToken cancellationToken) =>
         ReadInboxAsync(done, limit, administrator: true, cancellationToken);
 
-    async Task<InboxPage> ReadInboxAsync(bool done, int limit, bool administrator, CancellationToken cancellationToken)
+    // The signed-in clinician's inbox, for the desktop app: the inbox page's items but the kinds an administrator is given
+    // as one, which the desktop's administration lists (AdministratorInboxAsync), so an account with both roles has every
+    // item once. In the inbox's order, with the limit and whether there are more counted among these alone, and each
+    // patient named recorded as the page records it.
+    public Task<InboxPage> ClinicianInboxAsync(bool done, int limit, CancellationToken cancellationToken) =>
+        ReadInboxAsync(done, limit, administrator: false, cancellationToken, clinician: true);
+
+    // One item still needing action in the signed-in staff member's own inbox, by its ID, for the desktop's "Mark done" to
+    // check against the inbox's rules: its kind and source, never its patient's name, so nothing is recorded. Null when it
+    // isn't theirs or is done already.
+    public async Task<InboxEntry?> OpenInboxItemAsync(Guid id, CancellationToken cancellationToken) =>
+        await db.InboxItems.AsNoTracking().Where(i => i.Id == id && i.RecipientId == user.UserId && i.DoneAt == null)
+            .Select(i => new InboxEntry(i.Id, i.Kind, i.Summary, i.CreatedAt, i.DoneAt, i.PatientId, null, null, i.SourceTable, i.SourceId, false))
+            .SingleOrDefaultAsync(cancellationToken);
+
+    async Task<InboxPage> ReadInboxAsync(bool done, int limit, bool administrator, CancellationToken cancellationToken, bool clinician = false)
     {
         // Two plain conditions, not one compared with a parameter: each matches its own partial index whatever the plan.
         var mine = db.InboxItems.AsNoTracking().Where(i => i.RecipientId == user.UserId);
@@ -974,6 +1008,10 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         if (administrator)
         {
             mine = mine.Where(i => Ehr.Data.Inbox.InboxItemKind.ForAdministrators.Contains(i.Kind));
+        }
+        else if (clinician)
+        {
+            mine = mine.Where(i => !Ehr.Data.Inbox.InboxItemKind.ForAdministrators.Contains(i.Kind));
         }
         // Still to do: results with a value outside its reference range come first (step 7), then the oldest. Which
         // of the waiting result items are abnormal is worked out first, from those orders' results alone (an index

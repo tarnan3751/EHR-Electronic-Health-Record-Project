@@ -5,6 +5,8 @@
 //
 // Imports go one way: a module imports only modules after it in this list, so there are no cycles.
 //   main.js, sign-in.js, lock.js, status.js, views.js,
+//   orders/view.js, orders/refill.js, orders/form.js, orders/discontinue.js, orders/results.js, orders/common.js,
+//   main.js, sign-in.js, lock.js, status.js, views.js, inbox/view.js, inbox/messages.js,
 //   notes/notes.js, notes/editor.js, notes/review.js, notes/forms.js,
 //   patients/view.js, patients/list.js, patients/chart.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
@@ -14,12 +16,16 @@
 // charts/drafts.js and charts/recording.js show the chart again with reopenChart() from charts/state.js.
 
 import { views } from './views.js';
+// The chart's actions register as they load (patients/actions.js).
+import './schedule/book.js';
 // The chart's Notes action, registered as it loads (patients/actions.js).
 import './notes/notes.js';
 import { renderSignIn } from './sign-in.js';
 import { applyLock, applyLockAndRedraw, setServerAnswered, showDeleted } from './lock.js';
 import { renderAccount, renderStatus, renderUpdate, renderVersion } from './status.js';
 import { holdLock } from './charts/recording.js';
+// The chart's orders, results and refill requests, registered as its actions when this loads.
+import './orders/view.js';
 import { locked, setRefresh } from './state.js';
 import { call, listen } from './tauri.js';
 
