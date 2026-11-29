@@ -51,6 +51,8 @@ async function drawResults(place, nav, notice, mine, orderId) {
     parts.push(acknowledgment(nav, order));
   }
   if (order.openToResults && (order.canEnter || !order.onPanel)) parts.push(entry(nav, order, filed.length));
+  // A lab test with no result fields has nothing to enter, as the web's page says.
+  else if (order.openToResults && filed.length === 0 && order.waiting.length === 0) parts.push(muted('No result fields set up for this test.'));
   body.replaceChildren(...parts);
 }
 

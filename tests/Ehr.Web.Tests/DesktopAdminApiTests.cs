@@ -219,8 +219,9 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("Select at least one role.", errors.GetProperty("roles")[0].GetString());
 
         using var taken = await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff", token, new { email, displayName = "Dr. Again", clinician = true, admin = false });
-        Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
-        Assert.Contains("is already taken.", await ProblemAsync(taken));
+        Assert.Equal(HttpStatusCode.BadRequest, taken.StatusCode);
+        var takenErrors = (await taken.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors");
+        Assert.Equal("Email is already in use.", takenErrors.GetProperty("email")[0].GetString());
         Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.StaffInvited, actorId: adminAccount.Id));
     }
 

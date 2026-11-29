@@ -121,8 +121,11 @@ public static class DesktopAdminApi
         var invitation = await accounts.InviteAsync(form.Email!, form.DisplayName!, roles, cancellationToken);
         if (!invitation.Result.Succeeded)
         {
-            // The page shows Identity's reasons, such as an email already taken, above its form.
-            return Results.Json(new Refusal(string.Join(" ", invitation.Result.Errors.Select(e => e.Description))), statusCode: StatusCodes.Status409Conflict);
+            // An email already taken is the Email field's mistake, said beside it; any other reason Identity gives is
+            // shown above the form.
+            return InviteForm.IsEmailTaken(invitation.Result)
+                ? Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = [InviteForm.EmailTaken] })
+                : Results.Json(new Refusal(string.Join(" ", invitation.Result.Errors.Select(e => e.Description))), statusCode: StatusCodes.Status409Conflict);
         }
 
         return Results.Ok(new SetupLink(invitation.User!.Id, Links.StaffSetup(links.Value, invitation.User.Id, invitation.Token!)));
