@@ -1967,23 +1967,22 @@
         overflow-wrap: anywhere;
     }
 
-    /* Table container: a border round the table, and a table wider than its container (a staff list's actions, the
-       audit log, in a window of any width) scrolls sideways inside it: the page never does, and no column is cut off
-       out of reach. */
+    /* Table container: a border round the table and a header that stays in view. In a window under 80rem, a table
+       wider than its container (a staff list's actions, the audit log) scrolls sideways inside it (below): the page
+       never does, and no column is cut off out of reach. */
     .sc-table-wrap {
         /* Positioned, so text hidden for screen readers inside a cell (which is placed absolutely) stays inside the
            container and can't widen the page. */
         position: relative;
         border: 1px solid var(--line);
         border-radius: var(--radius-md);
-        overflow-x: auto;
-        overflow-y: hidden;
+        overflow: clip;
         margin: 0 0 var(--space-4);
         background: var(--surface-raised);
     }
 
     /* A table that grows sideways, a column for each set of readings: it scrolls inside its container at any width,
-       as every table now does; the class stays for the pages that name it. */
+       and the page never does. */
     .sc-table-wrap--wide {
         overflow-x: auto;
     }
@@ -1992,8 +1991,7 @@
         white-space: nowrap;
     }
 
-    /* Only the columns' headers are sticky: a row's header, on its row's ground, scrolls with its row. They stick within
-       the table's container, which scrolls sideways (.sc-table-wrap), so they no longer follow the page down. */
+    /* Only the columns' headers stay in view: a row's header, on its row's ground, scrolls with its row. */
     .sc-table thead th {
         position: sticky;
         top: 0;
@@ -2109,6 +2107,15 @@
 
     .sc-table--pick tbody tr:focus-within > :first-child {
         box-shadow: inset 2px 0 0 var(--accent);
+    }
+
+    /* Under 80rem a table can be wider than its container: it scrolls sideways there, and its headers, which can't
+       follow the page down inside a container that scrolls, stay with the table. */
+    @media (max-width: 80rem) {
+        .sc-table-wrap {
+            overflow-x: auto;
+            overflow-y: hidden;
+        }
     }
 
     @media (max-width: 48rem) {
