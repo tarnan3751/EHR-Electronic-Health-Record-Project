@@ -60,7 +60,7 @@ async function refresh() {
     // exactly as it is, for the same clinician to come back to.
     if (locked || view.lock.sessionOver) return;
     const signedIn = view.status.account != null;
-    renderStatus(view.status, view.waiting, view.chartsUpdated?.clinicTimeZone);
+    renderStatus(view.status, view.waiting, view.chartsUpdated?.clinicTimeZone, view.clinicalWaiting ?? 0);
     renderVersion(view.version);
     renderUpdate(view.update);
     renderAccount(view.status.account, view.lock);

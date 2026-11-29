@@ -76,7 +76,7 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     const notStarted = extra.dictationStart != null && !startUnconfirmed ? extra.dictationStart : null;
     // With the clinic's server out of reach, the draft as last saved, and no editor: nothing could be saved.
     if (!draft.canWrite) {
-      if (notStarted != null) holder.append(asAnswer(notice('Dictation not started.', notStartedWords(notStarted), 'danger')));
+      if (notStarted != null) holder.append(asAnswer(notice('Dictation not started.', notStartedWords(notStarted), 'warning')));
       holder.append(notice('Read-only.', 'Saving needs the clinic\'s server.', 'warning'), sectionsOf(draft.saved));
       return;
     }
@@ -676,7 +676,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly, 
   const place = el('div');
   // A start just refused (notStarted, editorScreen): the answer to "Dictate into this draft", focused as the editor is
   // drawn again (notes.js), until the person next uses the control, edits or saves.
-  const refusal = () => asAnswer(notice('Dictation not started.', notStartedWords(notStarted), 'danger'));
+  const refusal = () => asAnswer(notice('Dictation not started.', notStartedWords(notStarted), 'warning'));
   if (!draft.canDictate) {
     // With no dictation to take, the standing line, or in its place the answer that just said so, until it is cleared.
     const standing = () => notice('Dictation unavailable.', '', 'warning');

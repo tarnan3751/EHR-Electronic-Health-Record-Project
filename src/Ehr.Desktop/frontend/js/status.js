@@ -29,10 +29,13 @@ export function setUnsaved(value) {
 document.addEventListener('swiftchart:unsaved', (event) => setUnsaved(Boolean(event.detail?.unsaved)));
 
 // What's waiting to be sent, and while something typed isn't saved, that first: the foot's first words are always there,
-// so the line never shifts.
-function renderWaiting(waiting) {
-  lastFoot = [waiting];
-  const sent = waiting > 0 ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.` : unsaved ? '' : 'All changes sent.';
+// so the line never shifts. `clinical` is the drafts and recordings waiting (Offline charts counts them on its own
+// line): while any wait, the foot doesn't say everything was sent.
+function renderWaiting(waiting, clinical = 0) {
+  lastFoot = [waiting, clinical];
+  const sent = waiting > 0 ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`
+    : clinical > 0 ? `${clinical} ${clinical === 1 ? 'draft or recording' : 'drafts or recordings'} waiting.`
+      : unsaved ? '' : 'All changes sent.';
   setText(byId('waiting'), [unsaved ? 'Draft not saved.' : '', sent].filter(Boolean).join(' '));
 }
 
@@ -47,7 +50,7 @@ function syncProblem(status, signedIn, online) {
 
 // The time a server was last asked is on the clinic's clock, labeled: the zone the sign-in named (status.clinicTimeZone),
 // else `zone`, the offline charts' (view.chartsUpdated), else the latest answer's (time.js).
-export function renderStatus(status, waiting, zone) {
+export function renderStatus(status, waiting, zone, clinical = 0) {
   const signedIn = status.account != null;
   const checked = status.checkedAt != null;
   const online = status.server != null;
@@ -63,7 +66,7 @@ export function renderStatus(status, waiting, zone) {
   replaceChanged(connection, JSON.stringify([signedIn, checked, online, status.server]),
     el('span', { className: 'sc-conn__dot' }), el('span', { title: signedIn && checked && online ? `Online: ${host(status.server)}` : '' }, ...words));
 
-  renderWaiting(waiting);
+  renderWaiting(waiting, clinical);
   setText(byId('checked'), checked ? `Checked at ${clinicClock(status.checkedAt, status.clinicTimeZone ?? zone ?? clinicZone())}.` : '');
   fillNotice(byId('sync-problem'), 'Not synced.', syncProblem(status, signedIn, online), 'warning');
   byId('open-browser').hidden = !online;
