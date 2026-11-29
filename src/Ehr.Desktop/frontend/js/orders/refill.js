@@ -65,8 +65,8 @@ async function drawRefill(place, nav, notice, mine, requestId) {
   field.append(el('p', { className: 'sc-muted', textContent: "This can't be undone." }));
   const decline = el('button', { type: 'submit', className: 'sc-btn sc-btn--danger', textContent: 'Decline request' });
   form.append(message, field, el('div', { className: 'sc-actions' }, decline));
+  // The focus stays where focusFirst put it, on the heading (or the notice), as on every other screen.
   answer.append(form);
-  if (!notice) (answer.querySelector('[data-refill-approve]') ?? field.querySelector('textarea')).focus();
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();

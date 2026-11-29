@@ -101,14 +101,14 @@ async function drawList(context, shown = null) {
   focusHeading(screen);
 }
 
-// The way back from a conversation: to the chart, to the list of conversations, and to the inbox when it came from
-// there, as the web's conversation page offers the chart and the inbox.
+// The way back from a conversation: to the inbox when it came from there, to the chart, and to the list of
+// conversations, as the web's conversation page offers the chart and the inbox. One row on the left, the way furthest
+// back first.
 function threadHead(context) {
   const { screen } = context;
-  const ways = [el('p', {}, link('Back to chart', () => screen.close(), 'sc-back')),
-    el('p', {}, link('Back to messages', () => drawList(context), 'sc-back'))];
-  if (context.fromInbox && backToInbox) ways.push(el('p', {}, link('Back to inbox', () => backToInbox(), 'sc-back')));
-  return el('div', { className: 'sc-pagehead' }, ...ways);
+  const ways = [link('Back to chart', () => screen.close(), 'sc-back'), link('Back to messages', () => drawList(context), 'sc-back')];
+  if (context.fromInbox && backToInbox) ways.unshift(link('Back to inbox', () => backToInbox(), 'sc-back'));
+  return el('div', { className: 'sc-pagehead' }, el('ul', { className: 'sc-actions' }, ...ways.map((way) => el('li', {}, way))));
 }
 
 // One conversation: its messages in order (docs/brand: messages), the care team's marked as the reader's own, then the
