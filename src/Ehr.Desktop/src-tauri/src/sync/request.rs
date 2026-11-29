@@ -378,11 +378,15 @@ fn unconfirmed(doing: &str) -> String {
 }
 
 /// A 5xx's own words, when it gave a `Refusal`: the cloud app's "Not saved. The clinic's server can't be reached."
+/// With no `problem`, the dictation API's own `{"error", "message"}` (its 503 "Dictation isn't available right now.").
 async fn server_words(response: Response) -> Option<String> {
     let body = response.bytes().await.ok()?;
-    serde_json::from_slice::<Refusal>(&body)
+    if let Ok(refusal) = serde_json::from_slice::<Refusal>(&body) {
+        return Some(refusal.problem);
+    }
+    serde_json::from_slice::<Said>(&body)
         .ok()
-        .map(|refusal| refusal.problem)
+        .and_then(|said| said.message)
 }
 
 /// The words of a refusal that is neither a `Refusal` nor a ValidationProblem: a message, or a list of errors.
@@ -583,6 +587,30 @@ mod tests {
             Failure::Unknown("Not saved. The clinic's server can't be reached.".to_owned())
         );
         assert!(next.requests().is_empty());
+        // The dictation API's 503 in its own words; a body with both keeps the Refusal's.
+        let no_dictation = FakeServer::start(|request| {
+            let body = if request.0.contains("both") {
+                json!({ "problem": "Not saved. The clinic's server can't be reached.", "message": "Not these words." })
+            } else {
+                json!({ "error": "unavailable", "message": "Dictation isn't available right now." })
+            };
+            (503, body.to_string())
+        });
+        let client = signed_in(&[&no_dictation.url]);
+        assert_eq!(
+            client
+                .post::<_, Value>("start the dictation", "/start", Some(&()))
+                .await
+                .unwrap_err(),
+            Failure::Unknown("Dictation isn't available right now.".to_owned())
+        );
+        assert_eq!(
+            client
+                .post::<_, Value>("save", "/both", Some(&()))
+                .await
+                .unwrap_err(),
+            Failure::Unknown("Not saved. The clinic's server can't be reached.".to_owned())
+        );
 
         let hangs_up = FakeServer::start(|_| (HANG_UP, String::new()));
         assert_eq!(

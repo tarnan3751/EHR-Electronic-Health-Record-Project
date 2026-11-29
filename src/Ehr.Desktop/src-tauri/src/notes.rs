@@ -726,6 +726,27 @@ struct Bound {
     session_id: String,
     max_chunk_bytes: usize,
     review_id: Uuid,
+    #[serde(default)]
+    max_seconds: Option<u32>,
+}
+
+/// A dictation started on the server for a draft, before anything is recorded: its review, its session, the service's
+/// chunk size, and how long it may be. The recording then goes to `notes_dictate_send` with these.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DictationStarted {
+    pub review_id: Uuid,
+    pub session_id: String,
+    pub max_chunk_bytes: usize,
+    pub max_seconds: Option<u32>,
+}
+
+/// A session ID as the dictation API checks it, so that nothing else goes into a path.
+fn session_ok(session: &str) -> bool {
+    (16..=64).contains(&session.len())
+        && session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[derive(Serialize, Debug)]
@@ -740,23 +761,13 @@ pub struct Dictated {
     pub review_id: Uuid,
 }
 
-/// A recording made on this computer, in the web view's own format (`media_type`, never a fixed one: the server
-/// normalizes it), dictated into `draft` at `version`: started as a review of that draft, sent in the service's chunk
-/// size, stopped, and staged as a review once the service has sorted it. Each request is a write sent once; when one
-/// fails after the dictation started, its review is discarded (the editor's text can't change meanwhile: it is
-/// read-only while dictating, so the version staged at is the draft's).
-async fn dictate(
+/// A dictation into `draft` at `version`, started on the server as a review of that draft before the microphone is
+/// opened, so that a refusal (no dictation service, a dictation already waiting) costs the clinician nothing.
+async fn start_dictation(
     sync: &Sync,
     (patient, draft): (Uuid, Uuid),
     version: i64,
-    media_type: &str,
-    audio: &[u8],
-) -> Result<Dictated, Failed> {
-    if audio.is_empty() || !media_type.starts_with("audio/") {
-        return Err(Failed::Problem {
-            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
-        });
-    }
+) -> Result<DictationStarted, Failed> {
     let review_id = Uuid::now_v7();
     let start = ForNote {
         review_id,
@@ -772,32 +783,85 @@ async fn dictate(
         &start,
     )
     .await?;
-    let session_ok = (16..=64).contains(&bound.session_id.len())
-        && bound
-            .session_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    if bound.review_id != review_id || !session_ok || bound.max_chunk_bytes == 0 {
+    if bound.review_id != review_id || !session_ok(&bound.session_id) || bound.max_chunk_bytes == 0
+    {
         return Err(Failed::Problem {
             words: "The dictation's answer wasn't understood.".to_owned(),
         });
     }
-    let sent = send_and_stage(
-        sync,
-        (patient, draft, review_id),
-        version,
-        &bound,
-        media_type,
-        audio,
-    )
-    .await;
+    Ok(DictationStarted {
+        review_id,
+        session_id: bound.session_id,
+        max_chunk_bytes: bound.max_chunk_bytes,
+        max_seconds: bound.max_seconds,
+    })
+}
+
+/// The recording made on this computer for a dictation `start_dictation` began, in the web view's own format
+/// (`media_type`, never a fixed one: the server normalizes it): sent in the service's chunk size, stopped, and staged as
+/// a review once the service has sorted it. Each request is a write sent once; when one fails, the review is discarded
+/// through its route (the editor's text can't change meanwhile: it is read-only while dictating, so the version staged
+/// at is the draft's), so that the clinician can dictate again.
+async fn send_dictation(
+    sync: &Sync,
+    (patient, draft, review_id): (Uuid, Uuid, Uuid),
+    version: i64,
+    (session, max_chunk_bytes): (&str, usize),
+    media_type: &str,
+    audio: &[u8],
+) -> Result<Dictated, Failed> {
+    let sent = if audio.is_empty() || !media_type.starts_with("audio/") {
+        Err(Failed::Problem {
+            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
+        })
+    } else if !session_ok(session) || max_chunk_bytes == 0 {
+        Err(Failed::Problem {
+            words: "The dictation's answer wasn't understood.".to_owned(),
+        })
+    } else {
+        send_and_stage(
+            sync,
+            (patient, draft, review_id),
+            version,
+            (session, max_chunk_bytes),
+            media_type,
+            audio,
+        )
+        .await
+    };
     if sent.is_err() {
-        // Anything after the dictation started that didn't end in its review: the review discarded, once, through its
-        // route, so that the draft isn't left with a dictation that can't go on and the clinician can dictate again.
-        // If that can't be done either, the editor shows the dictation as not reviewed, with its review to discard.
+        // Anything that didn't end in its review: the review discarded, once, so that the draft isn't left with a
+        // dictation that can't go on. If that can't be done either, the editor shows the dictation as not reviewed, with
+        // its review to discard.
         let _ = discard_review(sync, (patient, draft, review_id)).await;
     }
     sent
+}
+
+/// Both steps at once, for the tests.
+#[cfg(test)]
+async fn dictate(
+    sync: &Sync,
+    (patient, draft): (Uuid, Uuid),
+    version: i64,
+    media_type: &str,
+    audio: &[u8],
+) -> Result<Dictated, Failed> {
+    if audio.is_empty() || !media_type.starts_with("audio/") {
+        return Err(Failed::Problem {
+            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
+        });
+    }
+    let started = start_dictation(sync, (patient, draft), version).await?;
+    send_dictation(
+        sync,
+        (patient, draft, started.review_id),
+        version,
+        (&started.session_id, started.max_chunk_bytes),
+        media_type,
+        audio,
+    )
+    .await
 }
 
 /// The recording sent in the service's chunk size, the dictation stopped, and staged as a review once the service has
@@ -806,13 +870,12 @@ async fn send_and_stage(
     sync: &Sync,
     (patient, _draft, review_id): (Uuid, Uuid, Uuid),
     version: i64,
-    bound: &Bound,
+    (session, max_chunk_bytes): (&str, usize),
     media_type: &str,
     audio: &[u8],
 ) -> Result<Dictated, Failed> {
-    let session = &bound.session_id;
     for (seq, chunk) in audio
-        .chunks(bound.max_chunk_bytes.min(MAX_CHUNK_BYTES))
+        .chunks(max_chunk_bytes.min(MAX_CHUNK_BYTES))
         .enumerate()
     {
         let _: serde_json::Value = asking::post_bytes(
@@ -1109,20 +1172,39 @@ pub async fn notes_dismiss_proposal(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn notes_dictate(
+pub async fn notes_dictate_start(
     app: State<'_, App>,
     handle: AppHandle,
     patient: Uuid,
     draft_id: Uuid,
     version: i64,
+) -> Result<DictationStarted, Failed> {
+    asked!(app, handle, |sync| start_dictation(
+        sync,
+        (patient, draft_id),
+        version
+    ))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn notes_dictate_send(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    review_id: Uuid,
+    version: i64,
+    session_id: String,
+    max_chunk_bytes: usize,
     media_type: String,
     audio: Vec<u8>,
 ) -> Result<Dictated, Failed> {
-    asked!(app, handle, |sync| dictate(
+    asked!(app, handle, |sync| send_dictation(
         sync,
-        (patient, draft_id),
+        (patient, draft_id, review_id),
         version,
+        (&session_id, max_chunk_bytes),
         &media_type,
         &audio
     ))

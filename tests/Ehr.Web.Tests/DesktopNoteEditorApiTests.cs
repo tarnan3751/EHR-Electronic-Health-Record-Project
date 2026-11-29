@@ -66,6 +66,11 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.NotEmpty(editor.VisitTypes);
         var type = editor.VisitTypes[0];
         Assert.StartsWith($"{type.Title}: ", type.Subjective, StringComparison.Ordinal);
+        // Dictate is offered as the Dictate page decides: on the clinic's server with its dictation service set up, and
+        // off-site while the clinic's server can be reached; with it cut off, not.
+        Assert.True(editor.CanDictate);
+        var away = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.CloudCutOff, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
+        Assert.False(away.CanDictate);
 
         // Saved, then saved again with the version it had before: the page's conflict, in its words.
         var saved = await AnswerAsync<DraftSaved>(await PostAsync(Draft(clinic.Desktop, started.Id) + "/save", clinic.Token, Sections(1, template: type.Code)));

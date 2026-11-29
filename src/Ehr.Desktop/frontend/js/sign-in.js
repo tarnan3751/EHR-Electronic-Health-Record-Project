@@ -6,7 +6,7 @@ import { applyLock } from './lock.js';
 import { setPatientsSigningOut } from './patients/view.js';
 import { refresh } from './state.js';
 import { host } from './status.js';
-import { call, invoke } from './tauri.js';
+import { call, invoke, setSignedOut } from './tauri.js';
 import { setViewsSigningOut } from './views.js';
 
 // Why the kept sign-in was forgotten, if it was, and the servers the password goes to.
@@ -24,6 +24,7 @@ signInForm.addEventListener('submit', async (event) => {
   submit.disabled = true;
   try {
     await invoke('sign_in', { email: email.value, password: password.value, code: code.value });
+    setSignedOut(false);
     signInForm.reset();
     show(byId('sign-in-problem'), null);
   } catch (problem) {
@@ -41,6 +42,7 @@ async function signOut() {
   renderOfflineAccess(false, false);
   setPatientsSigningOut(true);
   setViewsSigningOut(true);
+  setSignedOut(true);
   try {
     await call('sign_out');
   } finally {
@@ -50,6 +52,9 @@ async function signOut() {
     // The answer to the sign-out the person asked for, so it may take the lock away.
     applyLock(await invoke('lock_state'), true);
     await refresh();
+    // Signed out: the focus on the sign-in form's first field. Still signed in (the sign-out didn't happen): as it was.
+    if (!signInForm.hidden) byId('sign-in-email').focus();
+    else setSignedOut(false);
   }
 }
 

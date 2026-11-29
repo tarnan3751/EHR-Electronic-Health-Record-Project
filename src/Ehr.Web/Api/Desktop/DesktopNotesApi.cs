@@ -224,7 +224,7 @@ static class DesktopNotesApi
 
     // The Edit page's reads, in its order, recorded as it records them.
     static Task<IResult> EditorAsync(
-        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, AuditSource site, ClinicTime clinic,
+        Guid id, Guid draftId, HttpContext context, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
         DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
@@ -257,7 +257,8 @@ static class DesktopNotesApi
                     $"{t.Title}: {t.AssessmentPrompt}", $"{t.Title}: {t.PlanPrompt}"))],
                 NoteSections.Definitions, Sections(NoteSections.AsSaved(draft)),
                 reviews.Any(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording), waiting.Count, onPrem.IsReachable, copy, clinic.Id,
-                reviews.FirstOrDefault(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording)?.Id));
+                reviews.FirstOrDefault(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording)?.Id,
+                CanDictate(context, onPrem)));
         }, cancellationToken);
 
     // The Edit page's Save and Review posts: saved at the version the editor last had acknowledged, and, for "Sign
@@ -456,6 +457,11 @@ static class DesktopNotesApi
                 Sections(NoteSections.AsSaved(draft)), onPrem.IsReachable, null, clinic.Id, result, Conversation(transcript?.Transcript)), null);
         }, cancellationToken);
     }
+
+    // As the Dictate page decides whether to say "Dictation unavailable.": the clinic's server can't be reached, or, on the
+    // clinic's server, the dictation service isn't set up (the cloud app holds no settings for it, and says nothing).
+    static bool CanDictate(HttpContext context, OnPremStatus onPrem) =>
+        onPrem.IsReachable && context.RequestServices.GetService<DictationSidecar>() is not { IsConfigured: false };
 
     // A recorded visit's transcript as stored, parsed, as the page puts it beside its snapshot (ReviewModel.ConversationJson).
     static JsonElement? Conversation(string? stored)
