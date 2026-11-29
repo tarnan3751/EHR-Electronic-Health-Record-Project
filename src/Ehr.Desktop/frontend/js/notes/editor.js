@@ -416,8 +416,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
       const stay = el('button', { type: 'button', className: 'sc-btn sc-btn--primary', textContent: 'Stay' });
       const leave = el('button', { type: 'button', className: 'sc-btn sc-btn--danger', textContent: 'Leave without saving' });
       const words = el('p', {}, el('span', { className: 'sc-notice__state', textContent: saving ? 'Still saving.' : 'Not saved.' }),
-        saving ? ' The clinic\'s server hasn\'t answered yet. Stay to keep your text here, or leave without saving it: what you typed since the last save may be lost.'
-          : ' What you typed since the last save isn\'t on the clinic\'s server. Stay to keep it here, or leave without saving it: it will be lost.');
+        saving ? ' Stay until the draft is saved, or leave without saving.' : ' Stay to keep your changes, or leave without saving.');
       const choice = el('div', { className: 'sc-notice sc-notice--warning', tabIndex: -1 }, words, el('div', { className: 'sc-actions' }, stay, leave));
       choice.setAttribute('role', 'alert');
       let over = false;
@@ -435,7 +434,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
         if (landed) done(true);
         else if (!over) {
           words.replaceChildren(el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
-            ' What you typed since the last save isn\'t on the clinic\'s server. Stay to keep it here, or leave without saving it: it will be lost.');
+            ' Stay to keep your changes, or leave without saving.');
         }
       });
       stay.addEventListener('click', () => {
