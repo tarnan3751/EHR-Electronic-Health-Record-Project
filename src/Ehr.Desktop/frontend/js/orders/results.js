@@ -1,7 +1,7 @@
 // An order's results (Orders/Results.cshtml): the tests with their values, flagged when outside the reference range
 // and listed first, with the range; "Acknowledge results", which can't be undone; and, while the order still takes
-// results, entering the values the lab reported. Every flag, range and unit is the server's (ResultsAnswer). The
-// patient's trends, which the page draws as charts, aren't drawn here.
+// results, entering the values the lab reported. Every flag, range and unit is the server's (ResultsAnswer), and so is
+// every place on the trends' charts: they are drawn here as the page draws them (_Trend.cshtml, sc-trend), in SVG.
 
 import { el } from '../dom.js';
 import { announced, ask, busy, failureNotice, focusFirst, heading, loading, read, showFields, textField, when } from './common.js';
@@ -44,6 +44,10 @@ async function drawResults(place, nav, notice, mine, orderId) {
         row.dataset.result = test.flag ? 'abnormal' : 'normal';
         return row;
       })))));
+    if (order.trends?.length) {
+      // Each test's values over time, this result with the patient's earlier ones (step 9).
+      parts.push(el('h3', { textContent: 'Trends' }), el('div', { className: 'sc-trends' }, ...order.trends.map(trendFigure)));
+    }
     parts.push(acknowledgment(nav, order));
   }
   if (order.openToResults && (order.canEnter || !order.onPanel)) parts.push(entry(nav, order, filed.length));
@@ -126,4 +130,38 @@ function entry(nav, order, filedCount) {
   });
   sheet.append(form);
   return sheet;
+}
+
+// One test's values over time (_Trend.cshtml): the chart, with the range as a band behind the line and values outside it
+// as diamonds, the sentence that says what it shows, and every value in a table, so the chart is never the only way.
+const SVG = 'http://www.w3.org/2000/svg';
+
+function svg(tag, attributes) {
+  const element = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
+  return element;
+}
+
+function trendFigure(trend) {
+  const chart = svg('svg', {
+    class: 'sc-trend__chart', viewBox: `0 0 ${trend.width} ${trend.height}`, role: 'img', focusable: 'false',
+    'aria-label': `Chart of ${trend.title.toLowerCase()}, described under it`,
+  });
+  if (trend.band) chart.append(svg('rect', { class: 'sc-trend__range', x: 0, y: trend.band.y, width: trend.width, height: trend.band.height }));
+  chart.append(svg('polyline', { class: 'sc-trend__line', points: trend.line }));
+  for (const point of trend.points) {
+    const [x, y] = [Number(point.x), Number(point.y)];
+    chart.append(point.outside
+      ? svg('rect', { class: 'sc-trend__point sc-trend__point--outside', x: x - 4, y: y - 4, width: 8, height: 8, transform: `rotate(45 ${point.x} ${point.y})` })
+      : svg('circle', { class: 'sc-trend__point', cx: point.x, cy: point.y, r: 3.5 }));
+  }
+  const summary = el('p', { className: 'sc-trend__summary', textContent: trend.summary });
+  if (trend.note) summary.append(el('span', { className: 'sc-visually-hidden', textContent: ` ${trend.note}` }));
+  const rows = trend.rows.map((row) => el('tr', {}, el('td', { className: 'sc-table__mono', textContent: row.taken }), el('td', { className: 'sc-table__mono', textContent: row.value })));
+  const figure = el('figure', { className: 'sc-trend' }, el('figcaption', { className: 'sc-trend__title', textContent: trend.unit ? `${trend.title} (${trend.unit})` : trend.title }), chart, summary,
+    el('details', { className: 'sc-trend__values' }, el('summary', { textContent: 'The values as a table' }), el('div', { className: 'sc-table-wrap' },
+      el('table', { className: 'sc-table' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col', textContent: `Taken (${trend.clockName})` }), el('th', { scope: 'col', textContent: 'Value' }))),
+        el('tbody', {}, ...rows)))));
+  figure.dataset.trend = trend.code;
+  return figure;
 }

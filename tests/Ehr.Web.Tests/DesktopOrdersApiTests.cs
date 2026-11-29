@@ -286,6 +286,21 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
 
         var listed = Assert.Single((await ReadAsync<OrdersAnswer>(Orders(patient), token)).Resulted);
         Assert.Equal((order, "Complete blood count (CBC)", 1, true), (listed.Id, listed.Name, listed.Abnormal, listed.Acknowledged));
+        Assert.Empty(filed.Trends!);
+
+        // A second CBC's results: each test filed twice now has its trend, as the page draws it.
+        var repeat = (await AnswerAsync<OrderSigned>(await PostAsync(Orders(patient), token, Lab("Complete blood count (CBC)", duplicateReason: "Synthetic: repeat")))).Id;
+        await AnswerAsync<ResultsSaved>(await PostAsync($"{Orders(patient)}/{repeat}/results", token,
+            new { values = new Dictionary<string, string> { [ResultTests.Hemoglobin] = "13" }, collectedAt = (await apps.Database.NowAsync()).AddMinutes(-1).ToString("yyyy-MM-ddTHH:mm") }));
+        var trend = Assert.Single((await ReadAsync<ResultsAnswer>($"{Orders(patient)}/{repeat}/results", token)).Trends!);
+        Assert.Equal((ResultTests.Hemoglobin, 320, 120), (trend.Code, trend.Width, trend.Height));
+        Assert.Equal("g/dL", trend.Unit);
+        Assert.Equal([true, false], trend.Points.Select(p => p.Outside));
+        Assert.NotNull(trend.Band);
+        Assert.Contains("2 values from", trend.Summary);
+        Assert.Contains("Latest 13 g/dL, up from 10. Reference range 12 to 17.5.", trend.Summary);
+        Assert.Equal("Values outside the shaded reference range are diamonds.", trend.Note);
+        Assert.Equal(["13", "10, outside the range"], trend.Rows.Select(r => r.Value));
     }
 
     // A refill request: shown as its page shows it, approved by an order for its own product through the form's rules,
@@ -418,6 +433,79 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.StartsWith("ordered|", await DictationProposalTests.StateAsync(apps, second.Order), StringComparison.Ordinal);
     }
 
+    // Every object a route names (an order, its results, a refill request, a dictation's proposal) must be the patient's
+    // in the path: patient A's chart with patient B's object is refused, nothing is written, and nothing about B is read
+    // or recorded; B's order, results, request and proposal stay as they were. Where the page reads A's form before it
+    // finds the object isn't A's (OrderFormAsync), the API records that same read of A, as the page does.
+    [Fact]
+    public async Task Another_patients_order_request_or_proposal_is_refused_and_nothing_about_them_is_recorded()
+    {
+        var (clinician, session, person) = await VisitSummaryTests.PortalPatientAsync(apps, "Otherdesk");
+        var b = person.Patient;
+        var a = await PatientAsync(clinician, "Pathdesk");
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+
+        // B's active order with a result filed, a refill request waiting, and a dictation's proposal waiting.
+        var bOrder = (await AnswerAsync<OrderSigned>(await PostAsync(Orders(b), token, Lab("Complete blood count (CBC)")))).Id;
+        var collected = (await apps.Database.NowAsync()).AddMinutes(-5).ToString("yyyy-MM-ddTHH:mm");
+        await AnswerAsync<ResultsSaved>(await PostAsync($"{Orders(b)}/{bOrder}/results", token,
+            new { values = new Dictionary<string, string> { [ResultTests.Hemoglobin] = "13" }, collectedAt = collected }));
+        var bResults = await ReadAsync<ResultsAnswer>($"{Orders(b)}/{bOrder}/results", token);
+        await RefillRequestTests.MedicationAsync(apps, b);
+        using (var asked = await RefillRequestTests.AskAsync(person.Client, RefillRequestTests.Lisinopril))
+        {
+            Assert.Equal(RefillRequestTests.PortalPath, PathOf(asked));
+        }
+
+        var bRequest = await RefillRequestTests.RequestIdAsync(apps, b);
+        var bProposal = (await DictationProposalTests.DictateAsync(apps, session, b)).Order;
+        var since = DateTimeOffset.UtcNow;
+        var bOrderRow = await OrderTests.RowAsync(apps, bOrder);
+        var bRows = (string.Join(";", await RefillRequestTests.RequestsAsync(apps, b)), await DictationProposalTests.StateAsync(apps, bProposal), await ResultTests.StatusAsync(apps, b));
+
+        // Refused with nothing read: the results, the acknowledgment, the request and its decline find nothing of A's.
+        foreach (var (method, path, body) in new (HttpMethod, string, object?)[]
+        {
+            (HttpMethod.Get, $"{Orders(a)}/{bOrder}/results", null),
+            (HttpMethod.Post, $"{Orders(a)}/{bOrder}/results", new { values = new Dictionary<string, string> { [ResultTests.Platelets] = "250" }, collectedAt = collected }),
+            (HttpMethod.Post, $"{Orders(a)}/{bOrder}/results/acknowledge", new { seen = bResults.Seen }),
+            (HttpMethod.Get, $"/api/desktop/patients/{a}/refills/{bRequest}", null),
+            (HttpMethod.Post, $"/api/desktop/patients/{a}/refills/{bRequest}/decline", new { message = "Synthetic: no." }),
+        })
+        {
+            using var response = await SendAsync(method, path, token, body);
+            Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{method} {path}: {(int)response.StatusCode}");
+        }
+
+        Assert.Empty(await ReadsSinceAsync(clinician.Id, a, since));
+
+        // Refused after the form's read of A, as the page's: changing, discontinuing, approving or ordering from B's.
+        foreach (var (method, path, body, status) in new (HttpMethod, string, object?, HttpStatusCode)[]
+        {
+            (HttpMethod.Get, $"{Orders(a)}/form?type=lab&replaces={bOrder}", null, HttpStatusCode.Conflict),
+            (HttpMethod.Post, Orders(a), Lab("Complete blood count (CBC)", replaces: bOrder), HttpStatusCode.Conflict),
+            (HttpMethod.Post, $"{Orders(a)}/{bOrder}/discontinue", new { reason = "Synthetic: not needed" }, HttpStatusCode.Conflict),
+            (HttpMethod.Get, $"{Orders(a)}/form?refill={bRequest}", null, HttpStatusCode.NotFound),
+            (HttpMethod.Post, Orders(a), Medication(RefillRequestTests.Lisinopril) with { Refill = bRequest, SafetySeen = true }, HttpStatusCode.NotFound),
+            (HttpMethod.Get, $"{Orders(a)}/form?type=lab&proposal={bProposal}", null, HttpStatusCode.NotFound),
+            (HttpMethod.Post, Orders(a), Lab("Lipid panel") with { Proposal = bProposal }, HttpStatusCode.NotFound),
+        })
+        {
+            using var response = await SendAsync(method, path, token, body);
+            Assert.True(response.StatusCode == status, $"{method} {path}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(Cancel)}");
+        }
+
+        Assert.All(await ReadsSinceAsync(clinician.Id, a, since), read => Assert.StartsWith("patients ", read, StringComparison.Ordinal));
+        Assert.Empty(await WritesSinceAsync(clinician.Id, a, since));
+        Assert.Empty(await WritesSinceAsync(clinician.Id, b, since));
+        Assert.Empty(await ReadsSinceAsync(clinician.Id, b, since));
+        Assert.Equal(0, await OrderTests.OrdersAsync(apps, a));
+        Assert.Equal(bOrderRow, await OrderTests.RowAsync(apps, bOrder));
+        Assert.Equal(bRows, (string.Join(";", await RefillRequestTests.RequestsAsync(apps, b)), await DictationProposalTests.StateAsync(apps, bProposal), await ResultTests.StatusAsync(apps, b)));
+        Assert.Equal(["718-7 13 normal"], await ResultTests.FiledAsync(apps, b));
+        Assert.Empty(await ResultTests.FiledAsync(apps, a));
+    }
+
     // A chart not open to the clinician, and an ID that is nobody's: every route answers the chart's 403 and reads and
     // records nothing. Under emergency access the lists and results are open, as their pages are; the form, the writes
     // and the refill request need the patient on the panel.
@@ -522,9 +610,11 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         ("a", actor), ("p", patient), ("reads", AuditActions.Reads))).Single();
 
     // "table part" for each read of the patient by the account, sorted.
-    Task<List<string>> ReadsAsync(Guid actor, Guid patient) => apps.QueryAsync(
-        "SELECT table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) ORDER BY 1",
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads));
+    Task<List<string>> ReadsAsync(Guid actor, Guid patient) => ReadsSinceAsync(actor, patient, DateTimeOffset.MinValue);
+
+    Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => apps.QueryAsync(
+        "SELECT table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) AND occurred_at >= @since ORDER BY 1",
+        ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
 
     static async Task<List<string>> ErrorsAsync(HttpResponseMessage response, string field)
     {

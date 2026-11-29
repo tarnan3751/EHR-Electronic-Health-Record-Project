@@ -137,7 +137,22 @@ public sealed record ResultsAnswer(
     Guid OrderId, string Display, string Type, string Status, string SignedBy, DateTimeOffset SignedAt, IReadOnlyList<ResultShown> Filed,
     IReadOnlyList<WaitingTest> Waiting, int Abnormal, string? AcknowledgedBy, DateTimeOffset? AcknowledgedAt, string Seen, bool OnPanel,
     bool CanAcknowledge, bool OpenToResults, bool CanEnter, bool LabConnected, string ClockName, string CollectedDefault, CopyOf Copy,
-    string ClinicTimeZone);
+    string ClinicTimeZone, IReadOnlyList<TrendShown>? Trends = null);
+
+// One test's values over time, as the results page draws it (_Trend.cshtml, docs/brand: sc-trend), every place on the
+// chart worked out by the server (Trend): the title and its unit as shown, the chart's size, the reference range's band (absent
+// without one), the line's points as an SVG polyline's, each point and whether it is outside its range (a diamond),
+// the sentence under it with the screen reader's note, and every value for the table, newest first.
+public sealed record TrendShown(
+    string Code, string Title, string? Unit, int Width, int Height, TrendBand? Band, string Line, IReadOnlyList<TrendMark> Points, string Summary, string? Note,
+    string ClockName, IReadOnlyList<TrendRow> Rows);
+
+public sealed record TrendBand(string Y, string Height);
+
+public sealed record TrendMark(string X, string Y, bool Outside);
+
+// A row of the trend's table: when, on the clinic's clock as the page writes it, and the value with its flag's words.
+public sealed record TrendRow(string Taken, string Value);
 
 // POST .../orders/{orderId}/results: the values typed, by test code, and when the sample was collected, on the clinic's
 // clock as a datetime-local field sends it ("2026-11-29T09:30").

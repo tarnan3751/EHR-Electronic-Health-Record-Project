@@ -535,8 +535,22 @@ static class DesktopOrdersApi
             filed.Count(test => test.Flag is not null), order.AcknowledgedBy, order.AcknowledgedAt, order.Seen, onPanel,
             writable && order.HasResults && order.AcknowledgedAt is null,
             order.OpenToResults, writable && order.OpenToResults, labConnected, clinic.ClockName,
-            clinic.Now.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture), copy, clinic.Id);
+            clinic.Now.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture), copy, clinic.Id, [.. order.Trends.Select(trend => Shown(trend, clinic))]);
     }
+
+    // A trend as _Trend.cshtml draws it, with its words and numbers.
+    static TrendShown Shown(Trend trend, ClinicTime clinic) =>
+        new(trend.Code, trend.Title, trend.Unit, Trend.Width, Trend.Height,
+            trend.HasRange ? new TrendBand(trend.Band.Y, trend.Band.Height) : null, trend.Line,
+            [.. trend.Points.Select((point, i) => new TrendMark(Trend.Number(trend.X(i)), Trend.Number(trend.Y(point.Value)), point.IsOutside))],
+            clinic.IsUtc ? trend.Summary : trend.SummaryIn(clinic),
+            !trend.HasRange ? null : trend.IsScreening
+                ? "Values at or above the shaded band need follow-up and are diamonds."
+                : "Values outside the shaded reference range are diamonds.",
+            clinic.ClockName,
+            [.. trend.Points.Reverse().Select(point => new TrendRow(
+                clinic.IsUtc ? point.At.UtcDateTime.ToString("MMM d, yyyy HH:mm", CultureInfo.InvariantCulture) : clinic.Format(point.At),
+                $"{point.Value.ToString("0.####", CultureInfo.InvariantCulture)}{(point.Flag is null ? "" : point.Flag == VitalFlag.FollowUp ? ", needs follow-up" : ", outside the range")}"))]);
 
     static RefillAnswer Shown(RefillReview refill, bool writable, CopyOf copy, string clinicTimeZone) =>
         new(refill.Id, refill.MedicationDisplay, refill.Sensitive, $"{OnChart(refill.Medication)} · {refill.Medication.StatusSaid}", refill.AskedBy,
