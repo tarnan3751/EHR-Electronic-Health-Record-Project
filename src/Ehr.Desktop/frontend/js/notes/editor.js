@@ -7,7 +7,9 @@
 
 import { ask, announced, failureNotice } from '../admin/common.js';
 import { el, notice } from '../dom.js';
+import { signingOut } from '../patients/parts.js';
 import { expandTyped } from '../quick-text.js';
+import { locked } from '../state.js';
 
 const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5], ['Assessment', 'assessment', 5], ['Plan', 'plan', 5]];
 
@@ -99,6 +101,7 @@ function editorForm(nav, draft, { openSign, openDiscard }) {
   let pending = null;
   let reviewing = false;
   let conflict = false;
+  let closed = false;
   const setStatus = (text) => { status.textContent = text; };
   const showErrors = (messages) => {
     errors.replaceChildren(...messages.map((message) => el('p', { textContent: message })));
@@ -110,10 +113,18 @@ function editorForm(nav, draft, { openSign, openDiscard }) {
   });
   const schedule = () => {
     clearTimeout(timer);
-    if (!conflict && !reviewing && revision !== savedRevision) timer = setTimeout(() => { void save(false); }, 750);
+    if (closed || conflict || reviewing || revision === savedRevision) return;
+    // Under the lock nothing is sent: it waits, as typed, until the lock opens.
+    timer = setTimeout(() => (locked ? schedule() : void save(false)), 750);
   };
 
+  // A save from the editor on screen; never once it has closed.
   async function save(review) {
+    if (closed) return null;
+    return send(review);
+  }
+
+  async function send(review) {
     clearTimeout(timer);
     if (pending) {
       await pending;
@@ -132,7 +143,10 @@ function editorForm(nav, draft, { openSign, openDiscard }) {
         return done.value;
       }
       const failed = done.failed;
-      if (failed.kind === 'stopped') return null;
+      if (failed.kind === 'stopped') {
+        setStatus('Unsaved changes');
+        return null;
+      }
       if (failed.kind === 'refused') {
         conflict = /changed elsewhere|isn't available|is signed/.test(failed.words);
         showErrors(Object.values(failed.fields ?? {}).flat().length ? Object.values(failed.fields).flat() : [failed.words]);
@@ -208,11 +222,46 @@ function editorForm(nav, draft, { openSign, openDiscard }) {
       schedule();
     }
   });
-  discardButton.addEventListener('click', async () => {
-    // What was typed is saved first, so the discard screen shows the draft as it is.
-    if (revision !== savedRevision) await save(false);
+  discardButton.addEventListener('click', () => {
+    // What was typed is saved first (the guard), so the discard screen shows the draft as it is.
     openDiscard();
   });
+
+  // Leaving for another notes screen (Back, "Sign note…", "Discard draft…"): what is typed is saved first, at the
+  // acknowledged version; if it can't be, the editor stays, saying why, and nothing typed is lost.
+  nav.guard = async () => {
+    clearTimeout(timer);
+    if (pending) await pending;
+    if (revision === savedRevision) return true;
+    await save(false);
+    if (revision === savedRevision) return true;
+    if (errors.hidden) showErrors(['Not saved. Your text is still here. Select Save draft to try again.']);
+    errors.focus();
+    return false;
+  };
+
+  // Closed from outside the notes screens (another chart opened, the chart or the view left): what is typed is saved
+  // then, once, unless it is a sign-out, when it goes, as the offline draft box's does. Either way no autosave fires
+  // after: it would be for an editor no longer there. Under the lock the editor stays, as it is, and saves nothing
+  // until it opens.
+  const watch = new MutationObserver(() => {
+    if (form.isConnected) return;
+    watch.disconnect();
+    closed = true;
+    clearTimeout(timer);
+    if (signingOut) return;
+    void (async () => {
+      if (pending) await pending;
+      if (revision !== savedRevision && !conflict) await send(false);
+    })();
+  });
+  // Watched once it is on the page (the navigator draws a screen before it shows it).
+  let frames = 0;
+  const start = () => {
+    if (form.isConnected) watch.observe(document.body, { childList: true, subtree: true });
+    else if (++frames < 600) requestAnimationFrame(start);
+  };
+  requestAnimationFrame(start);
   return form;
 }
 

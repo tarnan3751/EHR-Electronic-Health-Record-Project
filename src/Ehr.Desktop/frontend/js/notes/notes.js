@@ -38,9 +38,13 @@ function navigator(patient, screen) {
   const nav = {
     patient,
     zone: 'UTC',
+    // What the screen shown asks before the person leaves it for another notes screen: the editor saves what is typed
+    // first, and says why when it can't, staying where it is (editor.js). Each screen drawn sets its own, or none.
+    guard: null,
     backToChart: () => screen.backLink(),
     // A screen over the one shown.
-    open(draw) {
+    async open(draw) {
+      if (!(await leaving())) return;
       stack.push(draw);
       return show(draw);
     },
@@ -49,20 +53,23 @@ function navigator(patient, screen) {
       return show(stack.at(-1), extra);
     },
     // In place of the screen shown, as when a draft just signed becomes its note.
-    replace(draw, extra) {
+    async replace(draw, extra) {
+      if (!(await leaving())) return;
       stack[stack.length - 1] = draw;
       return show(draw, extra);
     },
     // The list again, with `draw` over it when given: once a draft is signed or discarded, the screens that showed it
     // as a draft are gone from the way back.
-    fromList(draw, extra, list) {
+    async fromList(draw, extra, list) {
+      if (!(await leaving())) return;
       if (list) stack.splice(0, stack.length, list);
       stack.length = 1;
       if (draw) stack.push(draw);
       return show(stack.at(-1), extra);
     },
     // Back to the screen this one was opened from, drawn again with `extra`; from the first, back to the chart.
-    back(extra) {
+    async back(extra) {
+      if (!(await leaving())) return;
       stack.pop();
       if (!stack.length) return screen.close({ refresh: true });
       return show(stack.at(-1), extra);
@@ -73,7 +80,15 @@ function navigator(patient, screen) {
     },
   };
 
+  // Whether the screen shown may be left now (its guard), and the guard gone once it may.
+  async function leaving() {
+    if (nav.guard && !(await nav.guard())) return false;
+    nav.guard = null;
+    return true;
+  }
+
   async function show(draw, extra = {}) {
+    nav.guard = null;
     const holder = el('div', { className: 'desktop-notes' });
     screen.element.replaceChildren(loading());
     await draw(holder, extra);
