@@ -66,13 +66,23 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("the patient", newest.Response.AnsweredBy);
         Assert.Empty(shown.Forms[1].Response!.NeedsReview);
         var trend = Assert.Single(shown.Trends);
-        Assert.Equal(("Patient Health Questionnaire-9 (PHQ-9): total score", 10), (trend.Title, trend.FollowUpAt));
-        Assert.Equal([(8m, null), (21m, "Needs follow-up")], trend.Points.Select(p => (p.Score, p.Flag)));
+        Assert.Equal("Patient Health Questionnaire-9 (PHQ-9): total score", trend.Title);
+        Assert.Equal([false, true], trend.Points.Select(p => p.Outside));
+        Assert.Equal(["21, needs follow-up", "8"], trend.Rows.Select(r => r.Value));
+        Assert.Equal(("UTC", "Values at or above the shaded band need follow-up and are diamonds."), (trend.ClockName, trend.Note));
         var api = await ReadsSinceAsync(visit.Clinician.Id, visit.Patient, since);
 
         since = await apps.Database.NowAsync();
         await visit.Session.Client.GetStringAsync(FormsPath(visit.Patient), Cancel);
-        await visit.Session.Client.GetStringAsync(FormsPath(visit.Patient) + "?sensitive=true", Cancel);
+        var page = await visit.Session.Client.GetStringAsync(FormsPath(visit.Patient) + "?sensitive=true", Cancel);
+        // The trend as the page draws it: the same line, band and points, and the same sentence.
+        Assert.Contains($"points=\"{trend.Line}\"", page);
+        Assert.Contains($"y=\"{trend.Band!.Y}\" width=\"{trend.Width}\" height=\"{trend.Band.Height}\"", page);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode(trend.Summary), page);
+        foreach (var point in trend.Points.Where(p => !p.Outside))
+        {
+            Assert.Contains($"cx=\"{point.X}\" cy=\"{point.Y}\"", page);
+        }
         var web = await ReadsSinceAsync(visit.Clinician.Id, visit.Patient, since);
         Assert.Equal(["read patients forms", "read_sensitive patients forms"], api);
         Assert.Equal(web, api);
@@ -204,10 +214,10 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(["true"], await QueryAsync(apps, "SELECT (revoked_at IS NULL)::text FROM ehr.proxy_grants WHERE id = @g", ("g", grant)));
     }
 
-    // Under emergency access the reads open, as the pages do, and the code can be issued, as the chart's handler allows;
-    // asking and changing access need the panel, in the pages' words.
+    // Under emergency access the reads open, as the pages do, without the form's choices; asking, changing access and an
+    // enrollment code need the panel, in the pages' words (the code stricter than the chart's handler, on purpose).
     [Fact]
-    public async Task Under_emergency_access_reads_open_and_changes_need_the_panel()
+    public async Task Under_emergency_access_reads_open_and_changes_and_codes_need_the_panel()
     {
         var visit = await VisitAsync(apps, "Dr. Desktop Panel Owner");
         var covering = await apps.CreateStaffAsync("Dr. Desktop Covering Forms", StaffRoles.Clinician);
@@ -219,6 +229,9 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
 
         var forms = await ReadAsync<DesktopPatientForms>(apps.OnPrem, Forms(visit.Patient), token);
         Assert.Equal((false, FormAsk.NotOnPanel), (forms.OnPanel, forms.Ask));
+        // The page shows only "add this patient" then: none of the form's choices.
+        Assert.Empty(forms.Upcoming);
+        Assert.Empty(forms.Questionnaires);
         var proxies = await ReadAsync<DesktopProxies>(apps.OnPrem, Proxies(visit.Patient), token);
         Assert.Equal((false, ProxyChange.NotOnPanel), (proxies.OnPanel, proxies.Change));
 
@@ -232,10 +245,33 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
             await AssertRefusedAsync(give, HttpStatusCode.Forbidden, "To give or remove access, add this patient to My patients.");
         }
 
-        var code = await AnswerAsync<EnrollmentCode>(await PostAsync(apps.OnPrem, Enroll(visit.Patient), token, null));
-        Assert.Equal(14, code.ValidDays);
-        Assert.Empty(await QueryAsync(apps, "SELECT id::text FROM ehr.questionnaire_requests WHERE patient_id = @p", ("p", visit.Patient)));
-        Assert.Empty(await QueryAsync(apps, "SELECT id::text FROM ehr.proxy_grants WHERE patient_id = @p", ("p", visit.Patient)));
+        // Stricter than the chart's handler on purpose: no enrollment code under emergency access alone.
+        using (var enroll = await PostAsync(apps.OnPrem, Enroll(visit.Patient), token, null))
+        {
+            await AssertRefusedAsync(enroll, HttpStatusCode.Forbidden, "To issue an enrollment code, add this patient to My patients.");
+        }
+
+        // Removing access needs the panel too, and an answer read under the access is a recorded view of sensitive items.
+        var grant = await GrantAsync(apps, visit.Account, visit.Patient, "covering.grant@example.com", sensitive: false);
+        using (var revoke = await PostAsync(apps.OnPrem, Revoke(visit.Patient, grant), token, null))
+        {
+            await AssertRefusedAsync(revoke, HttpStatusCode.Forbidden, "To give or remove access, add this patient to My patients.");
+        }
+
+        using (var asked = await AskAsync(visit.Session.Client, visit.Patient, visit.Appointment, Phq9))
+        {
+            Assert.Equal(HttpStatusCode.OK, asked.StatusCode);
+        }
+
+        var response = await PreVisitFormTests.AnswerAsync(apps, visit.Account, await RequestAsync(apps, visit.Appointment, Phq9), PreVisitFormTests.Answers(PhqItems, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        var since = await apps.Database.NowAsync();
+        await ReadAsync<DesktopFormAnswers>(apps.OnPrem, Answers(visit.Patient, response), token);
+        Assert.Equal(["read_sensitive patients forms"], await ReadsSinceAsync(covering.Id, visit.Patient, since));
+
+        Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.EnrollmentIssued, actorId: covering.Id));
+        Assert.Empty(await QueryAsync(apps, "SELECT id::text FROM ehr.patient_enrollments WHERE patient_id = @p", ("p", visit.Patient)));
+        Assert.Equal(["true"], await QueryAsync(apps, "SELECT (revoked_at IS NULL)::text FROM ehr.proxy_grants WHERE id = @g", ("g", grant)));
+        Assert.Single(await QueryAsync(apps, "SELECT id::text FROM ehr.questionnaire_requests WHERE patient_id = @p", ("p", visit.Patient)));
     }
 
     // "Give access" and "Remove access": the page's rules and words, its email with the invitation, and its audit.
@@ -402,6 +438,161 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Empty(await QueryAsync(apps, "SELECT id::text FROM ehr.questionnaire_requests WHERE patient_id = @p", ("p", visit.Patient)));
         Assert.Empty(await QueryAsync(apps, "SELECT id::text FROM ehr.proxy_grants WHERE patient_id = @p", ("p", visit.Patient)));
         Assert.Empty(await QueryAsync(apps, "SELECT id::text FROM ehr.patient_enrollments WHERE patient_id = @p", ("p", visit.Patient)));
+    }
+
+    // With patients A and B both on the clinician's panel, nothing of B is reached through A's routes: B's answer, B's
+    // appointment and B's grant are each refused under A, and nothing of B is changed or recorded.
+    [Fact]
+    public async Task Another_patients_answer_appointment_or_grant_is_refused_under_this_patient()
+    {
+        var a = await VisitAsync(apps, "Dr. Desktop Two Patients");
+        var b = await apps.InsertPatientAsync("Synthetic", "Otherdesk");
+        await apps.AssignAsync(a.Clinician, b);
+        var (bEmail, _) = await apps.CreatePatientAccountAsync(b);
+        var bAccount = Guid.Parse((await QueryAsync(apps, "SELECT id::text FROM ehr.patient_users WHERE patient_id = @p", ("p", b))).Single());
+        var bAppointment = await BookForAsync(a, b);
+        using (var asked = await AskAsync(a.Session.Client, b, bAppointment, Phq9))
+        {
+            Assert.Equal(HttpStatusCode.OK, asked.StatusCode);
+        }
+
+        var bResponse = await PreVisitFormTests.AnswerAsync(apps, bAccount, await RequestAsync(apps, bAppointment, Phq9), PreVisitFormTests.Answers(PhqItems, 1, 1, 1, 1, 1, 1, 1, 1, 1));
+        var bGrant = await GrantAsync(apps, bAccount, b, "b.proxy@example.com", sensitive: false);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, a.Clinician);
+        var since = await apps.Database.NowAsync();
+
+        using (var answers = await SendAsync(apps.OnPrem, HttpMethod.Get, Answers(a.Patient, bResponse), token, null))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, answers.StatusCode);
+            // Named by the copy that didn't find it.
+            Assert.Equal(AuditSources.OnPrem, (await answers.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Copy!.Site);
+        }
+
+        using (var ask = await PostAsync(apps.OnPrem, Forms(a.Patient), token, new { appointmentId = bAppointment, questionnaire = Gad7 }))
+        {
+            Assert.Equal(["Appointment and questionnaire are required."], (await ErrorsAsync(ask))["appointmentId"]);
+        }
+
+        using (var revoke = await PostAsync(apps.OnPrem, Revoke(a.Patient, bGrant), token, null))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, revoke.StatusCode);
+        }
+
+        Assert.Empty(await apps.QueryAsync(
+            "SELECT action FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND occurred_at >= @since", ("a", a.Clinician.Id), ("p", b), ("since", since)));
+        Assert.Equal([Phq9], await QueryAsync(apps, "SELECT questionnaire_code FROM ehr.questionnaire_requests WHERE patient_id = @p", ("p", b)));
+        Assert.Equal(["true"], await QueryAsync(apps, "SELECT (revoked_at IS NULL)::text FROM ehr.proxy_grants WHERE id = @g", ("g", bGrant)));
+        Assert.NotNull(bEmail);
+    }
+
+    // Exactly one email per access given, to the address as typed, and none when the access is refused; a body's
+    // includeSensitive is ignored (only the patient allows that); an expired grant can't be removed, and stays expired.
+    [Fact]
+    public async Task Giving_access_sends_one_email_ignores_sensitive_and_leaves_an_expired_grant_alone()
+    {
+        var clinician = await apps.CreateStaffAsync("Dr. Desktop Emails", StaffRoles.Clinician);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Emaildesk");
+        await apps.AssignAsync(clinician, patient);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        int SentTo(string address) => apps.Emails.Sent.Count(m => m.To == address);
+
+        using (var refused = await PostAsync(apps.OnPrem, Proxies(patient), token, new { email = "Typed.Proxy@example.com", scope = "everything", days = 90 }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+
+        Assert.Equal(0, apps.Emails.Sent.Count(m => string.Equals(m.To, "Typed.Proxy@example.com", StringComparison.OrdinalIgnoreCase)));
+        using (var given = await PostAsync(apps.OnPrem, Proxies(patient), token,
+            new { email = " Typed.Proxy@example.com ", scope = "record", days = 90, includeSensitive = true }))
+        {
+            Assert.Equal("Access given.", (await AnswerAsync<ChartAccessDone>(given)).Message);
+        }
+
+        Assert.Equal(1, SentTo("Typed.Proxy@example.com"));
+        Assert.Equal(1, apps.Emails.Sent.Count(m => string.Equals(m.To, "Typed.Proxy@example.com", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(["false"], await QueryAsync(apps, "SELECT include_sensitive::text FROM ehr.proxy_grants WHERE patient_id = @p", ("p", patient)));
+
+        // An expired grant, as the patient gave it a year ago.
+        var expired = Guid.CreateVersion7();
+        await using (var connection = await apps.OpenDatabaseAsync())
+        {
+            await using var insert = new Npgsql.NpgsqlCommand(
+                """
+                ALTER TABLE ehr.proxy_grants DISABLE TRIGGER USER;
+                INSERT INTO ehr.proxy_grants (id, patient_id, proxy_email, scope, include_sensitive, expires_at, granted_by, granted_at, granted_by_kind)
+                VALUES (@id, @patient, 'EXPIRED@EXAMPLE.COM', 'record', false, now() - interval '1 day', gen_random_uuid(), now() - interval '31 days', 'patient');
+                ALTER TABLE ehr.proxy_grants ENABLE TRIGGER USER;
+                """, connection);
+            insert.Parameters.AddWithValue("id", expired);
+            insert.Parameters.AddWithValue("patient", patient);
+            await insert.ExecuteNonQueryAsync(Cancel);
+        }
+
+        using (var revoke = await PostAsync(apps.OnPrem, Revoke(patient, expired), token, null))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, revoke.StatusCode);
+        }
+
+        Assert.Equal(["expired"], (await ReadAsync<DesktopProxies>(apps.OnPrem, Proxies(patient), token)).Grants.Where(g => g.Id == expired).Select(g => g.Status));
+        Assert.Equal(["true"], await QueryAsync(apps, "SELECT (revoked_at IS NULL AND expires_at < now())::text FROM ehr.proxy_grants WHERE id = @g", ("g", expired)));
+    }
+
+    // Through the cloud app with the clinic's server reachable: each write is forwarded once and saved by the clinic's
+    // server; each read is answered by the cloud's copy and recorded once, with the cloud as its source.
+    [Fact]
+    public async Task Through_the_cloud_writes_are_forwarded_once_and_reads_recorded_once()
+    {
+        var visit = await VisitAsync(apps, "Dr. Desktop Cloud");
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, visit.Clinician);
+        await apps.ShipCloudAuditAsync();
+        var since = await apps.Database.NowAsync();
+
+        var forms = await ReadAsync<DesktopPatientForms>(apps.Cloud, Forms(visit.Patient), token);
+        Assert.Equal((AuditSources.Cloud, FormAsk.Yes), (forms.Copy.Site, forms.Ask));
+        var proxies = await ReadAsync<DesktopProxies>(apps.Cloud, Proxies(visit.Patient), token);
+        Assert.Equal(AuditSources.Cloud, proxies.Copy.Site);
+        using (var asked = await PostAsync(apps.Cloud, Forms(visit.Patient), token, new { appointmentId = visit.Appointment, questionnaire = Phq9 }))
+        {
+            Assert.Equal("Form asked for.", (await AnswerAsync<ChartAccessDone>(asked)).Message);
+        }
+
+        using (var given = await PostAsync(apps.Cloud, Proxies(visit.Patient), token, new { email = "cloud.proxy@example.com", scope = "record", days = 30 }))
+        {
+            Assert.Equal("Access given.", (await AnswerAsync<ChartAccessDone>(given)).Message);
+        }
+
+        var code = await AnswerAsync<EnrollmentCode>(await PostAsync(apps.Cloud, Enroll(visit.Patient), token, null));
+        await apps.ShipCloudAuditAsync();
+
+        Assert.Single(await QueryAsync(apps, "SELECT id::text FROM ehr.questionnaire_requests WHERE patient_id = @p", ("p", visit.Patient)));
+        Assert.Single(await QueryAsync(apps, "SELECT id::text FROM ehr.proxy_grants WHERE patient_id = @p", ("p", visit.Patient)));
+        Assert.Single(await QueryAsync(apps, "SELECT id::text FROM ehr.patient_enrollments WHERE patient_id = @p", ("p", visit.Patient)));
+        Assert.Equal(1, apps.Emails.Sent.Count(m => m.To == "cloud.proxy@example.com"));
+        // One read each by the cloud's copy, the forms list and the proxies list; on the clinic's server, only the reads
+        // the forwarded posts make before they write, as the pages' posts do.
+        Assert.Equal(2, await apps.AuditEventsAsync(AuditActions.Read, actorId: visit.Clinician.Id, patientId: visit.Patient, source: AuditSources.Cloud));
+        Assert.Equal(["patients access", "patients forms"], await apps.QueryAsync(
+            "SELECT table_name || ' ' || part FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND source = @s AND action = 'read' AND occurred_at >= @since ORDER BY 1",
+            ("a", visit.Clinician.Id), ("p", visit.Patient), ("s", AuditSources.OnPrem), ("since", since)));
+        Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.EnrollmentIssued, actorId: visit.Clinician.Id, patientId: visit.Patient, source: AuditSources.OnPrem));
+        Assert.Equal(["patients access", "patients forms"], await apps.QueryAsync(
+            "SELECT table_name || ' ' || part FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND source = @s AND action = 'read' ORDER BY 1",
+            ("a", visit.Clinician.Id), ("p", visit.Patient), ("s", AuditSources.Cloud)));
+
+        // The code itself is in no audit row, whatever the column.
+        Assert.Empty(await apps.QueryAsync(
+            "SELECT id::text FROM ehr.audit_events WHERE audit_events::text ILIKE @code OR audit_events::text ILIKE @bare",
+            ("code", $"%{code.Code}%"), ("bare", $"%{code.Code.Replace("-", "")}%")));
+    }
+
+    // Another appointment, for patient `other`, with the visit's clinician, booked through the page.
+    async Task<Guid> BookForAsync(Visit visit, Guid other)
+    {
+        var day = visit.Now.UtcDateTime.Date.AddDays(3).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var before = await AppointmentTests.RowsAsync(apps, other, "id::text");
+        using var booked = await AppointmentTests.BookAsync(visit.Session.Client, other, visit.Clinician.Id, day, "11:00", "Synthetic: follow-up");
+        Assert.Equal(HttpStatusCode.OK, booked.StatusCode);
+        return Guid.Parse((await AppointmentTests.RowsAsync(apps, other, "id::text")).Except(before).Single());
     }
 
     // "action table part" for each read of the patient by the account since then, sorted.

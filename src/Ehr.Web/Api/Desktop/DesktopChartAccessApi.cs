@@ -1,3 +1,4 @@
+using System.Globalization;
 using Ehr.Data;
 using Ehr.Data.Audit;
 using Ehr.Data.Proxies;
@@ -8,6 +9,7 @@ using Ehr.Domain.Forms;
 using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
 using Ehr.Domain.Proxies;
+using Ehr.Domain.Results;
 using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
 using Ehr.Web.Forwarding;
@@ -38,7 +40,7 @@ namespace Ehr.Web.Api.Desktop;
 //   GET  /{id}/proxies                           "People who can see this record"
 //   POST /{id}/proxies                           "Give access": {email, scope, days}
 //   POST /{id}/proxies/{grantId}/revoke          "Remove access"
-//   POST /{id}/enrollment-code                   "Issue an enrollment code": the code, shown only once
+//   POST /{id}/enrollment-code                   "Issue an enrollment code": the code, shown only once; on the panel only
 //
 // Reads are GETs in one repeatable-read snapshot that names the copy (CopyOf), which the cloud app answers from its copy
 // when the clinic can't be reached, as it answers the pages; writes are POSTs in one transaction, which it forwards to
@@ -51,6 +53,12 @@ static class DesktopChartAccessApi
     const string AskNotOnPanel = "To ask for a pre-visit form, add this patient to My patients.";
 
     const string ChangeNotOnPanel = "To give or remove access, add this patient to My patients.";
+
+    // Stricter than the chart's handler on purpose: a code lets whoever holds it register the patient's portal account,
+    // so the desktop issues one only for a patient on the clinician's panel, never under emergency access alone.
+    const string EnrollNotOnPanel = "To issue an enrollment code, add this patient to My patients.";
+
+    const string NotFound = "Not found. The form may have been removed, or isn't this patient's.";
 
     public static void MapDesktopChartAccess(this RouteGroupBuilder patients)
     {
@@ -74,7 +82,7 @@ static class DesktopChartAccessApi
                 return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
-            var questionnaires = await forms.QuestionnairesAsync(cancellationToken);
+            var questionnaires = gate.OnPanel ? await forms.QuestionnairesAsync(cancellationToken) : [];
             var ask = !gate.OnPanel ? FormAsk.NotOnPanel
                 : !onPrem.IsReachable ? FormAsk.NeedsServer
                 : read.Upcoming.Count == 0 ? FormAsk.NoAppointments
@@ -82,12 +90,11 @@ static class DesktopChartAccessApi
             var now = DateTimeOffset.UtcNow;
             return copy => Results.Ok(new DesktopPatientForms(
                 gate.OnPanel, read.SensitiveShown, read.Hidden, ask,
-                [.. read.Upcoming.Select(a => new DesktopUpcomingAppointment(a.Id, a.StartsAt, a.Clinician))],
-                [.. questionnaires.Select(q => new DesktopQuestionnaire(q.Code, q.Title))],
+                // The form's choices only where the page offers the form: on the panel.
+                gate.OnPanel ? [.. read.Upcoming.Select(a => new DesktopUpcomingAppointment(a.Id, a.StartsAt, a.Clinician))] : [],
+                gate.OnPanel ? [.. questionnaires.Select(q => new DesktopQuestionnaire(q.Code, q.Title))] : [],
                 [.. read.Forms.Select(form => Form(form, now))],
-                [.. PreVisitForms.Trends(read.Forms).Select(trend => new DesktopScoreTrend(
-                    trend.Code, trend.Title, trend.High is { } high ? (int)high : null,
-                    [.. trend.Points.Select(point => new DesktopScorePoint(point.At, point.Value, point.Flag))]))],
+                [.. PreVisitForms.Trends(read.Forms).Select(trend => Drawn(trend, clinic))],
                 clinic.Id, copy));
         }, cancellationToken);
 
@@ -139,7 +146,8 @@ static class DesktopChartAccessApi
 
             if (await phi.FormAnswersAsync(id, responseId, heldInInbox: false, cancellationToken) is not { } read)
             {
-                return _ => Results.NotFound();
+                // Named by the copy that didn't find it, as the chart's refusal is, so a lagging copy's can be told apart.
+                return copy => Results.Json(new Refusal(NotFound, Copy: copy), statusCode: StatusCodes.Status404NotFound);
             }
 
             var form = read.Form;
@@ -233,14 +241,37 @@ static class DesktopChartAccessApi
         return await phi.ProxyGrantsAsync(id, asPatient: false, cancellationToken) is { } read ? (null, read.Grants) : (DesktopPatientsApi.NotOpen(onPrem), []);
     }
 
-    // The chart's "Issue an enrollment code", for a chart open to the clinician as the chart's handler requires. The code
-    // is answered once and never kept; its issue is recorded (PatientEnrollments).
+    // The chart's "Issue an enrollment code", for a patient on the clinician's panel only (EnrollNotOnPanel): the chart's
+    // gate first, then the panel. The code is answered once and never kept; its issue is recorded (PatientEnrollments).
     static Task<IResult> EnrollAsync(Guid id, EhrDbContext db, ChartAccess access, PatientEnrollments enrollments, OnPremStatus onPrem, CancellationToken cancellationToken) =>
         DesktopPatientsApi.InTransactionAsync(db, async () =>
-            (await access.GateAsync(id, cancellationToken)).Open
+        {
+            var gate = await access.GateAsync(id, cancellationToken);
+            if (!gate.Open)
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            return gate.OnPanel
                 ? Results.Ok(new EnrollmentCode(await enrollments.IssueAsync(id, cancellationToken), EnrollmentDays))
-                : DesktopPatientsApi.NotOpen(onPrem),
-            cancellationToken);
+                : Results.Json(new Refusal(EnrollNotOnPanel), statusCode: StatusCodes.Status403Forbidden);
+        }, cancellationToken);
+
+    // A trend as _Trend.cshtml draws it: every coordinate, the sentence and the table's rows, on the clinic's clock.
+    static FormTrend Drawn(Trend trend, ClinicTime clinic) =>
+        new(trend.Code, trend.Title, Trend.Width, Trend.Height,
+            trend.HasRange ? new FormTrendBand(trend.Band.Y, trend.Band.Height) : null,
+            trend.Line,
+            [.. trend.Points.Select((point, i) => new FormTrendMark(Trend.Number(trend.X(i)), Trend.Number(trend.Y(point.Value)), point.IsOutside))],
+            clinic.IsUtc ? trend.Summary : trend.SummaryIn(clinic),
+            trend.HasRange
+                ? trend.IsScreening ? "Values at or above the shaded band need follow-up and are diamonds." : "Values outside the shaded reference range are diamonds."
+                : null,
+            clinic.ClockName,
+            [.. trend.Points.Reverse().Select(point => new FormTrendRow(
+                clinic.IsUtc ? point.At.UtcDateTime.ToString("MMM d, yyyy HH:mm", CultureInfo.InvariantCulture) : clinic.Format(point.At),
+                point.Value.ToString("0.####", CultureInfo.InvariantCulture)
+                    + (point.Flag is null ? "" : point.Flag == VitalFlag.FollowUp ? ", needs follow-up" : ", outside the range")))]);
 
     static DesktopForm Form(FormEntry form, DateTimeOffset now) =>
         new(form.Id, form.AppointmentId, form.AppointmentStartsAt, form.AppointmentClinician, AppointmentStatus.Names[form.AppointmentStatus],

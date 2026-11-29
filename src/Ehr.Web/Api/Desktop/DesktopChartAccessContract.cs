@@ -13,7 +13,7 @@ namespace Ehr.Web.Api.Desktop;
 // upcoming appointments."). Upcoming and Questionnaires: the form's two choices.
 public sealed record DesktopPatientForms(
     bool OnPanel, bool SensitiveShown, int Hidden, string Ask, IReadOnlyList<DesktopUpcomingAppointment> Upcoming,
-    IReadOnlyList<DesktopQuestionnaire> Questionnaires, IReadOnlyList<DesktopForm> Forms, IReadOnlyList<DesktopScoreTrend> Trends,
+    IReadOnlyList<DesktopQuestionnaire> Questionnaires, IReadOnlyList<DesktopForm> Forms, IReadOnlyList<FormTrend> Trends,
     string ClinicTimeZone, CopyOf Copy);
 
 public static class FormAsk
@@ -44,11 +44,20 @@ public sealed record DesktopForm(
 public sealed record DesktopFormResponse(
     Guid Id, int? Score, int? Max, string? Band, bool FollowUp, IReadOnlyList<int> NeedsReview, DateTimeOffset AnsweredAt, string AnsweredBy);
 
-// "Scores over time": one questionnaire's total scores, oldest first, and its follow-up value, the line to stay under.
-public sealed record DesktopScoreTrend(string Code, string Title, int? FollowUpAt, IReadOnlyList<DesktopScorePoint> Points);
+// "Scores over time", drawn as the forms page draws it (_Trend.cshtml, docs/brand: sc-trend), every place on the chart
+// worked out by the server (Trend): the title, the chart's size, the band under the follow-up value (absent without
+// one), the line's points as an SVG polyline's, each point and whether it needs follow-up (a diamond), the sentence
+// under it with the screen reader's note, and every score for the table, newest first, on the clinic's clock.
+public sealed record FormTrend(
+    string Code, string Title, int Width, int Height, FormTrendBand? Band, string Line, IReadOnlyList<FormTrendMark> Points, string Summary,
+    string? Note, string ClockName, IReadOnlyList<FormTrendRow> Rows);
 
-// Flag: "Needs follow-up" when the score is at or over the follow-up value, null otherwise.
-public sealed record DesktopScorePoint(DateTimeOffset At, decimal Score, string? Flag);
+public sealed record FormTrendBand(string Y, string Height);
+
+public sealed record FormTrendMark(string X, string Y, bool Outside);
+
+// A row of the trend's table: when, as the page writes it, and the score with its flag's words.
+public sealed record FormTrendRow(string Taken, string Value);
 
 // "Ask for form": an appointment from Upcoming and a questionnaire's code.
 public sealed record AskForFormRequest(Guid? AppointmentId, string? Questionnaire);
