@@ -21,6 +21,16 @@ public static class AppointmentForm
         {
             errors["Time"] = "Time must be hours and minutes on the 24-hour clock.";
         }
+        else if (date < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-2))
+        {
+            // Days before yesterday, worked out without the clock's moment, which a day such as 0001-01-01 has none of.
+            errors["Day"] = "Day and time must be in the future.";
+        }
+        else if (date > DateOnly.FromDateTime(DateTime.UtcNow).AddYears(3))
+        {
+            // The same for days after the next two years, 9999-12-31 among them.
+            errors["Day"] = "Day must be within the next two years.";
+        }
         else
         {
             // The day and time are the clinic's (step 10d). An hour the clocks skip that day names no moment.
@@ -55,6 +65,11 @@ public static class AppointmentForm
 
         return errors.Count == 0 ? start : null;
     }
+
+    // Whether a day is near enough to today for the schedule to show it, with the days either side: a hundred years
+    // either way, so a calendar's bounds can always be worked out.
+    public static bool Plausible(DateOnly day) =>
+        day.Year > DateTime.UtcNow.Year - 100 && day.Year < DateTime.UtcNow.Year + 100;
 
     // "09:30 to 09:50 CST": the clinic's clock, labeled.
     public static string Time(ClinicTime clinic, AppointmentEntry appointment) =>

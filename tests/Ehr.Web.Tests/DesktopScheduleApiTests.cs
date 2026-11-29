@@ -149,9 +149,21 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{method} {path}: {(int)response.StatusCode}");
         }
 
+        // The appointment's own patient off the caller's panel, the path's on it: the same.
+        var (colleague, elsewhere, colleagueSession) = await ClinicianAsync(apps, "Dr. Desk Paths Colleague");
+        Assert.Equal(HttpStatusCode.OK, (await BookAsync(colleagueSession.Client, elsewhere, colleague.Id, Day(51), "11:00", Reason)).StatusCode);
+        var theirId = await IdAsync(apps, elsewhere);
+        foreach (var change in new[] { "/check-in", "/no-show", "/reschedule", "/cancel" })
+        {
+            using var response = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(named, theirId) + change, token,
+                new { version = 1, day = Day(51), time = "12:00", minutes = 20, reason = Reason, cancelReason = "Synthetic: wrong path" });
+            Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{change}: {(int)response.StatusCode}");
+        }
+
         Assert.Equal(reads, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
         Assert.Equal(writes, await apps.AuditEventsAsync(AuditActions.Update, actorId: clinician.Id));
         Assert.Equal(["booked"], await RowsAsync(apps, theirs));
+        Assert.Equal(["booked"], await RowsAsync(apps, elsewhere));
         Assert.Empty(await apps.QueryAsync("SELECT id::text FROM ehr.encounters WHERE patient_id = ANY(@p)", ("p", new[] { theirs, named })));
     }
 
@@ -249,6 +261,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("To change this appointment, add this patient to My patients.", answer.Note);
         Assert.Equal(["patients appointments"], (await ReadsAsync(access.Clinician.Id, access.Patient)).Where(r => r.EndsWith(" appointments", StringComparison.Ordinal)));
 
+        var events = await apps.AuditEventsAsync(AuditActions.Read, actorId: access.Clinician.Id) + await apps.AuditEventsAsync(AuditActions.Insert, actorId: access.Clinician.Id);
         using (var change = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(access.Patient, id) + "/no-show", token, new { version = answer.Appointment.Version }))
         {
             await AssertRefusedAsync(change, HttpStatusCode.Forbidden, "To change this appointment, add this patient to My patients.", ScheduleRefusalCodes.PanelOnly);
@@ -258,6 +271,16 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             await AssertRefusedAsync(form, HttpStatusCode.Forbidden, "To book an appointment, add this patient to My patients.", ScheduleRefusalCodes.PanelOnly);
         }
+
+        using (var book = await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(access.Patient), token,
+            new { clinician = access.Clinician.Id, day = Day(44), time = "11:00", minutes = 20, reason = Reason }))
+        {
+            await AssertRefusedAsync(book, HttpStatusCode.Forbidden, "To book an appointment, add this patient to My patients.", ScheduleRefusalCodes.PanelOnly);
+        }
+
+        // The refusals recorded nothing: no read, no write.
+        Assert.Equal(events, await apps.AuditEventsAsync(AuditActions.Read, actorId: access.Clinician.Id) + await apps.AuditEventsAsync(AuditActions.Insert, actorId: access.Clinician.Id));
+        Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Update, actorId: access.Clinician.Id));
 
         Assert.Equal(["booked"], await RowsAsync(apps, access.Patient));
     }
@@ -285,7 +308,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
 
         Assert.Equal("Checked in.", saved.Message);
         Assert.Equal(("fulfilled", "Checked in", false, (string?)null),
-            (saved.Appointment.Appointment.Status, saved.Appointment.Appointment.StatusName, saved.Appointment.CanChange, saved.Appointment.Note));
+            (saved.Appointment!.Appointment.Status, saved.Appointment!.Appointment.StatusName, saved.Appointment!.CanChange, saved.Appointment!.Note));
         Assert.Equal(["fulfilled in-progress"], await RowsAsync(apps, viaDesktop,
             "status || ' ' || (SELECT e.status FROM ehr.encounters e WHERE e.id = encounter_id)"));
 
@@ -327,7 +350,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var moved = await AnswerAsync<AppointmentSaved>(await JsonAsync(
             apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "13:00", minutes = 30, reason = "Synthetic: moved" }));
         Assert.Equal("Appointment rescheduled.", moved.Message);
-        Assert.Equal(("13:00", 30, "Synthetic: moved"), (moved.Appointment.Appointment.Time, moved.Appointment.Appointment.Minutes, moved.Appointment.Appointment.Reason));
+        Assert.Equal(("13:00", 30, "Synthetic: moved"), (moved.Appointment!.Appointment.Time, moved.Appointment!.Appointment.Minutes, moved.Appointment!.Appointment.Reason));
 
         // The version shown before the move: someone else's change came first.
         using var stale = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, id) + "/no-show", token, new { version });
@@ -354,7 +377,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
 
         var cancelled = await AnswerAsync<AppointmentSaved>(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, cancelReason = "  Synthetic: unwell  " }));
         Assert.Equal(("Appointment cancelled.", "Cancelled", "Synthetic: unwell"),
-            (cancelled.Message, cancelled.Appointment.Appointment.StatusName, cancelled.Appointment.Appointment.CancelReason));
+            (cancelled.Message, cancelled.Appointment!.Appointment.StatusName, cancelled.Appointment!.Appointment.CancelReason));
         Assert.Equal(["cancelled Synthetic: unwell"], await RowsAsync(apps, patient, "status || ' ' || cancel_reason"));
     }
 
@@ -432,7 +455,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
 
         var day = await ReadAsync<ScheduleAnswer>(apps.Cloud, Schedule($"day={Day(49)}"), token);
         var shown = await ReadAsync<AppointmentAnswer>(apps.Cloud, Appointment(patient, id), token);
-        Assert.Equal((AuditSources.Cloud, AuditSources.Cloud), (day.Copy.Site, shown.Copy.Site));
+        Assert.Equal((AuditSources.Cloud, AuditSources.Cloud), (day.Copy.Site, shown.Copy!.Site));
         Assert.Equal(id, Assert.Single(day.Appointments).Id);
         Assert.True(shown.CanChange);
 
@@ -452,6 +475,158 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("Marked as a no-show.", saved.Message);
         Assert.Contains($"POST {Appointment(patient, id)}/no-show", apps.Forwarded.Skip(forwarded));
         Assert.Equal(["noshow"], await RowsAsync(apps, patient));
+    }
+
+    // The API in a clinic west of UTC: a booking late in the clinic's evening is on the clinic's day, and its day, time
+    // and words are on the clinic's clock; the booking form opens on the clinic's tomorrow; a missing day is the clinic's
+    // today; an hour the clocks skip is refused with the page's words.
+    [Fact]
+    public async Task In_a_clinic_west_of_UTC_every_day_and_time_is_the_clinics()
+    {
+        var clock = ClinicTimeTests.ChicagoClock;
+        using var chicago = ClinicTimeTests.Chicago(apps);
+        var (clinician, patient, _) = await ClinicianAsync(apps, "Dr. Desk Central");
+        var token = await apps.DesktopSignInAsync(chicago, clinician);
+        var day = DateOnly.ParseExact(Day(52), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var label = clock.Label(clock.From(day.ToDateTime(new TimeOnly(23, 30)))!.Value);
+
+        var form = await ReadAsync<BookingForm>(chicago, NewForm(patient), token);
+        Assert.Equal(clock.Today.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), form.Day);
+        Assert.Equal("Time, clinic time", form.Form.TimeLabel);
+        await AnswerAsync<AppointmentBooked>(await JsonAsync(chicago, HttpMethod.Post, Book(patient), token,
+            new { clinician = clinician.Id, day = Day(52), time = "23:30", minutes = 20, reason = Reason }));
+
+        var listed = await ReadAsync<ScheduleAnswer>(chicago, Schedule($"day={Day(52)}"), token);
+        Assert.Equal("America/Chicago", listed.ClinicTimeZone);
+        var row = Assert.Single(listed.Appointments);
+        Assert.Equal($"23:30 to 23:50 {label}", row.Time);
+        var shown = await ReadAsync<AppointmentAnswer>(chicago, Appointment(patient, row.Id), token);
+        Assert.Equal((Day(52), "23:30"), (shown.Appointment.Day, shown.Appointment.Time));
+        Assert.Equal($"{day.ToString("dddd, MMMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)}, 23:30 to 23:50 {label}", shown.Appointment.When);
+        Assert.Empty((await ReadAsync<ScheduleAnswer>(chicago, Schedule($"day={day.AddDays(1):yyyy-MM-dd}"), token)).Appointments);
+
+        var today = await ReadAsync<ScheduleAnswer>(chicago, Schedule(), token);
+        Assert.Equal(clock.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), today.Day);
+
+        // The second Sunday of March next year: 02:30 doesn't happen in Chicago.
+        var march = new DateOnly(DateTime.UtcNow.Year + 1, 3, 1);
+        var springForward = march.AddDays(((7 - (int)march.DayOfWeek) % 7) + 7);
+        await AssertFieldsAsync(await JsonAsync(chicago, HttpMethod.Post, Book(patient), token,
+                new { clinician = clinician.Id, day = springForward.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), time = "02:30", minutes = 20, reason = Reason }),
+            HttpStatusCode.BadRequest, ("time", "The clocks go forward that day, so that time doesn't exist. Enter another time."));
+        Assert.Single(await RowsAsync(apps, patient));
+    }
+
+    // Days too far from today to be a calendar's: the schedule shows the clinic's today, as for a day that isn't one, and
+    // a form says the page's words for a day out of range, in a clinic west of UTC too, before anything is saved.
+    [Fact]
+    public async Task Days_at_the_ends_of_the_calendar_are_refused_or_today_never_an_error()
+    {
+        using var chicago = ClinicTimeTests.Chicago(apps);
+        var (clinician, patient, session) = await ClinicianAsync(apps, "Dr. Desk Extremes");
+        Assert.Equal(HttpStatusCode.OK, (await BookAsync(session.Client, patient, clinician.Id, Day(53), "09:00", Reason)).StatusCode);
+        var id = await IdAsync(apps, patient);
+        var token = await apps.DesktopSignInAsync(chicago, clinician);
+        var today = ClinicTimeTests.ChicagoClock.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+        foreach (var day in new[] { "9999-12-31", "0001-01-01", "not-a-day" })
+        {
+            Assert.Equal(today, (await ReadAsync<ScheduleAnswer>(chicago, Schedule($"day={day}&clinician=not-a-guid"), token)).Day);
+        }
+
+        var version = (await ReadAsync<AppointmentAnswer>(chicago, Appointment(patient, id), token)).Appointment.Version;
+        foreach (var (day, problem) in new[] { ("9999-12-31", "Day must be within the next two years."), ("0001-01-01", "Day and time must be in the future.") })
+        {
+            await AssertFieldsAsync(await JsonAsync(chicago, HttpMethod.Post, Book(patient), token,
+                new { clinician = clinician.Id, day, time = "23:00", minutes = 20, reason = Reason }), HttpStatusCode.BadRequest, ("day", problem));
+            await AssertFieldsAsync(await JsonAsync(chicago, HttpMethod.Post, Appointment(patient, id) + "/reschedule", token,
+                new { version, day, time = "23:00", minutes = 20, reason = Reason }), HttpStatusCode.BadRequest, ("day", problem));
+        }
+
+        // The page, with the same rules.
+        using var page = await session.Client.GetAsync("/schedule?day=9999-12-31", Cancel);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Equal([$"{Day(53)} 09:00"], await RowsAsync(apps, patient, "to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')"));
+    }
+
+    // An appointment no longer booked takes no change, even with its current version: a 409, nothing saved, no second
+    // visit.
+    [Fact]
+    public async Task An_appointment_no_longer_booked_takes_no_change()
+    {
+        var (clinician, patient, session) = await ClinicianAsync(apps, "Dr. Desk Final");
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var ends = new[] { ("/cancel", "cancelled", "09:00"), ("/check-in", "fulfilled", "10:00"), ("/no-show", "noshow", "11:00") };
+        foreach (var (_, _, time) in ends)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await BookAsync(session.Client, patient, clinician.Id, Day(54), time, Reason)).StatusCode);
+        }
+
+        var ids = (await RowsAsync(apps, patient, "id::text")).Select(Guid.Parse).ToList();
+        for (var i = 0; i < ends.Length; i++)
+        {
+            await AnswerAsync<AppointmentSaved>(await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, ids[i]) + ends[i].Item1, token,
+                new { version = 1, cancelReason = "Synthetic: ended" }));
+        }
+
+        var updates = await apps.AuditEventsAsync(AuditActions.Update, actorId: clinician.Id);
+        foreach (var id in ids)
+        {
+            var version = (await ReadAsync<AppointmentAnswer>(apps.OnPrem, Appointment(patient, id), token)).Appointment.Version;
+            foreach (var change in new[] { "/check-in", "/no-show", "/reschedule", "/cancel" })
+            {
+                using var refused = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, id) + change, token,
+                    new { version, day = Day(55), time = "15:00", minutes = 20, reason = Reason, cancelReason = "Synthetic: again" });
+                await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "This appointment changed while the page was open.", ScheduleRefusalCodes.Changed);
+            }
+        }
+
+        Assert.Equal(["cancelled", "fulfilled", "noshow"], await RowsAsync(apps, patient));
+        Assert.Single(await apps.QueryAsync("SELECT id::text FROM ehr.encounters WHERE patient_id = @p", ("p", patient)));
+        Assert.Equal(updates, await apps.AuditEventsAsync(AuditActions.Update, actorId: clinician.Id));
+    }
+
+    // Booking with a colleague: the appointment is the colleague's, booked by the caller, as on the page.
+    [Fact]
+    public async Task A_clinician_books_with_a_colleague()
+    {
+        var (clinician, patient, _) = await ClinicianAsync(apps, "Dr. Desk Booker");
+        var colleague = await apps.CreateStaffAsync("Dr. Desk Bookee", StaffRoles.Clinician);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+
+        await AnswerAsync<AppointmentBooked>(await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(patient), token,
+            new { clinician = colleague.Id, day = Day(56), time = "09:00", minutes = 15, reason = Reason }));
+
+        Assert.Equal([$"{colleague.Id} {clinician.Id} 15"], await RowsAsync(apps, patient, "clinician_id || ' ' || booked_by_id || ' ' || minutes"));
+        var colleagueToken = await apps.DesktopSignInAsync(apps.OnPrem, colleague);
+        Assert.Single((await ReadAsync<ScheduleAnswer>(apps.OnPrem, Schedule($"day={Day(56)}"), colleagueToken)).Appointments);
+    }
+
+    // Off-site, the day's and an appointment's reads reach the clinic's audit log from the cloud, once each; a refused
+    // read records none.
+    [Fact]
+    public async Task Off_site_reads_are_recorded_once_from_the_cloud_and_a_refused_one_not_at_all()
+    {
+        var (clinician, patient, session) = await ClinicianAsync(apps, "Dr. Desk Cloud Audit");
+        Assert.Equal(HttpStatusCode.OK, (await BookAsync(session.Client, patient, clinician.Id, Day(57), "09:00", Reason)).StatusCode);
+        var id = await IdAsync(apps, patient);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var stranger = await apps.CreateStaffAsync("Dr. Desk Cloud Stranger", StaffRoles.Clinician);
+        var strangerToken = await apps.DesktopSignInAsync(apps.OnPrem, stranger);
+
+        await ReadAsync<ScheduleAnswer>(apps.Cloud, Schedule($"day={Day(57)}"), token);
+        await ReadAsync<AppointmentAnswer>(apps.Cloud, Appointment(patient, id), token);
+        using (var refused = await SendAsync(apps.Cloud, HttpMethod.Get, Appointment(patient, id), strangerToken))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        }
+
+        await apps.ShipCloudAuditAsync();
+
+        Assert.Equal(["patients appointments cloud", "patients schedule cloud"], await apps.QueryAsync(
+            "SELECT table_name || ' ' || part || ' ' || source FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) AND source = @cloud ORDER BY 1",
+            ("a", clinician.Id), ("p", patient), ("reads", AuditActions.Reads), ("cloud", AuditSources.Cloud)));
+        Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: stranger.Id));
     }
 
     // "action table part" for each event by the account about the patient since a moment, sorted.

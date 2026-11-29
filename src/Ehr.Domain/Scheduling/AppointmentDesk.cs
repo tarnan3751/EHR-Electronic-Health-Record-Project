@@ -44,11 +44,13 @@ public sealed class AppointmentDesk(PhiReader phi, Appointments appointments, Pa
     public const string Booked = "Appointment booked.";
 
     // A clinician's day: the clinician asked for when they are one that can be booked, the signed-in one (me) otherwise;
-    // the day asked for, as year-month-day on the clinic's calendar, today's when not given or not a day. Each patient
+    // the day asked for, as year-month-day on the clinic's calendar, today's when not given or not a day (one too far
+    // from today for a calendar's day to be worked out, such as 9999-12-31, is not one). Each patient
     // named is a recorded read (PhiReader.ScheduleAsync).
     public async Task<ScheduleDay> DayAsync(Guid me, Guid? clinician, string? day, CancellationToken cancellationToken)
     {
         var date = DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var asked)
+            && AppointmentForm.Plausible(asked)
             ? asked
             : clinic.Today;
         var clinicians = await appointments.CliniciansAsync(cancellationToken);

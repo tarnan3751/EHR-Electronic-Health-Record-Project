@@ -8,22 +8,27 @@
 import { byId, el } from '../dom.js';
 import { screens } from '../screens.js';
 import { ask, busy, cell, failureNotice, link, loading, table } from '../admin/common.js';
-import { openAppointment } from './appointment.js';
-import { statusTag } from './parts.js';
+import { forgetAppointment, openAppointment } from './appointment.js';
+import { forgetUnconfirmed, statusTag } from './parts.js';
 
 const section = byId('schedule');
 const place = byId('schedule-day');
 const form = byId('schedule-filters');
 const show = form.querySelector('button');
 
-// Back from an appointment, the day is asked again where it stands, so a change made there shows.
+// Back from an appointment, the day is asked again where it stands, so a change made there shows; the appointment
+// left is forgotten, so an answer still on its way for it is never drawn.
 const shown = screens(section, (name) => {
+  forgetAppointment();
   if (name === 'main') load();
 });
 
 // The day asked for: the clinician and the day, both the server's defaults (the signed-in clinician, the clinic's
-// today) until chosen.
+// today) until chosen. A choice (a day paged to, the form's) lasts until the view is left or chosen again, which opens
+// the clinic's today again, as the web's Schedule link does.
 let asked = { clinician: null, day: null };
+// The day openScheduleDay asks the view to open on, taken by open() in place of today.
+let pending = null;
 // Moves on with each load, so an answer overtaken by a later one isn't drawn.
 let loads = 0;
 // A notice to draw above the next day drawn, once (openScheduleDay).
@@ -91,7 +96,14 @@ function draw(day) {
 }
 
 // The day before or after: its button keeps the focus once the day is drawn again, as on the web page's link.
+// Moving to another day or clinician leaves any appointment still being opened: it is never shown over the day.
+function leaveAppointment() {
+  forgetAppointment();
+  shown.main();
+}
+
 function go(day, from) {
+  leaveAppointment();
   asked = { ...asked, day };
   const which = from.textContent;
   load(() => [...place.querySelectorAll('nav button')].find((button) => button.textContent === which)?.focus());
@@ -99,6 +111,7 @@ function go(day, from) {
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
+  leaveAppointment();
   asked = { clinician: form.elements.clinician.value || null, day: form.elements.day.value || null };
   load(() => place.querySelector('h2')?.focus());
 });
@@ -106,7 +119,11 @@ form.addEventListener('submit', (event) => {
 // Signed out, nothing of the day stays on the page.
 function clear() {
   loads++;
+  forgetAppointment();
+  forgetUnconfirmed();
+  shown.main();
   carried = null;
+  pending = null;
   asked = { clinician: null, day: null };
   place.replaceChildren();
   form.elements.clinician.replaceChildren();
@@ -117,21 +134,34 @@ function clear() {
 // The Schedule view on `day` for `clinician` (null for the server's defaults), chosen as in the app bar, with `notice`
 // above the day: how a booking whose outcome wasn't confirmed shows whether it was made.
 export function openScheduleDay(clinician, day, notice = null) {
-  asked = { clinician, day: day || null };
   carried = notice;
   const viewLink = document.querySelector('#views a[data-view="schedule"]');
-  if (viewLink?.getAttribute('aria-current') === 'page') load(() => place.querySelector('h2')?.focus());
-  else viewLink?.click();
+  if (viewLink?.getAttribute('aria-current') === 'page') {
+    leaveAppointment();
+    asked = { clinician, day: day || null };
+    load(() => place.querySelector('h2')?.focus());
+  } else {
+    pending = { clinician, day: day || null };
+    viewLink?.click();
+  }
 }
 
 export const scheduleView = {
   id: 'schedule',
   for: 'clinician',
-  // Shown, or chosen again in the app bar: the day as asked last, from the server, on the main screen.
+  // Shown, or chosen again in the app bar: the clinic's today for the signed-in clinician, from the server, on the main
+// screen (or the day openScheduleDay asked for).
   open() {
+    forgetAppointment();
     shown.main();
     section.querySelector('[data-screen="appointment"]').replaceChildren();
+    asked = pending ?? { clinician: null, day: null };
+    pending = null;
     load();
+  },
+  // Left for another view: whatever appointment was being opened is forgotten.
+  leave() {
+    forgetAppointment();
   },
   close: clear,
 };

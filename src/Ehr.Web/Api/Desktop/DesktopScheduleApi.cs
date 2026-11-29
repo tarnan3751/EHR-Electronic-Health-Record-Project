@@ -68,11 +68,12 @@ public static class DesktopScheduleApi
     }
 
     static Task<IResult> DayAsync(
-        Guid? clinician, string? day, EhrDbContext db, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic,
+        string? clinician, string? day, EhrDbContext db, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic,
         CancellationToken cancellationToken) =>
         DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
-            var shown = await desk.DayAsync(user.UserId!.Value, clinician, day, cancellationToken);
+            // A clinician that isn't an ID is none asked for, as the page binds it.
+            var shown = await desk.DayAsync(user.UserId!.Value, Guid.TryParse(clinician, out var asked) ? asked : null, day, cancellationToken);
             return copy => Results.Ok(new ScheduleAnswer(
                 Day(shown.Date), shown.Date.ToString("dddd, MMMM d, yyyy", CultureInfo.InvariantCulture), Day(shown.Date.AddDays(-1)), Day(shown.Date.AddDays(1)),
                 shown.Shown, [.. shown.Clinicians.Select(c => new ScheduleClinician(c.Id, c.Name))],
@@ -140,9 +141,11 @@ public static class DesktopScheduleApi
                 return Results.Json(new Refusal(AppointmentDesk.Changed, ScheduleRefusalCodes.Changed), statusCode: StatusCodes.Status409Conflict);
             }
 
-            // Read after the change, in its transaction: the copy is the one that holds it.
+            // Read after the change, in its transaction, as the page's redirect reads it. Saved, the change stands even if
+            // the chart closed to the caller meanwhile: then only the words.
             var now = await desk.OpenAsync(id, changing: false, patientId, cancellationToken);
-            return Results.Ok(new AppointmentSaved(AppointmentDesk.SavedWords[saved], Describe(now, await CopyAsync(db, site, cancellationToken), clinic, onPrem)));
+            return Results.Ok(new AppointmentSaved(
+                AppointmentDesk.SavedWords[saved], now.Access == AppointmentAccess.Open ? Describe(now, null, clinic, onPrem) : null));
         }, cancellationToken);
 
     static Task<IResult> BookingFormAsync(
@@ -183,7 +186,7 @@ public static class DesktopScheduleApi
                     : Refused(AppointmentAccess.PanelOnly, onPrem, AppointmentDesk.BookingNeedsThePanel);
         }, cancellationToken);
 
-    static AppointmentAnswer Describe(AppointmentOpening opening, CopyOf copy, ClinicTime clinic, OnPremStatus onPrem)
+    static AppointmentAnswer Describe(AppointmentOpening opening, CopyOf? copy, ClinicTime clinic, OnPremStatus onPrem)
     {
         var (appointment, patient) = (opening.Detail!.Appointment, opening.Detail.Patient);
         var booked = appointment.Status == AppointmentStatus.Booked;
@@ -226,10 +229,4 @@ public static class DesktopScheduleApi
         AppointmentAccess.PanelOnly => Results.Json(new Refusal(panelOnly, ScheduleRefusalCodes.PanelOnly, copy), statusCode: StatusCodes.Status403Forbidden),
         _ => DesktopPatientsApi.NotOpen(onPrem, copy),
     };
-
-    // Which copy answers a write's re-read, the clinic's server's: its snapshot's watermark and WAL position, taken in
-    // the write's transaction, after the change (ChangeLog.WatermarkAsync, DesktopApi.PositionAfterReadsAsync).
-    static async Task<CopyOf> CopyAsync(EhrDbContext db, AuditSource site, CancellationToken cancellationToken) =>
-        new(site.Name, (await ChangeLog.WatermarkAsync(db, cancellationToken)).ToString(CultureInfo.InvariantCulture),
-            await DesktopApi.PositionAfterReadsAsync(db, site, null, cancellationToken));
 }
