@@ -133,7 +133,9 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var adminItems = await DesktopHttp.ReadAsync<AdminInbox>(apps.OnPrem, DesktopAdminApi.Path + "/inbox", token);
 
         Assert.Equal([mine], clinicianItems.Items.Select(i => i.Id));
-        Assert.Equal([review], adminItems.Items.Select(i => i.Id));
+        // Besides its own, an administrator created after another test's emergency access gets that access at once
+        // (72-emergency-access-review.sql): an item with the access behind it, never a clinician's item.
+        Assert.Equal([review], adminItems.Items.Where(i => i.EmergencyAccessId is null).Select(i => i.Id));
         var page = await (await SignInAsync(apps.OnPrem, dual)).Client.GetStringAsync("/inbox", Cancel);
         Assert.Contains("Synthetic: a clinician&#x27;s item", page);
         Assert.Contains("Synthetic: an administrator&#x27;s item", page);

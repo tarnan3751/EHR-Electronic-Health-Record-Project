@@ -176,9 +176,56 @@ $$;
 REVOKE ALL ON FUNCTION ehr.emergency_access_for_review(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ehr.emergency_access_for_review(uuid) TO ehr_app, ehr_read;
 
+-- An account that becomes a reviewer after an access, by the rule of ehr.emergency_access_reviewers (an administrator
+-- whose account isn't disabled), gets that access at once: when it is created so, given the Admin role, or enabled
+-- again, each emergency access not yet reviewed, but its own, goes to its inbox, unless it has an item for it already,
+-- so a change that leaves it a reviewer adds nothing. The same as the sweep below, for this one account. Runs as its
+-- owner (SECURITY DEFINER), to read the accesses and reviews and write the inbox through the owner's policies
+-- (30-rls.sql); staff_users has none. Its search_path is pinned, and nobody may call it: only the trigger runs it.
+-- It takes the sweep's lock on the reviews' table, for the sweep's reason: a review added meanwhile would otherwise
+-- leave an item no review could close. It waits only for a review being added, which is one request, and while it holds
+-- the lock it waits for nothing (it reads, and adds inbox items), so it can be in no circle of waits; an admin's open SQL
+-- session could hold a review longer, so the wait is bounded at 5 seconds, with lock_timeout set for that step and put
+-- back after. It never stops an account from being created or changed: if the lock isn't got, or the items can't be
+-- written, the failure is swallowed with a warning in the server's log, and the sweep makes up the miss at the
+-- migration job's next run.
+CREATE OR REPLACE FUNCTION ehr.deliver_emergency_access_reviews_to_new_reviewer() RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    previous text := current_setting('lock_timeout');
+BEGIN
+    PERFORM set_config('lock_timeout', '5s', true);
+    BEGIN
+        LOCK TABLE ehr.emergency_access_reviews IN SHARE MODE;
+        INSERT INTO ehr.inbox_items (id, recipient_id, kind, patient_id, source_table, source_id, summary, created_at)
+        SELECT uuidv7(), NEW.id, 'emergency-access-review', b.patient_id, 'break_glass_accesses', b.id,
+               'A clinician used emergency access to a chart', clock_timestamp()
+        FROM ehr.break_glass_accesses b
+        WHERE b.clinician_id <> NEW.id
+          AND NOT EXISTS (SELECT 1 FROM ehr.emergency_access_reviews v WHERE v.id = b.id)
+          AND NOT EXISTS (
+              SELECT 1 FROM ehr.inbox_items i
+              WHERE i.recipient_id = NEW.id AND i.source_table = 'break_glass_accesses' AND i.source_id = b.id);
+    EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'Emergency accesses weren''t put in the inbox of new reviewer % (SQLSTATE %); the migration job''s next run will.', NEW.id, SQLSTATE;
+    END;
+    PERFORM set_config('lock_timeout', previous, true);
+    RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION ehr.deliver_emergency_access_reviews_to_new_reviewer() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER staff_users_emergency_access_review_items
+    AFTER INSERT OR UPDATE OF roles, lockout_end ON ehr.staff_users
+    FOR EACH ROW
+    WHEN (NEW.roles @> ARRAY['Admin'] AND (NEW.lockout_end IS NULL OR NEW.lockout_end < now() + interval '10 years'))
+    EXECUTE FUNCTION ehr.deliver_emergency_access_reviews_to_new_reviewer();
+
 -- The sweep, on every run of the migration job: each emergency access not yet reviewed goes to the inbox of every
 -- administrator who could review it and hasn't an item for it already. So the accesses from before this step are
--- reviewed too, an administrator added since an access gets it, and an access whose items failed above gets them. The
+-- reviewed too, and an access whose items failed above, or an administrator whose items failed above, gets them. The
 -- reviews' table is locked against a review being added meanwhile, which would otherwise leave an item no review could
 -- close; reviews wait the moment the sweep takes.
 BEGIN;

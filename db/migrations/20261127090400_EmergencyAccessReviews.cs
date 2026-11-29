@@ -65,7 +65,8 @@ namespace Ehr.Migrations
             // audit. The tables' owner reads the reviews through its own policy. Then everything of this step in
             // db/policies/72-emergency-access-review.sql that would outlive the table goes, as AmbientListening's Down
             // removes its own: the trigger on emergency accesses that delivers them to administrators' inboxes, whose
-            // items nothing could close once the reviews are gone, and the step's functions. The migration job creates
+            // items nothing could close once the reviews are gone, the one on staff accounts that gives a new
+            // administrator the earlier ones, and the step's functions. The migration job creates
             // them all again after Up. 70-inbox.sql's refusal to tick such an item off stays, since no item is made.
             migrationBuilder.Sql("""
                 DO $$
@@ -87,6 +88,8 @@ namespace Ehr.Migrations
                 DROP FUNCTION IF EXISTS ehr.guard_emergency_access_review();
                 DROP FUNCTION IF EXISTS ehr.reject_emergency_access_review_change();
                 DROP FUNCTION IF EXISTS ehr.close_emergency_access_review_items();
+                DROP TRIGGER IF EXISTS staff_users_emergency_access_review_items ON ehr.staff_users;
+                DROP FUNCTION IF EXISTS ehr.deliver_emergency_access_reviews_to_new_reviewer();
                 """);
 
             migrationBuilder.DropIndex(
