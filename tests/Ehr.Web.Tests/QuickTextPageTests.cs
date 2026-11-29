@@ -22,6 +22,34 @@ public class QuickTextPageTests(WebApps apps) : IClassFixture<WebApps>
         Assert.DoesNotContain("<script>alert(1)", html);
     }
 
+    // What the note editor asks for (note-editor.js), to turn a shortcut typed in a draft into its phrase.
+    [Fact]
+    public async Task The_list_as_JSON_gives_each_phrase_its_shortcut_and_text()
+    {
+        var shortcut = WebApps.NewShortcut();
+        await apps.InsertAsync(shortcut, "Return to clinic in 4 weeks.");
+
+        using var response = await (await OpenAsync(apps, apps.OnPrem)).Client.GetAsync($"{QuickTexts}?handler=List", Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        using var listed = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+        var phrase = Assert.Single(listed.RootElement.EnumerateArray(), p => p.GetProperty("shortcut").GetString() == shortcut);
+        Assert.Equal("Return to clinic in 4 weeks.", phrase.GetProperty("body").GetString());
+        Assert.Equal(2, phrase.EnumerateObject().Count());
+    }
+
+    [Fact]
+    public async Task The_list_as_JSON_sends_an_anonymous_request_to_sign_in()
+    {
+        using var client = CreateClient(apps.OnPrem);
+
+        using var response = await client.GetAsync($"{QuickTexts}?handler=List", Cancel);
+
+        Assert.StartsWith("/sign-in", PathOf(response), StringComparison.Ordinal);
+        Assert.NotEqual("application/json", response.Content.Headers.ContentType?.MediaType);
+    }
+
     [Fact]
     public async Task Adding_saves_the_phrase_in_lowercase_and_returns_its_row()
     {

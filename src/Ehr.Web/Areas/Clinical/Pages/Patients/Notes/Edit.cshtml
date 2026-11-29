@@ -66,7 +66,9 @@ else
         <p id="note-definition-@item.ToLowerInvariant()" class="sc-field__hint">@NoteSections.Definitions[item]</p>
         <p id="note-prompt-@item.ToLowerInvariant()" class="sc-field__hint" data-note-prompt="@item.ToLowerInvariant()" hidden="@(chosen is null)">@(chosen is null ? "" : $"{chosen.Title}: {NoteSections.Prompt(chosen, item)}")</p>
     </text>;
-    <form method="post" asp-page-handler="Save" class="sc-form sc-form--wide sc-editor" data-note-editor>
+    @* Quick text: note-editor.js fetches the phrases from here once, and turns a shortcut typed in a section into its
+       phrase. Without JavaScript, or if they can't be fetched, a shortcut stays as typed. *@
+    <form method="post" asp-page-handler="Save" class="sc-form sc-form--wide sc-editor" data-note-editor data-quick-texts="@Url.Page("/QuickTexts/Index", "List")">
         <input type="hidden" asp-for="Version" />
         <div class="sc-field">
             <label asp-for="NoteTemplateCode" class="sc-field__label">Visit type</label>
