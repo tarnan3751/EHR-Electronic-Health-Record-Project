@@ -22,6 +22,7 @@ mod asking;
 mod capture;
 mod chart_access;
 mod key;
+mod orders;
 mod patients;
 mod rules;
 mod store;
@@ -1326,6 +1327,17 @@ fn main() {
             chart_access::chart_give_access,
             chart_access::chart_remove_access,
             chart_access::chart_enrollment_code,
+            orders::orders_list,
+            orders::orders_discontinued,
+            orders::orders_form,
+            orders::orders_catalog,
+            orders::orders_sign,
+            orders::orders_discontinue,
+            orders::orders_results,
+            orders::orders_file_results,
+            orders::orders_acknowledge,
+            orders::orders_refill,
+            orders::orders_decline,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");

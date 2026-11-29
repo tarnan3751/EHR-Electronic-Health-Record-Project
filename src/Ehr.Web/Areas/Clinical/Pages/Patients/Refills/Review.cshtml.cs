@@ -72,11 +72,8 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, RefillRe
                 return Page();
             case RefillDeclined.NotAllowed:
                 return RedirectToPage("/Patients/Chart", new { id = patientId });
-            case RefillDeclined.TooLong:
-                Error = $"Message to the patient must be {RefillRequests.MaxDeclineLength:N0} characters or fewer.";
-                break;
-            default:
-                Error = "Message to the patient is required.";
+            case var problem:
+                Error = RefillRequests.DeclineProblem(problem) ?? RefillRequests.DeclineProblem(RefillDeclined.NoMessage);
                 break;
         }
 
