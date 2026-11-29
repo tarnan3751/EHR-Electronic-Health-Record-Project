@@ -149,52 +149,6 @@ public class DesktopNoteReviewApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
-    // A visit listened to from the desktop, at the clinic: the Listen page's routes for the desktop (its token), consent
-    // to review; the editor offers it there. Through the cloud app, refused before anything reaches the service.
-    [Fact]
-    public async Task A_visit_is_listened_to_from_the_desktop_at_the_clinic_only()
-    {
-        apps.Dictation.Reset();
-        var clinician = await apps.ClinicianAsync();
-        var patient = await apps.InsertPatientAsync("Synthetic", "Listendesk");
-        await apps.AssignAsync(clinician, patient);
-        var token = await apps.DesktopTokenAsync();
-        var draft = await AnswerAsync<DraftStarted>(await PostAsync($"/api/desktop/patients/{patient}/notes/drafts", token, null));
-        var editor = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.OnPrem, $"/api/desktop/patients/{patient}/notes/drafts/{draft.Id}/edit", token);
-        Assert.True(editor.CanListen);
-        Assert.False((await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.Cloud, $"/api/desktop/patients/{patient}/notes/drafts/{draft.Id}/edit", token)).CanListen);
-        const string At = "/api/desktop/offline-dictation/ambient";
-        var review = Guid.NewGuid();
-        var consent = new { reviewId = review, patientId = patient, draftId = draft.Id, version = draft.Version, speakers = 2, givenBy = "patient", agreed = true };
-
-        using (var away = await SendAsync(apps.Cloud, HttpMethod.Post, $"{At}/start?patient={patient}", token, consent))
-        {
-            Assert.Equal(HttpStatusCode.NotFound, away.StatusCode);
-            Assert.Contains("Listening works only on the clinic's network.", await away.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
-        }
-
-        var bound = await ReadJsonAsync(await PostAsync($"{At}/start?patient={patient}", token, consent), HttpStatusCode.Created);
-        var session = bound.GetProperty("sessionId").GetString()!;
-        using (var chunk = new HttpRequestMessage(HttpMethod.Post, $"{At}/{session}/audio?patient={patient}&seq=0") { Content = new ByteArrayContent([1, 2, 3]) })
-        {
-            chunk.Content.Headers.ContentType = new("audio/webm");
-            chunk.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var taken = await CreateClient(apps.OnPrem).SendAsync(chunk, Cancel);
-            Assert.Equal(HttpStatusCode.OK, taken.StatusCode);
-        }
-
-        var stopped = await ReadJsonAsync(await PostAsync($"{At}/{session}/stop?patient={patient}", token, null), HttpStatusCode.OK);
-        Assert.Equal("awaiting_speakers", stopped.GetProperty("sorting").GetString());
-        await ReadJsonAsync(await PostAsync($"{At}/{session}/speakers?patient={patient}", token,
-            new { speakers = new Dictionary<string, string> { ["1"] = "clinician", ["2"] = "patient" } }), HttpStatusCode.OK);
-        var drafted = await ReadJsonAsync(await PostAsync($"{At}/{session}/result?patient={patient}", token, null), HttpStatusCode.OK);
-        Assert.Equal("done", drafted.GetProperty("sorting").GetString());
-        await ReadJsonAsync(await PostAsync($"/api/desktop/offline-dictation/review/{review}/stage?patient={patient}", token, new { version = draft.Version }), HttpStatusCode.OK);
-
-        var shown = await DesktopPatientsApiTests.ReadAsync<ReviewAnswer>(apps.OnPrem, Review(patient, draft.Id, review), token);
-        Assert.Equal(("pending", true), (shown.State, shown.Ambient));
-    }
-
     static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response, HttpStatusCode status)
     {
         using (response)

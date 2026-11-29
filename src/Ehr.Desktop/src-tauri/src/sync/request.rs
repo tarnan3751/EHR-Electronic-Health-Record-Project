@@ -177,19 +177,6 @@ impl Sync {
         .await
     }
 
-    /// A DELETE, a write: as `post`, it happens at most once. Answered 204, its value is read from an empty body as
-    /// `null`, so `T` is one that takes it (`()`, `Option<…>`, `serde_json::Value`).
-    pub async fn delete<T: DeserializeOwned>(
-        &self,
-        doing: &str,
-        path: &str,
-    ) -> Result<Answered<T>, Failure> {
-        self.request(doing, Sent::Once, |server| {
-            self.http.delete(format!("{server}{path}"))
-        })
-        .await
-    }
-
     /// A POST that only reads, and so is safe to send twice: passed over to the next server after a 5xx or a lost
     /// answer, as `get` is. It exists because the server makes some reads POSTs so that the cloud app forwards them to
     /// the clinic's server, where the chart reads are audited: the offline-panel download is one. Never for a write:
@@ -369,9 +356,7 @@ impl Sync {
             Err(_) if sent == Sent::Once => return Err(Failure::Unknown(unconfirmed(doing))),
             Err(_) => return Err(not_understood()),
         };
-        // An empty answer (a 204) reads as `null`.
-        let body: &[u8] = if body.is_empty() { b"null" } else { &body };
-        serde_json::from_slice(body).map_err(|_| not_understood())
+        serde_json::from_slice(&body).map_err(|_| not_understood())
     }
 }
 

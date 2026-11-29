@@ -26,7 +26,7 @@ const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5]
 
 // The editor for `draftId`, in the notes screens' navigator. `openSign()` opens the sign screen once "Sign note…" finds
 // nothing in the way; `openDiscard()` the screen that discards it; `sectionsOf` draws a draft as saved (notes.js).
-export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, openListen, sectionsOf }) {
+export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, sectionsOf }) {
   return async (holder, extra) => {
     await flushing.get(draftId);
     if (!nav.isOpen()) return;
@@ -62,11 +62,11 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     } else if (draft.origin === 'body') {
       holder.append(notice('Check before signing.', 'All the text from the desktop app is in Subjective. Sort it into the four sections.', 'warning'));
     }
-    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview, openListen, sectionsOf }));
+    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf }));
   };
 }
 
-function editorForm(nav, draft, { openSign, openDiscard, openReview, openListen, sectionsOf }) {
+function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf }) {
   const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
   const errors = el('div', { className: 'sc-notice sc-notice--danger', hidden: true, tabIndex: -1 });
   errors.setAttribute('role', 'alert');
@@ -114,7 +114,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, openListen,
     if (pending) await pending;
     if (revision !== savedRevision) await save(false);
     return revision === savedRevision ? version : null;
-  }, closedNow: () => closed, openReview, openListen: draft.canListen ? openListen : null }));
+  }, closedNow: () => closed, openReview }));
 
   // As the web editor: each change saved 750 ms after typing stops, one save at a time, each with the version the one
   // before had acknowledged; a refusal for the version (or a draft gone) stops saving until the clinician acts; a save
@@ -397,7 +397,7 @@ function vitalsHelper(nav, draft, objective) {
 // it, and stages the result; and the review opens. Left before it is sent, the recording goes, unsent.
 const DICTATION_SECONDS = 180;
 
-function dictation(nav, draft, { saveFirst, closedNow, openReview, openListen }) {
+function dictation(nav, draft, { saveFirst, closedNow, openReview }) {
   const control = el('button', { type: 'button', className: 'sc-btn', textContent: 'Dictate into this draft' });
   const status = el('p', { className: 'sc-status' });
   status.setAttribute('role', 'status');
@@ -476,24 +476,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, openListen })
     control.disabled = false;
     status.textContent = 'Dictating. Stops at 3 minutes.';
   });
-  // "Listen to the visit into this draft", at the clinic, when listening is switched on (listen.js): what is typed saved
-  // first, as for dictating.
-  const listen = [];
-  if (openListen) {
-    const listenButton = el('button', { type: 'button', className: 'sc-btn', textContent: 'Listen to the visit into this draft' });
-    listenButton.addEventListener('click', async () => {
-      listenButton.disabled = true;
-      const version = await saveFirst();
-      listenButton.disabled = false;
-      if (version == null) {
-        place.replaceChildren(announced(notice('Not started.', 'Save the draft first.', 'danger'), 'danger'));
-        return;
-      }
-      openListen(version);
-    });
-    listen.push(listenButton);
-  }
-  return el('div', {}, el('div', { className: 'sc-actions' }, control, ...listen), status, place);
+  return el('div', {}, el('div', { className: 'sc-actions' }, control), status, place);
 }
 
 // `then()` once the window is unlocked, unless `gone()` says the editor has closed meanwhile.

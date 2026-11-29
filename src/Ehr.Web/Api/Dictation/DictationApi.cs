@@ -154,17 +154,9 @@ public static partial class DictationApi
         // A dictation into a note's draft, as the web's Dictate page starts, stages and discards one (DictationReviewApi.cs),
         // for the desktop's notes screens: the same handlers, with the desktop's token. Only where the dictation service
         // is (the clinic's server); the cloud app forwards these posts there, as it forwards the web's.
-        var services = ((IEndpointRouteBuilder)desktop).ServiceProvider;
-        if (services.GetService<IServiceProviderIsService>()?.IsService(typeof(DictationSidecar)) == true)
+        if (((IEndpointRouteBuilder)desktop).ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(DictationSidecar)) == true)
         {
             MapNoteReview(sessions);
-            // Listening to a visit, as the Listen page does it (AmbientApi.cs), when the clinic has it switched on: at the
-            // clinic only. The cloud app forwards these posts here like any other, so each is refused here unless it came
-            // from the clinic's network, before anything reaches the service.
-            if (services.GetService<Ehr.Web.Ambient.AmbientListening>()?.Enabled == true)
-            {
-                MapAmbient(sessions.MapGroup("").AddEndpointFilter(AtTheClinicOnlyAsync));
-            }
         }
     }
 
@@ -194,12 +186,6 @@ public static partial class DictationApi
 
         return await next(context);
     }
-
-    // Listening from the desktop: only a request made on the clinic's network, never one the cloud app forwarded.
-    static async ValueTask<object?> AtTheClinicOnlyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
-        Ehr.Web.Forwarding.ClinicNetwork.AtTheClinic(context.HttpContext.Request, context.HttpContext.RequestServices.GetRequiredService<Ehr.Domain.Notes.NoteWriteAuthority>())
-            ? await next(context)
-            : Refuse(StatusCodes.Status404NotFound, "not_at_the_clinic", "Listening works only on the clinic's network.");
 
     // The sign-in still holds: the account isn't disabled or locked out, and its security stamp hasn't changed.
     static async ValueTask<object?> RequireCurrentAccountAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
