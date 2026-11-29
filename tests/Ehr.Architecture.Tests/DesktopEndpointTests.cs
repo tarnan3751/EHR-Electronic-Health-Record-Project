@@ -85,7 +85,7 @@ public class DesktopEndpointTests
         {
             "/api/desktop/patients/{id:guid}/chart", "/api/desktop/patients/{id:guid}/emergency-access", "/api/desktop/patients/{id:guid}/assign",
             "/api/desktop/patients/{id:guid}/unassign", "/api/desktop/offline-panel", "/api/desktop/drafts/pull", "/api/sync/quick-texts/", "/api/desktop/admin/staff",
-            "/api/desktop/schedule", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}", "/api/desktop/patients/{patientId:guid}/appointments",
+            "/api/desktop/schedule/", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}", "/api/desktop/patients/{patientId:guid}/appointments/",
             "/api/desktop/patients/{patientId:guid}/appointments/new", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/check-in",
             "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/no-show", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/reschedule",
             "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/cancel",
