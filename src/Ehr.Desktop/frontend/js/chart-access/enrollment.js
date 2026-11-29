@@ -4,11 +4,16 @@
 
 import { announced, ask, busy, failureNotice } from '../admin/common.js';
 import { button, el } from '../dom.js';
-import { draw, head } from './common.js';
+import { draw, head, muted } from './common.js';
 
 const TITLE = 'Portal enrollment code';
 
 export function openEnrollment(patient, screen) {
+  // As the server's rule: only for a patient on the clinician's panel, never under emergency access alone.
+  if (!patient.onPanel) {
+    draw(screen, [...head(screen, TITLE), muted('To issue an enrollment code, add this patient to My patients.')]);
+    return;
+  }
   const place = el('div');
   const issue = button('Issue an enrollment code', () => busy(issue, () => issueCode(patient, screen, place, issue)), 'sc-btn sc-btn--primary');
   draw(screen, [...head(screen, TITLE), place, el('div', { className: 'sc-actions' }, issue)]);

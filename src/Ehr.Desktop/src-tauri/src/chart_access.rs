@@ -38,7 +38,7 @@ pub struct PatientForms {
     pub upcoming: Vec<Upcoming>,
     pub questionnaires: Vec<Questionnaire>,
     pub forms: Vec<Form>,
-    pub trends: Vec<ScoreTrend>,
+    pub trends: Vec<FormTrend>,
     pub clinic_time_zone: String,
 }
 
@@ -89,20 +89,40 @@ pub struct FormResponse {
     pub answered_by: String,
 }
 
+/// "Scores over time" as the forms page draws it (_Trend.cshtml): every coordinate worked out by the server.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct ScoreTrend {
+pub struct FormTrend {
     pub code: String,
     pub title: String,
-    pub follow_up_at: Option<i64>,
-    pub points: Vec<ScorePoint>,
+    pub width: i64,
+    pub height: i64,
+    pub band: Option<TrendBand>,
+    pub line: String,
+    pub points: Vec<TrendMark>,
+    pub summary: String,
+    pub note: Option<String>,
+    pub clock_name: String,
+    pub rows: Vec<TrendRow>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-pub struct ScorePoint {
-    pub at: String,
-    pub score: f64,
-    pub flag: Option<String>,
+pub struct TrendBand {
+    pub y: String,
+    pub height: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct TrendMark {
+    pub x: String,
+    pub y: String,
+    pub outside: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct TrendRow {
+    pub taken: String,
+    pub value: String,
 }
 
 /// "Ask for form", as the forms page's form sends it.
@@ -429,7 +449,10 @@ mod tests {
                 "response": { "id": OTHER, "score": 21, "max": 27, "band": "Severe", "followUp": true, "needsReview": [9],
                     "answeredAt": "2026-11-29T10:00:00+00:00", "answeredBy": "the patient" } }],
             "trends": [{ "code": "44249-1", "title": "Patient Health Questionnaire-9 (PHQ-9): total score",
-                "followUpAt": 10, "points": [{ "at": "2026-11-29T10:00:00+00:00", "score": 21.0, "flag": "Needs follow-up" }] }],
+                "width": 320, "height": 120, "band": { "y": "12", "height": "40.5" }, "line": "10,90 310,20",
+                "points": [{ "x": "10", "y": "90", "outside": false }, { "x": "310", "y": "20", "outside": true }],
+                "summary": "Patient Health Questionnaire-9 (PHQ-9): total score, 2 values.", "note": "Values at or above the shaded band need follow-up and are diamonds.",
+                "clockName": "UTC", "rows": [{ "taken": "Nov 29, 2026 10:00", "value": "21, needs follow-up" }] }],
             "clinicTimeZone": "UTC", "copy": { "site": "on_prem", "watermark": "1" } })
     }
 
@@ -475,10 +498,8 @@ mod tests {
         let listed = forms(&sync, patient(), false).await.unwrap();
         assert_eq!(listed.ask, "yes");
         assert_eq!(listed.forms[0].response.as_ref().unwrap().needs_review, [9]);
-        assert_eq!(
-            listed.trends[0].points[0].flag.as_deref(),
-            Some("Needs follow-up")
-        );
+        assert!(listed.trends[0].points[1].outside);
+        assert_eq!(listed.trends[0].rows[0].value, "21, needs follow-up");
         forms(&sync, patient(), true).await.unwrap();
         assert_eq!(
             ask_form(&sync, patient(), Some(other()), "44249-1")

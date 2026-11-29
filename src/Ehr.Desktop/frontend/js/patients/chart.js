@@ -250,7 +250,8 @@ export async function refreshChart() {
 }
 
 byId('patient-refresh').addEventListener('click', refreshChart);
-setChartHost({ patient: () => open, refresh: refreshChart });
+// The patient as the actions see them: off the panel while the chart is open only under emergency access.
+setChartHost({ patient: () => open && { ...open, onPanel: onPanel && !emergency }, refresh: refreshChart });
 
 // The banner: from the chart kept, or, before one is, from the list's row.
 function drawBanner(chart) {
