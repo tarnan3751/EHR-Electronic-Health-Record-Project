@@ -1227,7 +1227,7 @@ fn save(app: &App, edit: Option<(Uuid, i64)>, shortcut: &str, body: &str) -> Res
             .iter()
             .any(|phrase| phrase.shortcut == normalized && Some(phrase.id) != id)
     {
-        problems.insert("shortcut", "This shortcut is already in use.");
+        problems.insert("shortcut", "Shortcut is already in use.");
     }
     if !problems.is_empty() {
         return Ok(Save::Problems { problems });

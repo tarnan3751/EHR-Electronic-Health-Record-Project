@@ -18,7 +18,7 @@ namespace Ehr.Web.Tests.TestCases.UC1;
 //   1. Sign a complete blood count and file hemoglobin 9.1.
 //   2. Sign another and file hemoglobin 13.5 and platelets 250.
 // Expected result: Step 1: the results page has no "Trends". Step 2: "Trends" has one chart, for hemoglobin, saying
-//   "2 values", "Latest 13.5 g/dL, up from 9.1" and "Reference range 12 to 17.5", with one value marked outside the
+//   "2 values", "Latest 13.5 g/dL. First 9.1 g/dL" and "Reference range 12 to 17.5", with one value marked outside the
 //   range and both in its table; platelets, with one value, has none.
 // Creator: Tahseen Arnan
 public class TC_UC1_21_ResultTrends(WebApps apps) : IClassFixture<WebApps>
@@ -38,7 +38,7 @@ public class TC_UC1_21_ResultTrends(WebApps apps) : IClassFixture<WebApps>
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, "<figure class=\"sc-trend\""));
         Assert.Contains($"data-trend=\"{Hemoglobin}\"", page);
         Assert.Contains("2 values", Words(page));
-        Assert.Contains("Latest 13.5 g/dL, up from 9.1. Reference range 12 to 17.5.", Words(page));
+        Assert.Contains("Latest 13.5 g/dL. First 9.1 g/dL. Reference range 12 to 17.5.", Words(page));
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, "sc-trend__point--outside"));
         Assert.Matches("(?s)<td class=\"sc-table__mono\">13.5</td>.*?<td class=\"sc-table__mono\">9.1, outside the range</td>", page);
     }

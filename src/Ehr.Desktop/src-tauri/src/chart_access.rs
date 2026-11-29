@@ -645,7 +645,7 @@ mod tests {
                 (
                     400,
                     json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "email": ["Enter the person's email address."], "days": ["Choose how long the access lasts."] } })
+                        "errors": { "email": ["Email is required."], "days": ["Choose how long the access lasts."] } })
                     .to_string(),
                 )
             } else if request.0.ends_with("/forms") && request.0.starts_with("POST") {
@@ -671,17 +671,13 @@ mod tests {
                 .await
                 .unwrap_err(),
             Failed::Refused {
-                words: "Choose how long the access lasts. Enter the person's email address."
-                    .to_owned(),
+                words: "Choose how long the access lasts. Email is required.".to_owned(),
                 fields: BTreeMap::from([
                     (
                         "days".to_owned(),
                         vec!["Choose how long the access lasts.".to_owned()]
                     ),
-                    (
-                        "email".to_owned(),
-                        vec!["Enter the person's email address.".to_owned()]
-                    ),
+                    ("email".to_owned(), vec!["Email is required.".to_owned()]),
                 ]),
             }
         );

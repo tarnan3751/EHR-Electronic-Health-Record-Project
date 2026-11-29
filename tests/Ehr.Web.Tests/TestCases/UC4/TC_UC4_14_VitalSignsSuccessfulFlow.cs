@@ -27,7 +27,7 @@ namespace Ehr.Web.Tests.TestCases.UC4;
 //   flowsheet lists blood pressure 148/92 "High" (one reading, step 9c), heart rate 72, weight 81, height 180 and body
 //   mass index 25 "High", each with the clinic's own name and unit; no trend yet; the write is in the audit log under the
 //   clinician. Step 3: the flowsheet has two columns, newest first; "Trends" has a chart for systolic, diastolic and
-//   heart rate and none for weight, each an SVG with a sentence saying what it shows ("down from 148") and a table of
+//   heart rate and none for weight, each an SVG with a sentence saying what it shows ("First 148 mmHg.") and a table of
 //   its values; the systolic chart marks one value outside the range. The chart then shows the latest visit, first in its
 //   visits table, with 126/80 mmHg and 68/min, and lists the newest value of each sign, the blood pressure as "126/80
 //   mmHg", "High" for its diastolic, with a mark and the words "down from 148/92" (steps 9b and 9c); the desktop
@@ -69,7 +69,7 @@ public class TC_UC4_14_VitalSignsSuccessfulFlow(WebApps apps) : IClassFixture<We
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(page, "<figure class=\"sc-trend\"").Count);
         Assert.Contains($"data-trend=\"{Systolic}\"", page);
         Assert.DoesNotContain($"data-trend=\"{Weight}\"", page);
-        Assert.Contains("Latest 126 mmHg, down from 148. Reference range 90 to 129.", Words(page));
+        Assert.Contains("Latest 126 mmHg. First 148 mmHg. Reference range 90 to 129.", Words(page));
         Assert.Matches($"(?s)data-trend=\"{Systolic}\".*?<svg [^>]*role=\"img\".*?<rect class=\"sc-trend__range\".*?<polyline class=\"sc-trend__line\".*?</svg>", page);
         var systolic = page[page.IndexOf($"data-trend=\"{Systolic}\"", StringComparison.Ordinal)..page.IndexOf($"data-trend=\"{Diastolic}\"", StringComparison.Ordinal)];
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(systolic, "sc-trend__point--outside"));
