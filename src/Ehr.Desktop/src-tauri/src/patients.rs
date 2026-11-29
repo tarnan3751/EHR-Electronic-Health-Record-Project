@@ -29,8 +29,11 @@ use crate::api::CopyOf;
 use crate::asking::{self, Failed, Role};
 use crate::rules;
 use crate::store::{self, Store};
-use crate::sync::Sync;
 use crate::sync::request::{Answered, Failure, NO_BODY};
+use crate::sync::{self, Sync};
+
+/// Said of a chart whose answer can't be shown, beside the page's state.
+const TRY_REFRESH: &str = "Select Refresh to try again.";
 
 const PANEL: &str = "/api/desktop/patients/panel";
 const SEARCH: &str = "/api/desktop/patients/search";
@@ -185,8 +188,8 @@ pub fn panel(sync: &Sync, store: &Store) -> Result<PanelView, String> {
         let notice = match &state {
             Some(state) => notice(
                 "info",
-                "",
-                "Saved list from {at}. Checking…",
+                "Checking…",
+                "Showing the list as of {at}.",
                 Some(state.fetched_at),
             ),
             None => notice("info", "Checking…", "", None),
@@ -230,15 +233,13 @@ pub async fn refresh_panel(sync: &Sync, store: &Mutex<Store>) -> Result<Refresh,
                 Ok(Refresh {
                     notice: Some(match failure {
                         Failure::Unreachable(_) => match at {
-                            Some(at) => {
-                                notice("warning", "Offline.", "Saved list from {at}.", Some(at))
-                            }
-                            None => notice(
+                            Some(at) => notice(
                                 "warning",
-                                "Not on this computer.",
-                                "Connect to list your patients.",
-                                None,
+                                "Offline.",
+                                "Showing the list as of {at}.",
+                                Some(at),
                             ),
+                            None => notice("warning", "Offline.", "No saved list.", None),
                         },
                         Failure::Stopped(words) => return Err(words),
                         failure => notice("danger", "", &String::from(failure), None),
@@ -293,14 +294,13 @@ pub async fn refresh_panel(sync: &Sync, store: &Mutex<Store>) -> Result<Refresh,
     })
 }
 
-/// Said when a copy that lags answered, and what is kept is newer.
+/// Said when a copy that lags answered, and what is kept is newer: `what` is "list" or "chart".
 fn kept_newer(what: &str, at: Option<i64>) -> Notice {
-    notice(
-        "info",
-        &format!("Saved {what} is newer."),
-        &format!("The server that answered has an older copy. Showing the {what} saved {{at}}."),
-        at,
-    )
+    let text = match at {
+        Some(_) => format!("Showing the {what} as of {{at}}."),
+        None => format!("Showing the {what} already downloaded."),
+    };
+    notice("info", "Not refreshed.", &text, at)
 }
 
 /// A search's results, or why there are none.
@@ -428,7 +428,7 @@ pub async fn search(
                     Some(notice(
                         "info",
                         "Offline.",
-                        "Showing your saved patients only.",
+                        "Searching My patients only.",
                         None,
                     )),
                 ))
@@ -519,7 +519,7 @@ pub struct Shown {
     pub visits_empty: Option<String>,
     pub notes: Vec<NoteView>,
     pub notes_empty: Option<String>,
-    /// "N sensitive items are not shown here.", when the server left some out.
+    /// "N items are not shown.", when the server left some out.
     pub sensitive: Option<String>,
 }
 
@@ -611,7 +611,7 @@ pub fn chart(sync: &Sync, store: &Store, patient: Uuid) -> Result<ChartView, Str
             .or(store.clinic_zone(owner)?);
         Ok(match kept {
             Some(kept) => ChartView {
-                notice: saved_copy(kept.fetched_at, "Checking…"),
+                notice: as_of(kept.fetched_at, "info", "Checking…"),
                 chart: Some(shown(&kept.chart, listed)),
                 zone,
             },
@@ -624,13 +624,14 @@ pub fn chart(sync: &Sync, store: &Store, patient: Uuid) -> Result<ChartView, Str
     })
 }
 
-/// "Saved copy from {at}." and what follows; a copy downloaded before its time was kept says only that it's saved.
-fn saved_copy(at: Option<i64>, then: &str) -> Notice {
+/// `state`, then which chart is shown: "Showing the chart as of {at}.", or for a chart downloaded before its time was
+/// kept, "Showing an older chart.".
+fn as_of(at: Option<i64>, tone: &'static str, state: &str) -> Notice {
     let text = match at {
-        Some(_) => format!("Saved copy from {{at}}. {then}"),
-        None => format!("Saved copy. {then}"),
+        Some(_) => "Showing the chart as of {at}.",
+        None => "Showing an older chart.",
     };
-    notice("info", "", text.trim_end(), at)
+    notice(tone, state, text, at)
 }
 
 fn shown(chart: &Chart, listed: Option<&PanelPatient>) -> Shown {
@@ -740,9 +741,7 @@ fn shown(chart: &Chart, listed: Option<&PanelPatient>) -> Shown {
         vitals_empty: match &chart.latest_vitals {
             Some(vitals) if vitals.is_empty() => Some("No vital signs.".to_owned()),
             Some(_) => None,
-            None => {
-                Some("Not in this saved copy. Connect to see the latest vital signs.".to_owned())
-            }
+            None => Some("Not downloaded. Select Refresh to see vital signs.".to_owned()),
         },
         visits: chart
             .visits
@@ -765,9 +764,9 @@ fn shown(chart: &Chart, listed: Option<&PanelPatient>) -> Shown {
             .then(|| "No signed notes.".to_owned()),
         sensitive: (sensitive > 0).then(|| {
             if sensitive == 1 {
-                "1 sensitive item is not shown here.".to_owned()
+                "1 item is not shown.".to_owned()
             } else {
-                format!("{sensitive} sensitive items are not shown here.")
+                format!("{sensitive} items are not shown.")
             }
         }),
     }
@@ -816,7 +815,7 @@ fn note(note: &charts::SignedNote) -> NoteView {
             .collect(),
         sensitive_addenda: (hidden > 0).then(|| {
             format!(
-                "{hidden} sensitive {} not shown here.",
+                "{hidden} {} not shown.",
                 if hidden == 1 {
                     "addendum is"
                 } else {
@@ -857,18 +856,10 @@ pub async fn refresh_chart(
                     .and_then(|kept| kept.chart.clinic_time_zone.clone());
                 let at = kept.as_ref().and_then(|kept| kept.fetched_at);
                 let notice = match failure {
-                    Failure::Unreachable(_) if kept.is_some() => {
-                        let mut offline = saved_copy(at, "");
-                        offline.tone = "warning";
-                        offline.state = "Offline.".to_owned();
-                        offline
+                    Failure::Unreachable(_) if kept.is_some() => as_of(at, "warning", "Offline."),
+                    Failure::Unreachable(_) => {
+                        notice("warning", "Offline.", "This chart isn't downloaded.", None)
                     }
-                    Failure::Unreachable(_) => notice(
-                        "warning",
-                        "Not on this computer.",
-                        "Connect to open this chart.",
-                        None,
-                    ),
                     Failure::Refused {
                         status: 403,
                         problem,
@@ -916,15 +907,14 @@ pub async fn refresh_chart(
     let ChartAnswer { chart, copy } = answered.value;
     sync.with_clinician(Some(&answered.token), |owner| {
         if chart.id != patient {
-            return Err(
-                "Couldn't open this chart. The server's answer wasn't understood.".to_owned(),
-            );
+            sync::detail("open this chart", "the answer was for another patient");
+            return Err(TRY_REFRESH.to_owned());
         }
         let kept = db.stored_chart(owner, patient)?;
         let zone = chart.clinic_time_zone.clone();
         if !replaces(kept.as_ref().map(|kept| kept.position.as_deref()), &copy) {
             return Ok(Refresh {
-                notice: Some(kept_newer("copy", kept.and_then(|kept| kept.fetched_at))),
+                notice: Some(kept_newer("chart", kept.and_then(|kept| kept.fetched_at))),
                 zone,
                 changed: false,
                 open_in_browser: false,
@@ -1213,8 +1203,9 @@ pub async fn emergency_chart(
     } = answered.value;
     let listed = as_listed(&chart, family_name, given_name);
     if chart.id != patient {
+        sync::detail("break the glass", "the answer was for another patient");
         return Err(Failed::Problem {
-            words: "Couldn't open this chart. The server's answer wasn't understood.".to_owned(),
+            words: TRY_REFRESH.to_owned(),
         });
     }
     let mut emergency = emergency(sync);
@@ -1237,8 +1228,12 @@ pub async fn emergency_chart(
     };
     let Some(until_millis) = utc_millis(&until) else {
         emergency.wanted = None;
+        sync::detail(
+            "break the glass",
+            &format!("the access's end wasn't understood ({until})"),
+        );
         return Err(Failed::Problem {
-            words: "Couldn't open this chart. The server's answer wasn't understood.".to_owned(),
+            words: TRY_REFRESH.to_owned(),
         });
     };
     if until_millis <= charts::now_millis() {
@@ -1294,9 +1289,9 @@ pub async fn change_panel(
         if let Err(words) = sync.with_clinician(None, |owner| {
             db.remove_chart(owner, patient).map_err(Into::into)
         }) {
-            changed.kept_copy_problem = Some(format!(
-                "The saved copy of this chart couldn't be removed from this computer ({words}). It goes when the chart is next refreshed."
-            ));
+            sync::detail(doing, &format!("the chart wasn't removed here ({words})"));
+            changed.kept_copy_problem =
+                Some("Not removed from this computer. Select Refresh.".to_owned());
         }
     }
     Ok(changed)
@@ -1461,7 +1456,10 @@ mod tests {
         assert!(refreshed.changed);
         assert_eq!(refreshed.notice.unwrap().state, "Up to date.");
         let shown = after.chart.unwrap();
-        assert_eq!(after.notice.text, "Saved copy from {at}. Checking…");
+        assert_eq!(
+            (after.notice.state.as_str(), after.notice.text.as_str()),
+            ("Checking…", "Showing the chart as of {at}.")
+        );
         assert_eq!(after.zone.as_deref(), Some("America/Chicago"));
         assert_eq!(
             shown.name, "Avery Synthetic",
@@ -1493,10 +1491,7 @@ mod tests {
             shown.notes[0].addenda[0].label,
             "Addendum by Dr. Colleague, not the note's author"
         );
-        assert_eq!(
-            shown.sensitive.as_deref(),
-            Some("2 sensitive items are not shown here.")
-        );
+        assert_eq!(shown.sensitive.as_deref(), Some("2 items are not shown."));
         let kept = store::lock(&store)
             .stored_chart(owner(), patient_id())
             .unwrap()
@@ -1524,7 +1519,7 @@ mod tests {
         let notice = refreshed.notice.unwrap();
         assert_eq!(
             (notice.state.as_str(), notice.text.as_str()),
-            ("Offline.", "Saved copy from {at}.")
+            ("Offline.", "Showing the chart as of {at}.")
         );
         assert!(notice.at.is_some());
         assert!(!refreshed.changed);
@@ -1548,8 +1543,8 @@ mod tests {
             refreshed.notice,
             Some(notice(
                 "warning",
-                "Not on this computer.",
-                "Connect to open this chart.",
+                "Offline.",
+                "This chart isn't downloaded.",
                 None
             ))
         );
@@ -1587,7 +1582,7 @@ mod tests {
             assert!(!refreshed.changed, "{behind}");
             assert_eq!(
                 refreshed.notice.unwrap().state,
-                "Saved copy is newer.",
+                "Not refreshed.",
                 "{behind}"
             );
             assert_eq!(kept_allergy(&store).as_deref(), Some("Penicillin"));
@@ -1684,7 +1679,11 @@ mod tests {
 
         let older_server = open_from(&store, chart_answer(PATIENT, "Latex", "cloud", "999")).await;
         assert!(!older_server.changed);
-        assert_eq!(older_server.notice.unwrap().state, "Saved copy is newer.");
+        let older_server = older_server.notice.unwrap();
+        assert_eq!(
+            (older_server.state.as_str(), older_server.text.as_str()),
+            ("Not refreshed.", "Showing the chart as of {at}.")
+        );
         assert_eq!(kept_allergy(&store).as_deref(), Some("Penicillin"));
 
         let clinic = open_from(&store, chart_answer(PATIENT, "Latex", "onprem", "1")).await;
@@ -1773,7 +1772,7 @@ mod tests {
         assert_eq!(kept.watermark.as_deref(), Some("7"));
     }
 
-    const NOT_ON_PANEL: &str = "Not one of your patients. Open their chart in the web app, where emergency access can be started.";
+    const NOT_ON_PANEL: &str = "Not one of your patients.";
 
     /// A downloaded chart, kept at `position` as the clinic's server named it, with an unsent draft.
     fn downloaded_with_a_draft(position: Option<&str>) -> StdMutex<Store> {
@@ -1801,7 +1800,7 @@ mod tests {
 
     /// A chart downloaded with "Download my charts" holds no vital signs, and says so; once the patients API has
     /// answered for it ("Up to date."), the chart shows that answer's: "No vital signs." for a patient with none (the
-    /// server sends an empty list), the list for one with some. Never "Not in this saved copy" after an answer.
+    /// server sends an empty list), the list for one with some. Never "Not downloaded" after an answer.
     #[tokio::test]
     async fn a_downloaded_chart_shows_the_vital_signs_of_the_answer_that_replaced_it() {
         for (vitals, words) in [
@@ -1825,7 +1824,7 @@ mod tests {
             let saved = chart(&client, &store::lock(&store), patient_id()).unwrap();
             assert_eq!(
                 saved.chart.unwrap().vitals_empty.as_deref(),
-                Some("Not in this saved copy. Connect to see the latest vital signs.")
+                Some("Not downloaded. Select Refresh to see vital signs.")
             );
 
             let mut answered = chart_json(PATIENT, "Penicillin");
@@ -2026,7 +2025,7 @@ mod tests {
             Some(notice(
                 "info",
                 "Offline.",
-                "Showing your saved patients only.",
+                "Searching My patients only.",
                 None
             ))
         );
@@ -2413,7 +2412,11 @@ mod tests {
         let never = refresh_panel(&signed_in(&[&nothing_there()]), &store)
             .await
             .unwrap();
-        assert_eq!(never.notice.unwrap().state, "Not on this computer.");
+        let never = never.notice.unwrap();
+        assert_eq!(
+            (never.state.as_str(), never.text.as_str()),
+            ("Offline.", "No saved list.")
+        );
 
         let clinic = FakeServer::start(|_| {
             (
@@ -2438,7 +2441,11 @@ mod tests {
                 .await
                 .unwrap();
             assert!(!kept.changed, "{lagging}");
-            assert_eq!(kept.notice.unwrap().state, "Saved list is newer.");
+            let kept = kept.notice.unwrap();
+            assert_eq!(
+                (kept.state.as_str(), kept.text.as_str()),
+                ("Not refreshed.", "Showing the list as of {at}.")
+            );
             assert_eq!(store::lock(&store).panel_list(owner()).unwrap().0.len(), 1);
         }
         let caught_up = FakeServer::start(|_| {
@@ -2469,7 +2476,7 @@ mod tests {
         let notice = offline.notice.unwrap();
         assert_eq!(
             (notice.state.as_str(), notice.text.as_str()),
-            ("Offline.", "Saved list from {at}.")
+            ("Offline.", "Showing the list as of {at}.")
         );
     }
 
@@ -2486,7 +2493,7 @@ mod tests {
         let shown = shown(&old, None);
         assert_eq!(
             shown.vitals_empty.as_deref(),
-            Some("Not in this saved copy. Connect to see the latest vital signs.")
+            Some("Not downloaded. Select Refresh to see vital signs.")
         );
         assert_eq!(
             shown.no_chips.unwrap().main,
@@ -2873,11 +2880,9 @@ mod tests {
             .await
             .unwrap();
         assert!(!removed.on_panel);
-        assert!(
-            removed
-                .kept_copy_problem
-                .unwrap()
-                .starts_with("The saved copy of this chart couldn't be removed")
+        assert_eq!(
+            removed.kept_copy_problem.as_deref(),
+            Some("Not removed from this computer. Select Refresh.")
         );
     }
 

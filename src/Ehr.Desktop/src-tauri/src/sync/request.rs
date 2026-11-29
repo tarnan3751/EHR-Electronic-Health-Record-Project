@@ -32,20 +32,21 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{Ending, Sync, couldnt_connect, ending, ending_words, reason, refusal};
+use super::{Ending, Sync, TRY_AGAIN, detail, ending, ending_words, offline, reason, refusal};
 use crate::api::{CopyOf, Refusal, ValidationProblem};
 
 /// How a request a person asked for didn't happen, and what the caller may assume of it.
 #[derive(Debug, PartialEq)]
 pub enum Failure {
     /// No server could be reached, or for a read every one that answered answered 5xx: nothing happened on any server.
-    /// The caller shows its stored copy, or says it needs a server; trying again later is safe. The words say which
-    /// servers couldn't be reached and why, or what the first that answered 5xx answered.
+    /// The caller shows its stored copy, or says it needs a server; trying again later is safe. The words are
+    /// "Offline.", or "Try again." when every one that answered answered 5xx; which servers, and why, go to the detail
+    /// line (sync::detail).
     Unreachable(String),
     /// A write was sent, and the server didn't confirm it: a 5xx, a hang-up, or no answer in time. It may or may not
     /// have been applied, so the caller must not send it again unprompted; the person checks first. The words are the
-    /// server's when its 5xx gave any (the cloud app's "Not saved. The clinic's server can't be reached."), or say to
-    /// check.
+    /// server's when its 5xx gave any (the cloud app's "Not saved. The clinic's server can't be reached."), or else
+    /// "Check whether the change was saved before trying again.".
     Unknown(String),
     /// The server refused this request for a reason of its own (400, 403, 404, 409 or 422), and did nothing: `problem` is the
     /// words to show, a `Refusal`'s, or a ValidationProblem's field messages together, or else the status; `fields` is
@@ -133,8 +134,8 @@ enum Sent {
 
 impl Sync {
     /// GETs `path_and_query` from the server that answers, passing over one that can't be reached or answers 5xx.
-    /// `doing` says what for, in the words of a failure: "download charts" makes "Couldn't download charts. …" and
-    /// "Sign in again to download charts.". For a request a person asked for, never from the background round; the
+    /// `doing` says what for: "download charts" makes "Sign in again to download charts." and leads the detail line
+    /// of a failure (sync::detail), whose words on screen don't name the action. For a request a person asked for, never from the background round; the
     /// command checks the lock first.
     pub async fn get<T: DeserializeOwned>(
         &self,
@@ -225,7 +226,10 @@ impl Sync {
                 Ok(response) => response,
                 // A write sent, or perhaps sent: the connection was made, and the answer lost.
                 Err(error) if sent == Sent::Once && !error.is_connect() => {
-                    return Err(Failure::Unknown(unconfirmed(doing)));
+                    return Err(Failure::Unknown(unconfirmed(
+                        doing,
+                        &format!("{server} sent no answer ({})", reason(&error)),
+                    )));
                 }
                 Err(error) => {
                     unreachable.push(format!("{server} ({})", reason(&error)));
@@ -236,13 +240,14 @@ impl Sync {
             if status.is_server_error() {
                 if sent == Sent::Once {
                     let words = server_words(response).await;
-                    return Err(Failure::Unknown(
-                        words.unwrap_or_else(|| unconfirmed(doing)),
-                    ));
+                    return Err(Failure::Unknown(words.unwrap_or_else(|| {
+                        unconfirmed(doing, &format!("{server} answered {status}"))
+                    })));
                 }
-                cant_answer.get_or_insert_with(|| {
-                    format!("Couldn't {doing}. The server answered {status}.")
-                });
+                if cant_answer.is_none() {
+                    detail(doing, &format!("{server} answered {status}"));
+                    cant_answer = Some(TRY_AGAIN.to_owned());
+                }
                 continue;
             }
             self.answered_by(&server);
@@ -256,7 +261,7 @@ impl Sync {
             });
         }
         Err(Failure::Unreachable(
-            cant_answer.unwrap_or_else(|| couldnt_connect(&unreachable)),
+            cant_answer.unwrap_or_else(|| offline(doing, &unreachable)),
         ))
     }
 
@@ -342,22 +347,25 @@ impl Sync {
             return Err(refused(doing, status, response).await);
         }
         if !status.is_success() {
-            return Err(Failure::Problem(format!(
-                "Couldn't {doing}. The server answered {status}."
-            )));
+            detail(doing, &format!("the server answered {status}"));
+            return Err(Failure::Problem(TRY_AGAIN.to_owned()));
         }
-        let not_understood = || {
-            Failure::Problem(format!(
-                "Couldn't {doing}. The server's answer wasn't understood."
-            ))
+        let not_understood = |why: String| {
+            detail(doing, &format!("the answer wasn't understood ({why})"));
+            Failure::Problem(TRY_AGAIN.to_owned())
         };
         let body = match response.bytes().await {
             Ok(body) => body,
             // A write's answer lost on its way: whether it was applied isn't known.
-            Err(_) if sent == Sent::Once => return Err(Failure::Unknown(unconfirmed(doing))),
-            Err(_) => return Err(not_understood()),
+            Err(error) if sent == Sent::Once => {
+                return Err(Failure::Unknown(unconfirmed(
+                    doing,
+                    &format!("the answer was lost ({})", reason(&error)),
+                )));
+            }
+            Err(error) => return Err(not_understood(reason(&error))),
         };
-        serde_json::from_slice(&body).map_err(|_| not_understood())
+        serde_json::from_slice(&body).map_err(|error| not_understood(error.to_string()))
     }
 }
 
@@ -370,12 +378,14 @@ fn post<B: Serialize>(sync: &Sync, server: &str, path: &str, body: Option<&B>) -
     }
 }
 
-/// What a write that was sent and not confirmed says, without the server's own words.
-fn unconfirmed(doing: &str) -> String {
-    format!(
-        "Couldn't {doing}: the server didn't confirm it. Check whether it was saved before trying again."
-    )
+/// What a write that was sent and not confirmed says, without the server's own words; `why` goes to the detail line.
+fn unconfirmed(doing: &str, why: &str) -> String {
+    detail(doing, &format!("not confirmed: {why}"));
+    UNCONFIRMED.to_owned()
 }
+
+/// Said of a write that was sent and not confirmed.
+pub(crate) const UNCONFIRMED: &str = "Check whether the change was saved before trying again.";
 
 /// A 5xx's own words, when it gave a `Refusal`: the cloud app's "Not saved. The clinic's server can't be reached."
 /// With no `problem`, the dictation API's own `{"error", "message"}` (its 503 "Dictation isn't available right now.").
@@ -430,10 +440,11 @@ async fn refused(doing: &str, status: StatusCode, response: Response) -> Failure
         // The dictation API's refusals: `{"error", "message"}`, and its reviews' `{"errors": ["…"]}`.
         (words, BTreeMap::new())
     } else {
-        (
-            format!("Couldn't {doing}. The server answered {status}."),
-            BTreeMap::new(),
-        )
+        detail(
+            doing,
+            &format!("the server answered {status} without words"),
+        );
+        (TRY_AGAIN.to_owned(), BTreeMap::new())
     };
     Failure::Refused {
         status: status.as_u16(),
@@ -559,10 +570,8 @@ mod tests {
                     .await
             }
         };
-        let unconfirmed = Failure::Unknown(
-            "Couldn't save the review: the server didn't confirm it. Check whether it was saved before trying again."
-                .to_owned(),
-        );
+        let unconfirmed =
+            Failure::Unknown("Check whether the change was saved before trying again.".to_owned());
 
         let cant = FakeServer::start(|_| (503, "{}".to_owned()));
         assert_eq!(
@@ -636,14 +645,10 @@ mod tests {
         let Err(Failure::Unreachable(words)) = write(&[&address]).await else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
     }
 
-    /// With no server reached, the words list each and why; with every one that answered answering 5xx, they say what
-    /// the first answered.
+    /// With no server reached, the words are "Offline."; with every one that answered answering 5xx, "Try again.".
     #[tokio::test]
     async fn with_no_server_that_can_answer_the_request_is_unreachable() {
         let address = nothing_there();
@@ -653,10 +658,7 @@ mod tests {
         else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let cant = FakeServer::start(|_| (503, "{}".to_owned()));
         assert_eq!(
@@ -664,9 +666,7 @@ mod tests {
                 .get::<Value>("check", "/api/check")
                 .await
                 .unwrap_err(),
-            Failure::Unreachable(
-                "Couldn't check. The server answered 503 Service Unavailable.".to_owned()
-            )
+            Failure::Unreachable("Try again.".to_owned())
         );
     }
 
@@ -731,7 +731,7 @@ mod tests {
         );
         assert_eq!(
             String::from(post("/conflict").await.unwrap_err()),
-            "Couldn't save. The server answered 409 Conflict."
+            "Try again."
         );
         assert_eq!(
             post("/unprocessable").await.unwrap_err(),
@@ -745,9 +745,7 @@ mod tests {
         );
         assert_eq!(
             post("/busy").await.unwrap_err(),
-            Failure::Problem(
-                "Couldn't save. The server answered 429 Too Many Requests.".to_owned()
-            )
+            Failure::Problem("Try again.".to_owned())
         );
         assert!(next.requests().is_empty(), "a refusal stands");
     }
@@ -830,7 +828,7 @@ mod tests {
                 426,
                 None,
                 offline_session(),
-                "Update needed. The server syncs only with a newer SwiftChart.".to_owned(),
+                "Update needed. Install a newer SwiftChart.".to_owned(),
             ),
         ] {
             let server = FakeServer::start(move |_| (status, "{}".to_owned()));
