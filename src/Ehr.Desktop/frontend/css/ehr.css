@@ -1967,20 +1967,23 @@
         overflow-wrap: anywhere;
     }
 
-    /* Table container: a border round the table, a header that stays in view, and room to scroll when narrow. */
+    /* Table container: a border round the table, and a table wider than its container (a staff list's actions, the
+       audit log, in a window of any width) scrolls sideways inside it: the page never does, and no column is cut off
+       out of reach. */
     .sc-table-wrap {
         /* Positioned, so text hidden for screen readers inside a cell (which is placed absolutely) stays inside the
            container and can't widen the page. */
         position: relative;
         border: 1px solid var(--line);
         border-radius: var(--radius-md);
-        overflow: clip;
+        overflow-x: auto;
+        overflow-y: hidden;
         margin: 0 0 var(--space-4);
         background: var(--surface-raised);
     }
 
     /* A table that grows sideways, a column for each set of readings: it scrolls inside its container at any width,
-       and the page never does. */
+       as every table now does; the class stays for the pages that name it. */
     .sc-table-wrap--wide {
         overflow-x: auto;
     }
@@ -1989,7 +1992,8 @@
         white-space: nowrap;
     }
 
-    /* Only the columns' headers stay in view: a row's header, on its row's ground, scrolls with its row. */
+    /* Only the columns' headers are sticky: a row's header, on its row's ground, scrolls with its row. They stick within
+       the table's container, which scrolls sideways (.sc-table-wrap), so they no longer follow the page down. */
     .sc-table thead th {
         position: sticky;
         top: 0;
@@ -2108,10 +2112,6 @@
     }
 
     @media (max-width: 48rem) {
-        .sc-table-wrap {
-            overflow-x: auto;
-        }
-
         .sc-table th {
             position: static;
         }
