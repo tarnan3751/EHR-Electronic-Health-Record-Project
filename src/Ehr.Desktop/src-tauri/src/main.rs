@@ -780,12 +780,17 @@ async fn remember_sign_in(app: &App, email: &str, password: String) -> Result<()
     })
 }
 
+/// The sign-out's request, after dropping a chart held under emergency access at once (patients.rs).
+async fn sign_out_in(app: &App) -> Result<(), String> {
+    patients::forget_held();
+    app.sync()?.sign_out().await
+}
+
 /// Signs out, and starts a round so the status says so. The local copy stays, to read; the lock's record goes, and
 /// there's nothing left to lock. The lock offers it too, to someone else at the computer.
 #[tauri::command]
 async fn sign_out(app: State<'_, App>, handle: AppHandle) -> Result<(), String> {
-    patients::forget_held();
-    let signed_out = app.sync()?.sign_out().await;
+    let signed_out = sign_out_in(&app).await;
     // A server that says the sign-in was revoked: everything here is deleted instead (step 20's final review).
     app.take_ending(&handle);
     if app.deleted().is_some() {
@@ -1778,11 +1783,8 @@ mod tests {
                     lock_now_in(&app);
                 }
                 _ => {
-                    // As sign_out does here, and a sign-out the server made: the lock is signed out, and the lock
-                    // loop's check drops the chart (the command also drops it at once).
-                    app.sync().unwrap().forget_kept().unwrap();
-                    app.lock().signed_out(Moment::now());
-                    drop_emergency_unless_open(&app);
+                    // The sign_out command's own request: it drops the chart before it asks the server.
+                    sign_out_in(&app).await.unwrap();
                 }
             }
             assert!(!patients::holds_a_chart(), "{how}: nothing held");

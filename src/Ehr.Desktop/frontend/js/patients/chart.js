@@ -3,7 +3,7 @@
 // what is kept, then asked of the server when the chart opens or Refresh is pressed, never from a redraw. The words are
 // the Rust side's (patients.rs); times are written here, on the clinic's clock.
 
-import { ask, failureNotice } from '../admin/common.js';
+import { ask, busy, failureNotice } from '../admin/common.js';
 import { button, byId, el } from '../dom.js';
 import { locked } from '../state.js';
 import { call, listen } from '../tauri.js';
@@ -30,6 +30,8 @@ let emergency = null;
 let emergencyEnds = null;
 // Moves on with each ask for a chart under emergency access, so Rust holds an answer only for the latest (patients.rs).
 let emergencyAsks = 0;
+// How many of the page's own asks for it are on their way: meanwhile, Rust holding nothing isn't the chart ending.
+let emergencyAsking = 0;
 // What #patient-chart shows in place of a chart, for the patient open: null (the chart), or "reason" (the Reason
 // screen), "closed" or "failed". A redraw never touches it; only what the person does changes it.
 let pane = null;
@@ -82,6 +84,8 @@ export async function openChart(patient) {
 export function closeChart() {
   open = null;
   request++;
+  // A pane says whose chart it was: it goes with it.
+  if (pane) byId('patient-chart').replaceChildren();
   pane = null;
   clearPanelProblem();
   leaveEmergency();
@@ -121,12 +125,26 @@ function endEmergency(why) {
   const patient = open;
   if (!emergency || !patient) return;
   leaveEmergency();
+  showClosed(patient, why);
+}
+
+// The "Closed" or "Access ended" pane, saying whose chart it was, with "Open again", disabled while it asks.
+function showClosed(patient, why) {
   const words = {
     ended: ['Access ended.', 'The emergency access to this chart has ended.'],
     locked: ['Closed.', 'A chart open under emergency access closes when the window locks.'],
   }[why] ?? ['Closed.', 'This chart is no longer open under emergency access.'];
-  const again = button('Open again', () => openEmergency(patient), 'sc-btn sc-btn--compact');
-  showPane('closed', [withAttributes(paneNotice(words[0], words[1], 'info'), { role: 'status' }), el('div', { className: 'sc-actions' }, again)]);
+  const again = button('Open again', () => busy(again, () => openEmergency(patient)), 'sc-btn sc-btn--compact');
+  showPane('closed', [whose(patient), withAttributes(paneNotice(words[0], words[1], 'info'), { role: 'status' }), el('div', { className: 'sc-actions' }, again)]);
+}
+
+// Whose chart a pane is about, as the list's row or the refused chart's banner showed them: never anything of a chart.
+function whose(patient) {
+  const who = el('p', {}, el('strong', { textContent: patient.name }));
+  if (patient.mrn) who.append(` · MRN ${patient.mrn}`);
+  if (patient.born) who.append(` · Born ${patient.born}`);
+  who.dataset.whose = '';
+  return who;
 }
 
 const paneNotice = (state, text, tone) =>
@@ -144,7 +162,7 @@ function showReason(patient, above) {
   leaveEmergency();
   emptyChart();
   const place = el('div');
-  showPane('reason', [...(above ? [above] : []), place]);
+  showPane('reason', [whose(patient), ...(above ? [above] : []), place]);
   drawReason(place, patient, {
     started: () => (open === patient ? openEmergency(patient) : undefined),
     unknown: (why) => (open === patient ? openEmergency(patient, why) : undefined),
@@ -159,7 +177,16 @@ async function openEmergency(patient, above) {
   clearPanelProblem();
   const mine = ++request;
   const asked = ++emergencyAsks;
-  const answer = await ask('emergency_chart', { patient: patient.id, open: asked });
+  const refresh = byId('patient-refresh');
+  refresh.disabled = true;
+  emergencyAsking++;
+  let answer;
+  try {
+    answer = await ask('emergency_chart', { patient: patient.id, open: asked });
+  } finally {
+    emergencyAsking--;
+    refresh.disabled = false;
+  }
   if (mine !== request || open !== patient || asked !== emergencyAsks) return;
   const value = answer.value;
   if (value?.onPanel) {
@@ -192,7 +219,13 @@ async function openEmergency(patient, above) {
       'warning'), { role: 'alert' }));
     return;
   }
-  if (answer.failed.kind === 'stopped') return;
+  if (answer.failed.kind === 'stopped') {
+    // Locked, or closed, while it was on its way: nothing shown of it, and the way to open it again.
+    leaveEmergency();
+    emptyChart();
+    showClosed(patient, 'locked');
+    return;
+  }
   if (answer.failed.kind === 'refused') {
     // Not open to this clinician: the Reason page.
     showReason(patient, above);
@@ -218,6 +251,8 @@ export async function drawChart(fresh = false) {
     const held = await call('held_patient_chart', { patient: patient.id });
     if (open !== patient || !emergency || pane) return;
     if (!held?.chart) {
+      // The page's own ask is on its way: what is shown stays until its answer.
+      if (emergencyAsking > 0) return;
       endEmergency(locked ? 'locked' : 'gone');
       return;
     }
@@ -283,6 +318,11 @@ function panelChange(patient) {
       await refreshChart();
     }
     await refreshPanelList();
+    if (changed.keptCopyProblem && open === patient) {
+      clearPanelProblem();
+      panelProblem = withAttributes(paneNotice('Removed from my patients.', changed.keptCopyProblem, 'warning'), { role: 'alert' });
+      byId('patient-chart').before(panelProblem);
+    }
     if (open === patient) byId('patient-actions').querySelector('[data-panel-change]')?.focus();
   }, async (why, reread) => {
     // Kept until the person does something else.
@@ -346,6 +386,10 @@ export async function refreshChart() {
 listen('lock', ({ payload }) => {
   if (payload?.state === 'locked' || payload?.state === 'signedOut') endEmergency('locked');
 });
+// And at once when the page itself covers the window ("Lock now", lock.js), before Rust's event comes.
+new MutationObserver(() => {
+  if (document.body.classList.contains('desktop-locked')) endEmergency('locked');
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 byId('patient-refresh').addEventListener('click', refreshChart);
 // The patient as the actions see them: off the panel while the chart is open only under emergency access.

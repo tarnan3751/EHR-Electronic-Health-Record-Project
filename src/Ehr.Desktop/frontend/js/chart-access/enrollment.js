@@ -14,6 +14,10 @@ let shown = null;
 listen('lock', ({ payload }) => {
   if ((payload?.state === 'locked' || payload?.state === 'signedOut') && shown?.isOpen()) shown.close();
 });
+// And at once when the page itself covers the window ("Lock now", lock.js).
+new MutationObserver(() => {
+  if (document.body.classList.contains('desktop-locked') && shown?.isOpen()) shown.close();
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 export function openEnrollment(patient, screen) {
   shown = screen;
