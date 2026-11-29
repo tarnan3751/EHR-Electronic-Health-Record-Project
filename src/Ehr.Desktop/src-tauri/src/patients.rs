@@ -26,10 +26,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::CopyOf;
+use crate::asking::{self, Failed, Role};
 use crate::rules;
 use crate::store::{self, Store};
 use crate::sync::Sync;
-use crate::sync::request::{Answered, Failure};
+use crate::sync::request::{Answered, Failure, NO_BODY};
 
 const PANEL: &str = "/api/desktop/patients/panel";
 const SEARCH: &str = "/api/desktop/patients/search";
@@ -942,6 +943,375 @@ pub async fn refresh_chart(
             open_in_browser: false,
         })
     })
+}
+
+// Emergency access ("Break the glass") and the panel's changes, from the chart (DesktopPatientsApi's emergency-access,
+// chart?emergencyAccess=true, assign and unassign routes). A chart open only under emergency access is shown and never
+// kept: it is held here, in memory, for the one open of the one chart the page asked for (`open`, the page's count of
+// its opens), and never reaches the store, nor the offline charts.
+// - It is asked of the server once per open (`emergency_chart`); an answer for an open since closed or replaced is not
+//   held. Nothing here asks again on its own.
+// - It is dropped when the chart closes (`forget_held`), at the lock and at a sign-out (main.rs's lock loop, lock_now,
+//   sign_out and every command refused under the lock), and once the access's end passes by this computer's clock
+//   (`held_chart`, `forget_held_unless`). An answer whose end has already passed by this clock is never held: the page
+//   says the clocks disagree, and asks nothing again until the person does.
+// - Only a patient refused as not open is asked for this way: a chart on the panel is never requested with
+//   emergencyAccess=true (the page asks plainly first).
+
+/// Starting emergency access: the reason, as the web's Reason page asks for it.
+#[derive(Serialize)]
+struct EmergencyReason<'a> {
+    reason: &'a str,
+}
+
+/// Emergency access started: until when (UTC, as the server wrote it), and the clinic's time zone to write it in.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EmergencyStarted {
+    pub until: String,
+    pub clinic_time_zone: String,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct EmergencyUntil {
+    pub until: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmergencyChartAnswer {
+    chart: Chart,
+    emergency_access: Option<EmergencyUntil>,
+}
+
+/// After "Add to my patients" or "Remove from my patients": whether the patient is on the panel now, and, off it, the
+/// emergency access still in force.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelChange {
+    pub on_panel: bool,
+    pub emergency_access: Option<EmergencyUntil>,
+    /// Set here, never by the server: the change was made, but the kept copy of the chart couldn't be removed from this
+    /// computer (it goes when the chart is next refused).
+    #[serde(default)]
+    pub kept_copy_problem: Option<String>,
+}
+
+/// A chart under emergency access as the chart screen shows it: the chart, until when the access lasts (and that
+/// moment in milliseconds since 1970, for the page's own timer), and the clinic's time zone. `on_panel`: the patient
+/// turned out to be on the panel, so the chart opens as a panel chart and nothing is held. `clock_disagrees`: the
+/// server says an access is in force whose end this computer's clock has passed: nothing is held or shown.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EmergencyChart {
+    pub chart: Option<Shown>,
+    pub until: Option<String>,
+    pub until_millis: Option<i64>,
+    pub zone: Option<String>,
+    pub on_panel: bool,
+    pub clock_disagrees: bool,
+}
+
+/// The one chart held: whose session asked, whose chart, and until when.
+struct Held {
+    token: String,
+    patient: Uuid,
+    chart: Chart,
+    until: String,
+    until_millis: i64,
+}
+
+/// What is held, and the one open an answer may still be held for.
+struct Emergency {
+    wanted: Option<(Uuid, u64)>,
+    held: Option<Held>,
+}
+
+static EMERGENCY: Mutex<Emergency> = Mutex::new(Emergency {
+    wanted: None,
+    held: None,
+});
+
+fn emergency() -> std::sync::MutexGuard<'static, Emergency> {
+    EMERGENCY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The tests that touch the one chart held take turns.
+#[cfg(test)]
+pub static EMERGENCY_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Drops the chart held, and any answer on its way: the chart closed, the window locked, or the clinician signed out.
+pub fn forget_held() {
+    let mut emergency = emergency();
+    emergency.wanted = None;
+    emergency.held = None;
+}
+
+/// Whether a chart is held, for the tests.
+#[cfg(test)]
+pub fn holds_a_chart() -> bool {
+    emergency().held.is_some()
+}
+
+/// Each second (main.rs's lock loop): drops everything unless the window is open to use, and the chart held once its
+/// access ended by this computer's clock.
+pub fn forget_held_unless(open: bool) {
+    if !open {
+        forget_held();
+        return;
+    }
+    let mut emergency = emergency();
+    if emergency
+        .held
+        .as_ref()
+        .is_some_and(|h| h.until_millis <= charts::now_millis())
+    {
+        emergency.held = None;
+    }
+}
+
+fn emergency_view(chart: &Chart, until: &str, until_millis: i64) -> EmergencyChart {
+    EmergencyChart {
+        chart: Some(shown(chart, None)),
+        until: Some(until.to_owned()),
+        until_millis: Some(until_millis),
+        zone: chart.clinic_time_zone.clone(),
+        on_panel: false,
+        clock_disagrees: false,
+    }
+}
+
+/// The chart held for `patient`, for a redraw: only for the session that asked, while its access lasts by this
+/// computer's clock; otherwise it is dropped, and the page empties the chart.
+pub fn held_chart(sync: &Sync, patient: Uuid) -> Option<EmergencyChart> {
+    let mut emergency = emergency();
+    let keep = emergency.held.as_ref().is_some_and(|h| {
+        h.patient == patient
+            && sync.still_signed_in_with(&h.token)
+            && h.until_millis > charts::now_millis()
+    });
+    if !keep {
+        emergency.held = None;
+        return None;
+    }
+    emergency
+        .held
+        .as_ref()
+        .map(|h| emergency_view(&h.chart, &h.until, h.until_millis))
+}
+
+const PATIENTS: &str = "/api/desktop/patients";
+
+/// "Break the glass": the Reason page's post. Its rules and words are the server's (a refusal by field, `reason`).
+pub async fn start_emergency_access(
+    sync: &Sync,
+    patient: Uuid,
+    reason: &str,
+) -> Result<EmergencyStarted, Failed> {
+    let path = format!("{PATIENTS}/{patient}/emergency-access");
+    asking::post(
+        sync,
+        Role::Clinician,
+        "break the glass",
+        &path,
+        Some(&EmergencyReason { reason }),
+    )
+    .await
+}
+
+/// Only a clinician's session is sent, as asking.rs's requests: signed out, the sign-in takes over.
+fn clinician(sync: &Sync) -> Result<(), Failed> {
+    if sync.account().is_none() {
+        return Err(Failed::Stopped {
+            words: "Sign in to open this chart.".to_owned(),
+        });
+    }
+    if !sync.is_clinician() {
+        return Err(Failed::Refused {
+            words: asking::NOT_CLINICIAN.to_owned(),
+            fields: Default::default(),
+        });
+    }
+    Ok(())
+}
+
+/// Asks the server for `patient`'s chart under emergency access, for the page's open `open`, and holds it in place of
+/// whatever was held: never the store. Held only while that open is still the one wanted, and only while its access
+/// lasts by this computer's clock. Refused (no access in force) as the chart is, with its words.
+pub async fn emergency_chart(
+    sync: &Sync,
+    patient: Uuid,
+    open: u64,
+) -> Result<EmergencyChart, Failed> {
+    clinician(sync)?;
+    {
+        // Asked again for the chart held (Refresh), the copy shown stays until this answer replaces it; any other
+        // chart's goes now.
+        let mut emergency = emergency();
+        emergency.wanted = Some((patient, open));
+        if emergency
+            .held
+            .as_ref()
+            .is_some_and(|h| h.patient != patient)
+        {
+            emergency.held = None;
+        }
+    }
+    let path = format!("{PATIENTS}/{patient}/chart?emergencyAccess=true");
+    let answered = match sync
+        .get::<EmergencyChartAnswer>("open this chart", &path)
+        .await
+    {
+        Ok(answered) => answered,
+        Err(failure) => {
+            // Refused: no access in force now, so nothing of it stays. No answer: the copy held stays, while its
+            // access lasts.
+            if matches!(failure, Failure::Refused { .. }) {
+                forget_held();
+            }
+            return Err(failure.into());
+        }
+    };
+    let closed = || Failed::Stopped {
+        words: "Closed.".to_owned(),
+    };
+    if !sync.still_signed_in_with(&answered.token) {
+        forget_held();
+        return Err(Failed::Stopped {
+            words: asking::SIGNED_OUT.to_owned(),
+        });
+    }
+    let EmergencyChartAnswer {
+        chart,
+        emergency_access,
+    } = answered.value;
+    if chart.id != patient {
+        return Err(Failed::Problem {
+            words: "Couldn't open this chart. The server's answer wasn't understood.".to_owned(),
+        });
+    }
+    let mut emergency = emergency();
+    if emergency.wanted != Some((patient, open)) {
+        // Closed, or another chart opened, while it was on its way: nothing is held.
+        return Err(closed());
+    }
+    let Some(EmergencyUntil { until }) = emergency_access else {
+        // On the panel after all: the chart is a panel chart, which refresh_chart keeps as any other.
+        emergency.wanted = None;
+        emergency.held = None;
+        return Ok(EmergencyChart {
+            chart: None,
+            until: None,
+            until_millis: None,
+            zone: chart.clinic_time_zone,
+            on_panel: true,
+            clock_disagrees: false,
+        });
+    };
+    let Some(until_millis) = utc_millis(&until) else {
+        emergency.wanted = None;
+        return Err(Failed::Problem {
+            words: "Couldn't open this chart. The server's answer wasn't understood.".to_owned(),
+        });
+    };
+    if until_millis <= charts::now_millis() {
+        // In force by the server's clock, over by this one's: never held, never shown.
+        emergency.wanted = None;
+        emergency.held = None;
+        return Ok(EmergencyChart {
+            chart: None,
+            until: Some(until),
+            until_millis: Some(until_millis),
+            zone: chart.clinic_time_zone,
+            on_panel: false,
+            clock_disagrees: true,
+        });
+    }
+    let view = emergency_view(&chart, &until, until_millis);
+    emergency.held = Some(Held {
+        token: answered.token,
+        patient,
+        chart,
+        until,
+        until_millis,
+    });
+    Ok(view)
+}
+
+/// "Add to my patients" (`add`) or "Remove from my patients". Once the clinic's server confirms it (writes are always
+/// its), whatever was held goes, and after a removal the kept copy of the chart goes too, its unsent drafts staying
+/// (charts::remove_chart): the chart is asked for again, as a panel chart or under the access still in force. A change
+/// that failed changes nothing here.
+pub async fn change_panel(
+    sync: &Sync,
+    store: &Mutex<Store>,
+    patient: Uuid,
+    add: bool,
+) -> Result<PanelChange, Failed> {
+    let (path, doing) = if add {
+        (format!("{PATIENTS}/{patient}/assign"), "add to my patients")
+    } else {
+        (
+            format!("{PATIENTS}/{patient}/unassign"),
+            "remove from my patients",
+        )
+    };
+    let mut changed =
+        asking::post::<(), PanelChange>(sync, Role::Clinician, doing, &path, NO_BODY).await?;
+    forget_held();
+    if !changed.on_panel {
+        // The server made the change: it stands whatever happens here, and a copy that couldn't be removed is said
+        // apart from it.
+        let db = store::lock(store);
+        if let Err(words) = sync.with_clinician(None, |owner| {
+            db.remove_chart(owner, patient).map_err(Into::into)
+        }) {
+            changed.kept_copy_problem = Some(format!(
+                "The saved copy of this chart couldn't be removed from this computer ({words}). It goes when the chart is next refreshed."
+            ));
+        }
+    }
+    Ok(changed)
+}
+
+/// Milliseconds since 1970 of a time as the server writes one ("2026-11-29T13:04:05.1234567+00:00", or with a "Z").
+fn utc_millis(text: &str) -> Option<i64> {
+    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if text.get(4..5)? != "-" || text.get(10..11)? != "T" || !(1..=12).contains(&month) {
+        return None;
+    }
+    let rest = text.get(19..)?;
+    let fraction_end = rest.find(['Z', '+', '-']).unwrap_or(rest.len());
+    let millis = match rest.get(..fraction_end)?.strip_prefix('.') {
+        Some(digits) => format!("{digits:0<3}").get(..3)?.parse::<i64>().ok()?,
+        None if fraction_end == 0 => 0,
+        None => return None,
+    };
+    let offset = match &rest[fraction_end..] {
+        "Z" | "" => 0,
+        zone => {
+            let sign = if zone.starts_with('-') { -1 } else { 1 };
+            let hours = zone.get(1..3)?.parse::<i64>().ok()?;
+            let minutes = zone.get(4..6)?.parse::<i64>().ok()?;
+            sign * (hours * 60 + minutes) * 60
+        }
+    };
+    // Days from 1970-01-01 to the date (the proleptic Gregorian calendar).
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
+    let of_era = y - era * 400;
+    let of_year = (153 * m + 2) / 5 + day - 1;
+    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    let days = era * 146_097 + of_cycle - 719_468;
+    Some(((days * 86_400 + hour * 3_600 + minute * 60 + second - offset) * 1_000) + millis)
 }
 
 #[cfg(test)]
@@ -2056,5 +2426,434 @@ mod tests {
         assert_eq!(plain_date("1980-05-02"), "May 2, 1980");
         assert_eq!(plain_date("2026-12-25"), "Dec 25, 2026");
         assert_eq!(plain_date("not a date"), "not a date");
+    }
+
+    /// Rows of every table the offline charts are kept in (charts.rs): none of a chart under emergency access.
+    fn kept_rows(store: &StdMutex<Store>) -> i64 {
+        store::lock(store)
+            .unlock(|db| {
+                db.query_row(
+                    "SELECT (SELECT count(*) FROM offline_charts) + (SELECT count(*) FROM panel_patients)
+                        + (SELECT count(*) FROM offline_chart_downloads) + (SELECT count(*) FROM panel_state)",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap()
+    }
+
+    const OTHER: &str = "018f0000-0000-7000-8000-000000000002";
+    const UNTIL: &str = "2099-11-29T13:04:05.1234567+00:00";
+
+    /// The chart answered under emergency access, until `until`.
+    fn emergency_answer(id: &str, until: &str) -> String {
+        json!({ "chart": chart_json(id, "Penicillin"), "copy": copy("onprem", "7", Some("0/16B3748")),
+            "emergencyAccess": { "until": until } })
+        .to_string()
+    }
+
+    /// The patients API as the emergency access screens use it: PATIENT has an access in force until UNTIL; OTHER is
+    /// on the panel.
+    fn emergency_api(request: &crate::test_support::Request) -> (u16, String) {
+        let path = request.0.split_once(' ').unwrap().1;
+        match path {
+            p if p.ends_with("/emergency-access") => (
+                200,
+                json!({ "until": UNTIL, "clinicTimeZone": "America/Chicago" }).to_string(),
+            ),
+            p if p.ends_with("/assign") => (200, json!({ "onPanel": true }).to_string()),
+            p if p.ends_with("/unassign") => (
+                200,
+                json!({ "onPanel": false, "emergencyAccess": { "until": UNTIL } }).to_string(),
+            ),
+            p if p.contains(OTHER) => (200, chart_answer(OTHER, "Penicillin", "onprem", "8")),
+            _ => (200, emergency_answer(PATIENT, UNTIL)),
+        }
+    }
+
+    /// Emergency access from the chart: the reason is posted as the Reason page posts it; the chart is asked for with
+    /// emergencyAccess=true, shown, held in memory for that chart only and never written to the store; a redraw finds
+    /// it while the access lasts and the session is the one that asked, and nothing once it has ended, the window
+    /// locked, another chart opened or the clinician signed out. A patient on the panel after all holds nothing.
+    #[tokio::test]
+    async fn a_chart_under_emergency_access_is_shown_held_in_memory_and_never_kept() {
+        let _turn = EMERGENCY_TESTS.lock().await;
+        let server = FakeServer::start(emergency_api);
+        let client = signed_in(&[&server.url]);
+        let store = memory_store();
+
+        let started = start_emergency_access(&client, patient_id(), "Covering the ED tonight.")
+            .await
+            .unwrap();
+        assert_eq!(started.until, UNTIL);
+        let opened = emergency_chart(&client, patient_id(), 1).await.unwrap();
+        assert_eq!(opened.until.as_deref(), Some(UNTIL));
+        assert_eq!(opened.until_millis, utc_millis(UNTIL));
+        assert!(!opened.on_panel && !opened.clock_disagrees);
+        assert_eq!(opened.chart.unwrap().name, "Avery Synthetic");
+        assert_eq!(opened.zone.as_deref(), Some("America/Chicago"));
+
+        // Held for a redraw of this chart, by this session, and nowhere in the store.
+        assert!(held_chart(&client, patient_id()).is_some());
+        assert!(
+            held_chart(&client, OTHER.parse().unwrap()).is_none(),
+            "another chart drops it"
+        );
+        assert!(
+            held_chart(&client, patient_id()).is_none(),
+            "and it stays dropped"
+        );
+        assert_eq!(kept_rows(&store), 0);
+        assert!(
+            chart(&client, &store::lock(&store), patient_id())
+                .unwrap()
+                .chart
+                .is_none()
+        );
+
+        // The lock, a sign-out, and the access's end each drop it.
+        emergency_chart(&client, patient_id(), 2).await.unwrap();
+        forget_held_unless(true);
+        assert!(
+            held_chart(&client, patient_id()).is_some(),
+            "still open, and in force"
+        );
+        forget_held_unless(false);
+        assert!(!holds_a_chart(), "locked");
+        emergency_chart(&client, patient_id(), 3).await.unwrap();
+        client.forget_kept().unwrap();
+        assert!(held_chart(&client, patient_id()).is_none(), "signed out");
+        assert!(!holds_a_chart());
+        let client = signed_in(&[&server.url]);
+        emergency_chart(&client, patient_id(), 4).await.unwrap();
+        emergency().held.as_mut().unwrap().until_millis = charts::now_millis() - 1;
+        forget_held_unless(true);
+        assert!(!holds_a_chart(), "ended");
+
+        // On the panel after all: a panel chart, nothing held.
+        let panel = emergency_chart(&client, OTHER.parse().unwrap(), 5)
+            .await
+            .unwrap();
+        assert!(panel.on_panel && panel.chart.is_none());
+        assert!(!holds_a_chart());
+        assert_eq!(kept_rows(&store), 0, "nothing of it was ever kept");
+
+        let requests: Vec<(String, String)> = server
+            .requests()
+            .into_iter()
+            .map(|(path, _, body)| (path, body))
+            .collect();
+        let base = format!("/api/desktop/patients/{PATIENT}");
+        assert_eq!(requests[0].0, format!("POST {base}/emergency-access"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&requests[0].1).unwrap(),
+            json!({ "reason": "Covering the ED tonight." })
+        );
+        assert_eq!(
+            requests[1].0,
+            format!("GET {base}/chart?emergencyAccess=true")
+        );
+    }
+
+    /// The holding rules: an answer for an open since closed or replaced is not held; one whose end has already passed
+    /// by this computer's clock is neither held nor returned as a chart; an administrator's session sends nothing.
+    #[tokio::test]
+    async fn only_the_open_asked_for_is_held_and_never_past_its_end_by_this_clock() {
+        let _turn = EMERGENCY_TESTS.lock().await;
+
+        for meanwhile in ["closed", "replaced"] {
+            let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
+            let (go, going) = std::sync::mpsc::channel::<()>();
+            let going = StdMutex::new(Some(going));
+            let server = FakeServer::start(move |request| {
+                if request.0.contains(PATIENT) {
+                    heard.send(()).unwrap();
+                    if let Some(going) = going.lock().unwrap().take() {
+                        going.recv().unwrap();
+                    }
+                }
+                emergency_api(request)
+            });
+            let client = signed_in(&[&server.url]);
+            let (late, ()) = tokio::join!(emergency_chart(&client, patient_id(), 10), async {
+                hearing.recv().await.unwrap();
+                match meanwhile {
+                    "closed" => forget_held(),
+                    // Another chart opened (the panel's: nothing to hold), so the first's answer is for nobody.
+                    _ => {
+                        let other = FakeServer::start(emergency_api);
+                        let next = signed_in(&[&other.url]);
+                        emergency_chart(&next, OTHER.parse().unwrap(), 11)
+                            .await
+                            .unwrap();
+                    }
+                }
+                go.send(()).unwrap();
+            });
+            assert!(
+                matches!(late, Err(Failed::Stopped { .. })),
+                "{meanwhile}: {late:?}"
+            );
+            assert!(!holds_a_chart(), "{meanwhile}: nothing held");
+            assert!(held_chart(&client, patient_id()).is_none());
+        }
+
+        // This computer's clock ahead of the server's: an access the server says is in force is over here.
+        let past = "2001-01-01T00:00:00+00:00".to_owned();
+        let server = FakeServer::start(move |_| (200, emergency_answer(PATIENT, &past)));
+        let client = signed_in(&[&server.url]);
+        let ended = emergency_chart(&client, patient_id(), 12).await.unwrap();
+        assert!(ended.clock_disagrees && ended.chart.is_none() && !ended.on_panel);
+        assert!(!holds_a_chart());
+        assert_eq!(
+            server.requests().len(),
+            1,
+            "asked once, never again by itself"
+        );
+
+        // An administrator's session: refused here, nothing sent.
+        let mut session = offline_session();
+        session["roles"] = json!(["Admin"]);
+        let admin = client_with(&[&server.url], &credentials(Some(session)));
+        assert_eq!(
+            emergency_chart(&admin, patient_id(), 13).await.unwrap_err(),
+            Failed::Refused {
+                words: asking::NOT_CLINICIAN.to_owned(),
+                fields: Default::default()
+            }
+        );
+        assert!(
+            start_emergency_access(&admin, patient_id(), "Covering the ED tonight.")
+                .await
+                .is_err()
+        );
+        assert!(
+            change_panel(&admin, &memory_store(), patient_id(), true)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            server.requests().len(),
+            1,
+            "nothing sent for the administrator"
+        );
+    }
+
+    /// "Add to my patients" and "Remove from my patients": posted to their routes; confirmed, what was held goes, and
+    /// after a removal the kept copy goes (its unsent drafts staying); a change that failed or wasn't confirmed leaves
+    /// both, and is sent once. An unconfirmed start of emergency access is said as unknown, sent once.
+    #[tokio::test]
+    async fn the_panels_changes_drop_what_is_held_only_when_confirmed() {
+        let _turn = EMERGENCY_TESTS.lock().await;
+        let server = FakeServer::start(emergency_api);
+        let client = signed_in(&[&server.url]);
+        let store = memory_store();
+        refresh_chart(&client, &store, OTHER.parse().unwrap())
+            .await
+            .unwrap();
+        let kept = || {
+            store::lock(&store)
+                .stored_chart(owner(), OTHER.parse().unwrap())
+                .unwrap()
+                .is_some()
+        };
+        assert!(kept());
+
+        emergency_chart(&client, patient_id(), 20).await.unwrap();
+        let added = change_panel(&client, &store, patient_id(), true)
+            .await
+            .unwrap();
+        assert!(added.on_panel);
+        assert!(!holds_a_chart(), "confirmed: dropped");
+
+        emergency_chart(&client, patient_id(), 21).await.unwrap();
+        let removed = change_panel(&client, &store, OTHER.parse().unwrap(), false)
+            .await
+            .unwrap();
+        assert_eq!(removed.emergency_access.unwrap().until, UNTIL);
+        assert!(!kept(), "the kept copy of a chart taken off the panel goes");
+
+        // Not confirmed, or refused: nothing changes here, and nothing is sent again.
+        for (status, body) in [
+            (503, "{}"),
+            (crate::test_support::HANG_UP, "{}"),
+            (403, r#"{"problem":"Not one of your patients."}"#),
+        ] {
+            let failing = FakeServer::start(move |request| {
+                if request.0.starts_with("POST") {
+                    (status, body.to_owned())
+                } else {
+                    emergency_api(request)
+                }
+            });
+            let client = signed_in(&[&failing.url]);
+            emergency_chart(&client, patient_id(), 22).await.unwrap();
+            let failed = change_panel(&client, &store, patient_id(), false)
+                .await
+                .unwrap_err();
+            if status == 403 {
+                assert!(matches!(failed, Failed::Refused { .. }), "{failed:?}");
+            } else {
+                assert!(
+                    matches!(failed, Failed::Unknown { .. }),
+                    "{status}: {failed:?}"
+                );
+            }
+            assert!(holds_a_chart(), "{status}: still held");
+            let started =
+                start_emergency_access(&client, patient_id(), "Covering the ED tonight.").await;
+            if status != 403 {
+                assert!(
+                    matches!(started, Err(Failed::Unknown { .. })),
+                    "{status}: {started:?}"
+                );
+            }
+            assert_eq!(
+                failing
+                    .requests()
+                    .iter()
+                    .filter(|(path, _, _)| path.starts_with("POST"))
+                    .count(),
+                2,
+                "{status}: each once"
+            );
+            forget_held();
+        }
+    }
+
+    /// Asked again for the chart held (Refresh), the copy held stays while the answer is on its way, for a redraw meanwhile,
+    /// and is replaced by it; refused, it goes; with no server, it stays while its access lasts. Another chart's ask drops
+    /// it at once.
+    #[tokio::test]
+    async fn asking_again_keeps_the_copy_held_until_the_answer_replaces_it() {
+        let _turn = EMERGENCY_TESTS.lock().await;
+        let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
+        let (go, going) = std::sync::mpsc::channel::<u16>();
+        let going = StdMutex::new(going);
+        let asks = std::sync::atomic::AtomicUsize::new(0);
+        let server = FakeServer::start(move |request| {
+            if asks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                return emergency_api(request);
+            }
+            heard.send(()).unwrap();
+            match going.lock().unwrap().recv().unwrap() {
+                403 => (
+                    403,
+                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
+                        .to_string(),
+                ),
+                _ => emergency_api(request),
+            }
+        });
+        let client = signed_in(&[&server.url]);
+        emergency_chart(&client, patient_id(), 40).await.unwrap();
+
+        for answer in [200, 403] {
+            let (asked, ()) = tokio::join!(emergency_chart(&client, patient_id(), 41), async {
+                hearing.recv().await.unwrap();
+                assert!(
+                    held_chart(&client, patient_id()).is_some(),
+                    "{answer}: kept while the ask is on its way"
+                );
+                go.send(answer).unwrap();
+            });
+            if answer == 200 {
+                assert!(asked.unwrap().chart.is_some());
+                assert!(held_chart(&client, patient_id()).is_some(), "replaced");
+            } else {
+                assert!(matches!(asked, Err(Failed::Refused { .. })));
+                assert!(!holds_a_chart(), "refused: dropped");
+            }
+        }
+
+        // No server: the copy held stays while its access lasts.
+        let fresh = FakeServer::start(emergency_api);
+        let client = signed_in(&[&fresh.url]);
+        emergency_chart(&client, patient_id(), 42)
+            .await
+            .unwrap_or_else(|_| panic!("held"));
+        let away = client_with(
+            &[&crate::test_support::nothing_there()],
+            &credentials(Some(offline_session())),
+        );
+        let unreachable = emergency_chart(&away, patient_id(), 43).await;
+        assert!(
+            matches!(unreachable, Err(Failed::Unreachable { .. })),
+            "{unreachable:?}"
+        );
+        assert!(holds_a_chart(), "kept with no server");
+        forget_held();
+    }
+
+    /// A removal the server confirmed stands even when the kept copy can't be removed here: success, with the problem
+    /// said apart from it.
+    #[tokio::test]
+    async fn a_confirmed_removal_is_a_success_even_if_the_kept_copy_stays() {
+        let _turn = EMERGENCY_TESTS.lock().await;
+        let server = FakeServer::start(emergency_api);
+        let client = signed_in(&[&server.url]);
+        let store = memory_store();
+        store::lock(&store)
+            .unlock(|db| db.execute_batch("DROP TABLE offline_charts"))
+            .unwrap();
+        let removed = change_panel(&client, &store, patient_id(), false)
+            .await
+            .unwrap();
+        assert!(!removed.on_panel);
+        assert!(
+            removed
+                .kept_copy_problem
+                .unwrap()
+                .starts_with("The saved copy of this chart couldn't be removed")
+        );
+    }
+
+    /// Emergency access refused, and the access's end that the server writes, read as it writes it.
+    #[tokio::test]
+    async fn emergency_access_refusals_reach_the_page_and_times_are_read() {
+        let _turn = EMERGENCY_TESTS.lock().await;
+        let server = FakeServer::start(|request| {
+            if request.0.contains("emergency-access") {
+                (
+                    400,
+                    json!({ "errors": { "reason": ["Reason must be 10 to 500 characters."] } })
+                        .to_string(),
+                )
+            } else {
+                (
+                    403,
+                    json!({ "problem": "Not one of your patients. Break the glass to open their chart.", "code": "not-on-panel" })
+                        .to_string(),
+                )
+            }
+        });
+        let client = signed_in(&[&server.url]);
+        let Failed::Refused { fields, .. } = start_emergency_access(&client, patient_id(), "ER")
+            .await
+            .unwrap_err()
+        else {
+            panic!("refused");
+        };
+        assert_eq!(fields["reason"], ["Reason must be 10 to 500 characters."]);
+        let Failed::Refused { words, .. } = emergency_chart(&client, patient_id(), 30)
+            .await
+            .unwrap_err()
+        else {
+            panic!("refused");
+        };
+        assert!(words.starts_with("Not one of your patients."));
+        assert!(!holds_a_chart());
+
+        assert_eq!(utc_millis("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(utc_millis("1970-01-01T01:00:00.5+01:00"), Some(500));
+        assert_eq!(
+            utc_millis("2026-11-29T13:04:05.1234567+00:00"),
+            Some(1_795_957_445_123)
+        );
+        assert_eq!(
+            utc_millis("2026-11-29T07:04:05-06:00"),
+            Some(1_795_957_445_000)
+        );
+        assert_eq!(utc_millis("not a time"), None);
     }
 }
