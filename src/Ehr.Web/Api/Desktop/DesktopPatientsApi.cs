@@ -91,6 +91,7 @@ static class DesktopPatientsApi
         patients.MapPost("/{id:guid}/emergency-access", StartEmergencyAccessAsync);
         patients.MapPost("/{id:guid}/assign", AssignAsync);
         patients.MapPost("/{id:guid}/unassign", UnassignAsync);
+        patients.MapDesktopMessages();
         return patients;
     }
 
@@ -187,7 +188,7 @@ static class DesktopPatientsApi
             ? NotOpen(onPrem)
             : Results.Ok(new PanelChange(gate.OnPanel, gate.EmergencyUntil is { } until ? new EmergencyAccess(until) : null));
 
-    static IResult NotOpen(OnPremStatus onPrem) =>
+    internal static IResult NotOpen(OnPremStatus onPrem) =>
         Results.Json(new Refusal(onPrem.IsReachable ? NotYours : NotYoursNotNow, RefusalCodes.NotOnPanel), statusCode: StatusCodes.Status403Forbidden);
 
     // One transaction for a write, committed when the handler returns, as a page's post is (DatabaseTransactionFilter).
