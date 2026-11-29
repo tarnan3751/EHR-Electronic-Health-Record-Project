@@ -1098,8 +1098,9 @@
         color: var(--ink);
     }
 
-    /* What a label adds about its field: "(required)", "(optional)". */
-    .sc-field > label > span {
+    /* What a label, or a group's legend, adds about its field: "(required)", "(optional)". */
+    .sc-field > label > span,
+    .sc-field > legend > span {
         font-weight: 400;
         color: var(--ink-muted);
     }

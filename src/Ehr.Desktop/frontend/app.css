@@ -199,7 +199,7 @@
   #chart-banner > .sc-banner,
   #patient-banner,
   #patient-emergency,
-  #patient-actions,
+  #patient-answer > .sc-notice,
   #patients-notice,
   #patient-notice,
   #patient-sensitive {
@@ -442,5 +442,46 @@
 
   #staff-list {
     margin: 0 0 var(--space-8);
+  }
+
+  /* Staff (js/admin/staff.js): an email breaks only after its "@", where staff.js puts a <wbr>, never inside a word; a
+     long name and the status wrap between words; and in a window too narrow for a row's actions on one line they wrap
+     onto a second, so nothing in the row is cut off. */
+  #staff-list .sc-staff td:nth-child(2) {
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+
+  #staff-list .sc-staff td:first-child,
+  #staff-list .sc-staff td:nth-child(4) {
+    white-space: normal;
+  }
+
+  @media (max-width: 64rem) {
+    #staff-list .sc-staff .sc-table__actions {
+      width: 19rem;
+      white-space: normal;
+    }
+
+    #staff-list .sc-staff .sc-table__actions .sc-actions {
+      flex-wrap: wrap;
+    }
+  }
+
+  /* The audit log's filters (js/admin/audit.js): a date field left empty shows no date, where WebKit would draw
+     today's in grey. */
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit {
+    color: transparent;
+  }
+
+  /* The chart's ways on (js/patients/chart.js): links in the page head, as the web chart's panel heads carry theirs. */
+  #patient-links a {
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  #patient-links a:hover,
+  #patient-links a:focus-visible {
+    text-decoration: underline;
   }
 }

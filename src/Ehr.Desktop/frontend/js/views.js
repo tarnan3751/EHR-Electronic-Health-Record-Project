@@ -82,8 +82,8 @@ function renderViews() {
 }
 
 // Signed out, the page is the sign-in alone: no view, and no links to them. Signed in, each account is offered the
-// views of its roles (LockView's clinician and admin, main.rs), and opens on its start: a clinician's on
-// patients, an administrator's on Staff, as the web app opens on Patients or Staff.
+// views of its roles (LockView's clinician and admin, main.rs), and opens on the first of them: a clinician's on
+// Patients, an administrator's on Inbox.
 export function openViews(signedIn, accountRoles) {
   if (!signedIn) {
     if (viewsOpen) for (const view of views) view.close?.();

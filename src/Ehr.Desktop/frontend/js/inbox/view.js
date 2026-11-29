@@ -163,7 +163,7 @@ function clear() {
 setBackToInbox(() => byId('views').querySelector('a[data-view="inbox"]').click());
 
 // The account's roles as the app bar offers its views (views.js), which it has done by the time a view opens, before
-// the views' render: a clinician's Patients, an administrator's Staff.
+// the views' render: a clinician's Patients, an administrator's Inbox.
 const offered = (view) => !byId('views').querySelector(`a[data-view="${view}"]`).hidden;
 
 export const inboxView = {

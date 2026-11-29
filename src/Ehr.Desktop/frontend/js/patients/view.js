@@ -83,9 +83,9 @@ export function setPatientsSigningOut(value) {
 
 export const patientsView = {
   id: 'patients-view',
-  // An administrator's sign-in has no patients: neither the view nor its link. A clinician's opens here.
+  // An administrator's sign-in has no patients: neither the view nor its link. A clinician's opens here, the first of
+  // their links.
   for: 'clinician',
-  start: true,
   async open() {
     showList(false);
     await drawPanel(true);
