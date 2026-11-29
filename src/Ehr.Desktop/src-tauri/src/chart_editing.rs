@@ -12,14 +12,13 @@
 
 use std::collections::BTreeMap;
 
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::asking::{self, Failed, Role, asked};
+use crate::asking::{self, Failed, Role, asked, flag, with_query};
 use crate::sync::Sync;
 use crate::sync::request::NO_BODY;
 
@@ -90,27 +89,6 @@ async fn post<B: Serialize>(
         body,
     )
     .await
-}
-
-/// A path with its query, each value encoded; a value that is None or false is left out.
-fn with_query(path: &str, pairs: &[(&str, Option<&str>)]) -> String {
-    let mut url = Url::parse("http://query.invalid/").expect("a valid URL");
-    {
-        let mut query = url.query_pairs_mut();
-        for (name, value) in pairs {
-            if let Some(value) = value {
-                query.append_pair(name, value);
-            }
-        }
-    }
-    match url.query() {
-        Some(query) if !query.is_empty() => format!("{path}?{query}"),
-        _ => path.to_owned(),
-    }
-}
-
-const fn flag(on: bool) -> Option<&'static str> {
-    if on { Some("true") } else { None }
 }
 
 fn list_path(list: &str) -> Result<&'static str, Failed> {

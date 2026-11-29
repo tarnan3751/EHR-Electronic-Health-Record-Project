@@ -11,14 +11,13 @@
 
 use std::collections::BTreeMap;
 
-use reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::asking::{self, Failed, Role, asked};
+use crate::asking::{self, Failed, Role, asked, given, with_query};
 use crate::sync::Sync;
 
 /// Where a patient's routes are, under the desktop API.
@@ -77,23 +76,6 @@ struct Message<'a> {
     message: &'a str,
 }
 
-/// A path with a query of the non-empty values given, each encoded.
-fn with_query(path: &str, pairs: &[(&str, Option<&str>)]) -> String {
-    let mut url = Url::parse("http://orders.invalid/").expect("a valid URL");
-    {
-        let mut query = url.query_pairs_mut();
-        for (name, value) in pairs {
-            if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
-                query.append_pair(name, value);
-            }
-        }
-    }
-    match url.query() {
-        Some(query) if !query.is_empty() => format!("{path}?{query}"),
-        _ => path.to_owned(),
-    }
-}
-
 // The requests, on the sync client: each refused without a request for a session that isn't a clinician's, and
 // answered only to the session that asked (asking.rs).
 
@@ -127,8 +109,8 @@ async fn form(sync: &Sync, patient: Uuid, query: &FormQuery) -> Result<Value, Fa
     let path = with_query(
         &patient_path(patient, "/orders/form"),
         &[
-            ("type", query.kind.as_deref()),
-            ("item", query.item.as_deref()),
+            ("type", given(query.kind.as_deref())),
+            ("item", given(query.item.as_deref())),
             ("replaces", replaces.as_deref()),
             ("refill", refill.as_deref()),
             ("proposal", proposal.as_deref()),
@@ -140,7 +122,7 @@ async fn form(sync: &Sync, patient: Uuid, query: &FormQuery) -> Result<Value, Fa
 async fn catalog(sync: &Sync, patient: Uuid, kind: &str, typed: &str) -> Result<Value, Failed> {
     let path = with_query(
         &patient_path(patient, "/orders/catalog"),
-        &[("type", Some(kind)), ("q", Some(typed))],
+        &[("type", given(Some(kind))), ("q", given(Some(typed)))],
     );
     get(sync, "find items", &path).await
 }

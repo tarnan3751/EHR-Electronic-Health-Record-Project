@@ -98,6 +98,30 @@ pub(crate) fn has(sync: &Sync, role: Role, doing: &str) -> Result<(), Failed> {
     Ok(())
 }
 
+/// `path` with a query of the pairs that have a value, each encoded and sent as given (an empty one too).
+pub fn with_query(path: &str, pairs: &[(&str, Option<&str>)]) -> String {
+    let mut url = reqwest::Url::parse("http://query.invalid/").expect("a valid URL");
+    url.query_pairs_mut().extend_pairs(
+        pairs
+            .iter()
+            .filter_map(|(name, value)| Some((name, (*value)?))),
+    );
+    match url.query() {
+        Some(query) if !query.is_empty() => format!("{path}?{query}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// A typed value for a query: trimmed, and none when that leaves nothing.
+pub fn given(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// A query's flag: "true" when set, left out when not.
+pub const fn flag(set: bool) -> Option<&'static str> {
+    if set { Some("true") } else { None }
+}
+
 /// A read, for a session with `role`, of `path` (from the server's root: "/api/desktop/…").
 pub async fn get<T: DeserializeOwned>(
     sync: &Sync,

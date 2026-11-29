@@ -10,14 +10,13 @@
 //! so the person sees whether it was applied. Days and times are the clinic's, written by the server: nothing here
 //! works one out from this computer's clock or zone.
 
-use reqwest::Url;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::asking::{self, Failed, Role, asked};
+use crate::asking::{self, Failed, Role, asked, given, with_query};
 use crate::sync::Sync;
 
 /// Where the schedule's day is, under the desktop API.
@@ -220,25 +219,12 @@ async fn day(
     clinician: Option<Uuid>,
     day: Option<&str>,
 ) -> Result<ScheduleDay, Failed> {
-    get(sync, "load the schedule", &day_path(clinician, day)).await
-}
-
-/// The day's path with the clinician and day given, each encoded; empty ones left out, for the server's defaults.
-fn day_path(clinician: Option<Uuid>, day: Option<&str>) -> String {
-    let mut url = Url::parse("http://schedule.invalid/").expect("a valid URL");
-    {
-        let mut pairs = url.query_pairs_mut();
-        if let Some(clinician) = clinician {
-            pairs.append_pair("clinician", &clinician.to_string());
-        }
-        if let Some(day) = day.map(str::trim).filter(|day| !day.is_empty()) {
-            pairs.append_pair("day", day);
-        }
-    }
-    match url.query() {
-        Some(pairs) if !pairs.is_empty() => format!("{SCHEDULE}?{pairs}"),
-        _ => SCHEDULE.to_owned(),
-    }
+    let clinician = clinician.map(|clinician| clinician.to_string());
+    let path = with_query(
+        SCHEDULE,
+        &[("clinician", clinician.as_deref()), ("day", given(day))],
+    );
+    get(sync, "load the schedule", &path).await
 }
 
 async fn appointment(

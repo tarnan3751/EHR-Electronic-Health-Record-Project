@@ -254,11 +254,10 @@ async fn post<B: Serialize, T: DeserializeOwned>(
 }
 
 async fn forms(sync: &Sync, patient: Uuid, sensitive: bool) -> Result<PatientForms, Failed> {
-    let path = if sensitive {
-        format!("/{patient}/forms?sensitive=true")
-    } else {
-        format!("/{patient}/forms")
-    };
+    let path = asking::with_query(
+        &format!("/{patient}/forms"),
+        &[("sensitive", asking::flag(sensitive))],
+    );
     get(sync, "load the pre-visit forms", &path).await
 }
 

@@ -21,7 +21,6 @@
 use std::sync::Mutex;
 
 use ehr_desktop::charts::{self, Chart, PanelPatient, PanelState};
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -349,21 +348,15 @@ pub async fn search(
         }
     };
     let limit = if live { LIVE_LIMIT } else { LIMIT };
-    let mut query = Url::parse(&format!("http://server{SEARCH}")).map_err(|e| e.to_string())?;
-    {
-        let mut pairs = query.query_pairs_mut();
-        for (key, value) in [
-            ("name", &criteria.name),
-            ("birthdate", &criteria.birthdate),
-            ("mrn", &criteria.mrn),
-        ] {
-            if let Some(value) = value {
-                pairs.append_pair(key, value);
-            }
-        }
-        pairs.append_pair("live", if live { "true" } else { "false" });
-    }
-    let path = format!("{}?{}", query.path(), query.query().unwrap_or_default());
+    let path = asking::with_query(
+        SEARCH,
+        &[
+            ("name", criteria.name.as_deref()),
+            ("birthdate", criteria.birthdate.as_deref()),
+            ("mrn", criteria.mrn.as_deref()),
+            ("live", Some(if live { "true" } else { "false" })),
+        ],
+    );
     let more = |more: bool| {
         more.then(|| {
             if live {

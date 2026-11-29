@@ -8,14 +8,13 @@
 //! nor the inbox. Each screen asks the server whenever it's shown, so there is no offline version of these screens:
 //! with no server, a screen says it needs one.
 
-use reqwest::Url;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::asking::{self, Failed, Role, asked};
+use crate::asking::{self, Failed, Role, asked, flag, given, with_query};
 use crate::sync::Sync;
 use crate::sync::request::NO_BODY;
 
@@ -297,39 +296,25 @@ async fn revoke(sync: &Sync, id: Uuid) -> Result<DesktopSignInsRevoked, Failed> 
 }
 
 async fn audit(sync: &Sync, query: &AuditQuery) -> Result<AuditLogPage, Failed> {
-    get(sync, "load the audit log", &audit_path(query)).await
-}
-
-/// The audit log's path with the filters given, by the audit page's names, each encoded.
-fn audit_path(query: &AuditQuery) -> String {
-    let mut url = Url::parse("http://audit.invalid/audit").expect("a valid URL");
-    {
-        let mut pairs = url.query_pairs_mut();
-        for (name, value) in [
-            ("action", &query.action),
-            ("part", &query.part),
-            ("actor", &query.actor),
-            ("patient", &query.patient),
-            ("from", &query.from),
-            ("to", &query.to),
-        ] {
-            if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-                pairs.append_pair(name, value);
-            }
-        }
-        if query.flagged {
-            pairs.append_pair("flagged", "true");
-        }
-        for (name, value) in [("review", &query.review), ("before", &query.before)] {
-            if let Some(value) = value.as_deref().filter(|v| !v.is_empty()) {
-                pairs.append_pair(name, value);
-            }
-        }
+    // The review and the page's cursor are the server's own values: sent untrimmed.
+    fn token(value: &Option<String>) -> Option<&str> {
+        value.as_deref().filter(|value| !value.is_empty())
     }
-    match url.query() {
-        Some(pairs) if !pairs.is_empty() => format!("/audit?{pairs}"),
-        _ => "/audit".to_owned(),
-    }
+    let path = with_query(
+        "/audit",
+        &[
+            ("action", given(query.action.as_deref())),
+            ("part", given(query.part.as_deref())),
+            ("actor", given(query.actor.as_deref())),
+            ("patient", given(query.patient.as_deref())),
+            ("from", given(query.from.as_deref())),
+            ("to", given(query.to.as_deref())),
+            ("flagged", flag(query.flagged)),
+            ("review", token(&query.review)),
+            ("before", token(&query.before)),
+        ],
+    );
+    get(sync, "load the audit log", &path).await
 }
 
 async fn emergency_access(sync: &Sync, id: Uuid) -> Result<EmergencyAccessView, Failed> {
@@ -349,8 +334,8 @@ async fn review(
 }
 
 async fn inbox(sync: &Sync, done: bool) -> Result<AdminInbox, Failed> {
-    let path = if done { "/inbox?done=true" } else { "/inbox" };
-    get(sync, "load the inbox", path).await
+    let path = with_query("/inbox", &[("done", flag(done))]);
+    get(sync, "load the inbox", &path).await
 }
 
 // The commands. Each checks the lock before its request and again when the answer arrives, and afterwards hands a

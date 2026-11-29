@@ -440,14 +440,6 @@ fn notes_path(patient: Uuid) -> String {
     format!("{PATIENTS}/{patient}/notes")
 }
 
-fn with_sensitive(path: String, sensitive: bool) -> String {
-    if sensitive {
-        format!("{path}?sensitive=true")
-    } else {
-        path
-    }
-}
-
 async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
     asking::get(sync, Role::Clinician, doing, path).await
 }
@@ -463,7 +455,10 @@ async fn post<B: Serialize, T: DeserializeOwned>(
 }
 
 async fn list(sync: &Sync, patient: Uuid, sensitive: bool) -> Result<NotesAnswer, Failed> {
-    let path = with_sensitive(notes_path(patient), sensitive);
+    let path = asking::with_query(
+        &notes_path(patient),
+        &[("sensitive", asking::flag(sensitive))],
+    );
     get(sync, "load the notes", &path).await
 }
 
@@ -473,7 +468,10 @@ async fn note(
     note: Uuid,
     sensitive: bool,
 ) -> Result<NoteAnswer, Failed> {
-    let path = with_sensitive(format!("{}/{note}", notes_path(patient)), sensitive);
+    let path = asking::with_query(
+        &format!("{}/{note}", notes_path(patient)),
+        &[("sensitive", asking::flag(sensitive))],
+    );
     get(sync, "load the note", &path).await
 }
 

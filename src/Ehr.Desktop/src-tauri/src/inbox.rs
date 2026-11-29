@@ -165,11 +165,7 @@ async fn post<B: Serialize, T: serde::de::DeserializeOwned>(
 }
 
 async fn items(sync: &Sync, done: bool) -> Result<ClinicianInbox, Failed> {
-    let path = if done {
-        format!("{INBOX}?done=true")
-    } else {
-        INBOX.to_owned()
-    };
+    let path = asking::with_query(INBOX, &[("done", asking::flag(done))]);
     get(sync, "load the inbox", &path).await
 }
 
