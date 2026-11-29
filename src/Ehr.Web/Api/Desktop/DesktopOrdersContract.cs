@@ -19,6 +19,9 @@ public static class OrderRefusalCodes
     // The refill request was answered first, or can no longer be approved.
     public const string RefillClosed = "refill-closed";
 
+    // The dictation's proposal the order was opened from was decided first (dismissed, or ordered in another window).
+    public const string ProposalDecided = "proposal-decided";
+
     // The order's results changed while they were shown (a result filed, or acknowledged, by someone else).
     public const string Stale = "results-changed";
 
@@ -62,6 +65,13 @@ public sealed record ReplacedOrder(Guid Id, string Display, string Summary, Date
 public sealed record RefillShown(
     Guid Id, string MedicationDisplay, bool Sensitive, string AskedBy, DateTimeOffset RequestedAt, string OnChart, string? Note);
 
+// The order the clinician's dictation proposed (step 15), as the form shows it at its top: nothing is filled in from it.
+// Before, Words and After: what was heard, the words marked; HeardAfter: what was heard after it, when anything was;
+// Checks: the review's warnings beside it, each a sentence ("Check. You may have corrected this just after it: “…”").
+public sealed record ProposedShown(
+    Guid Id, Guid DraftId, Guid ReviewId, string Before, string Words, string After, string HeardAfter, IReadOnlyList<string> Checks,
+    DateTimeOffset DictatedAt);
+
 // An active order of the same product, which needs a reason: "An active order for … was signed …".
 public sealed record DuplicateShown(string Display, DateTimeOffset SignedAt);
 
@@ -77,7 +87,8 @@ public sealed record WarningShown(
 // that don't stop the order ("Be aware").
 public sealed record OrderCheck(string Item, IReadOnlyList<DuplicateShown> Duplicates, IReadOnlyList<WarningShown> Warnings, bool Stops);
 
-// GET .../orders/form?type=&item=&replaces=&refill=: the order form. Type: the type chosen, or null, when only the
+// GET .../orders/form?type=&item=&replaces=&refill=&proposal=: the order form. Proposed: the dictation's proposal it was
+// opened from (proposal=), shown above it. Type: the type chosen, or null, when only the
 // choice of type is shown ("Select an order type."); Types: the choice, offered for a new order only (a change keeps
 // its type, a refill is a medication). Catalog: the type's common items, which the item's list starts with; the rest
 // come from .../orders/catalog as the clinician types. Item and Details: what the form opens filled with, a changed
@@ -86,7 +97,8 @@ public sealed record OrderCheck(string Item, IReadOnlyList<DuplicateShown> Dupli
 public sealed record OrderFormAnswer(
     string? Type, IReadOnlyList<OrderTypeChoice> Types, IReadOnlyList<OrderFieldShown> Fields, IReadOnlyList<string> Catalog, string? Item,
     IReadOnlyDictionary<string, string> Details, bool ItemFixed, ReplacedOrder? Replaced, RefillShown? Refill, OrderCheck? Check,
-    int MaximumLength, int MaximumReasonLength, CopyOf Copy, string ClinicTimeZone);
+    int MaximumLength, int MaximumReasonLength, CopyOf Copy, string ClinicTimeZone,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProposedShown? Proposed = null);
 
 // GET .../orders/catalog?type=&q=: the items matching what was typed, as the web form suggests them.
 public sealed record CatalogMatches(IReadOnlyList<string> Items);
@@ -95,10 +107,11 @@ public sealed record CatalogMatches(IReadOnlyList<string> Items);
 // request it approves. SafetySeen: the notes that don't stop the order have been shown. The actor is the token's.
 public sealed record OrderRequest(
     string? Type, string? Item, Dictionary<string, string?>? Details, string? DuplicateReason, string? SafetyReason, bool SafetySeen,
-    string? ChangeReason, Guid? Replaces, Guid? Refill);
+    string? ChangeReason, Guid? Replaces, Guid? Refill, Guid? Proposal = null);
 
-// The order signed. Changed: it replaced an order ("Order changed."); RefillApproved: it answered a refill request.
-public sealed record OrderSigned(Guid Id, string Display, bool Changed, bool RefillApproved);
+// The order signed. Changed: it replaced an order ("Order changed."); RefillApproved: it answered a refill request;
+// ProposalOrdered: it decided the dictation's proposal it was opened from.
+public sealed record OrderSigned(Guid Id, string Display, bool Changed, bool RefillApproved, bool ProposalOrdered = false);
 
 // POST .../orders/{orderId}/discontinue: the reason.
 public sealed record DiscontinueRequest(string? Reason);

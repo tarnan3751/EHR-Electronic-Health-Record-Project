@@ -16,20 +16,21 @@ export function orderForm(options) {
   return draw;
 }
 
-async function drawForm(place, nav, notice, mine, { kind, replaces, refill }) {
+async function drawForm(place, nav, notice, mine, { kind, replaces, refill, proposal }) {
   const head = heading(replaces ? 'Change order' : 'New order');
   const body = el('div', { className: 'sc-formcard sc-formcard--wide sc-tabcard' }, loading());
   place.replaceChildren(nav.backLink(), head, body);
   focusFirst(place, head, notice);
-  const args = { patient: nav.patient.id, kind: kind ?? null, item: null, replaces: replaces ?? null, refill: refill ?? null };
+  const args = { patient: nav.patient.id, query: { kind: kind ?? null, item: null, replaces: replaces ?? null, refill: refill ?? null, proposal: proposal ?? null } };
   const form = await read(nav, mine, body, 'orders_form', args, () => nav.reload());
   if (!form) return;
   head.textContent = form.replaced ? 'Change order' : 'New order';
 
   const parts = [];
+  if (form.proposed) place.insertBefore(proposedFromDictation(form.proposed), body);
   if (form.types.length > 0) {
     parts.push(el('nav', { ariaLabel: 'Type of order' }, el('ul', { className: 'sc-tabs' }, ...form.types.map((choice) => {
-      const tab = link(choice.name, () => nav.replace(orderForm({ kind: choice.type })));
+      const tab = link(choice.name, () => nav.replace(orderForm({ kind: choice.type, proposal })));
       if (choice.type === form.type) tab.setAttribute('aria-current', 'page');
       return el('li', {}, tab);
     }))));
@@ -116,7 +117,8 @@ function orderFields(nav, form) {
 
   async function showCheck(showingNotes) {
     const { value } = await ask('orders_form', {
-      patient: nav.patient.id, kind: form.type, item: itemInput.value, replaces: form.replaced?.id ?? null, refill: form.refill?.id ?? null,
+      patient: nav.patient.id,
+      query: { kind: form.type, item: itemInput.value, replaces: form.replaced?.id ?? null, refill: form.refill?.id ?? null, proposal: form.proposed?.id ?? null },
     });
     if (!value?.check) return;
     checkedItem = itemInput.value.trim().toLowerCase();
@@ -132,6 +134,7 @@ function orderFields(nav, form) {
     const order = {
       type: form.type, item: values.item ?? '', details, duplicateReason: values.duplicateReason ?? null, safetyReason: values.safetyReason ?? null,
       safetySeen: seen, changeReason: values.changeReason ?? null, replaces: form.replaced?.id ?? null, refill: form.refill?.id ?? null,
+      proposal: form.proposed?.id ?? null,
     };
     await busy(sign, async () => {
       const { value, failed } = await ask('orders_sign', { patient: nav.patient.id, order });
@@ -201,6 +204,23 @@ function found(check, form, showingNotes, kept) {
     parts.push(section);
   }
   return parts;
+}
+
+// The order the dictation proposed (Notes/_ProposedFromDictation.cshtml): the clinician's words as heard, marked in what
+// they said around them, with what was heard after them and the review's checks. Nothing in the form is filled in
+// from it.
+function proposedFromDictation(proposed) {
+  const section = el('section', { className: 'sc-notice sc-notice--warning' },
+    el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Proposed from dictation.' }), ' Nothing is filled in from it. One order only.'),
+    el('p', { className: 'sc-proposal__value' }, el('span', { className: 'sc-proposal__field', textContent: 'As heard:' }), ` ${proposed.before}`,
+      el('mark', { className: 'sc-transcript__source', textContent: proposed.words }), proposed.after));
+  section.dataset.proposedFromDictation = proposed.id;
+  if (proposed.heardAfter) {
+    section.append(el('p', { className: 'sc-proposal__value' }, el('span', { className: 'sc-proposal__field', textContent: 'Heard after it:' }), ` ${proposed.heardAfter}`));
+  }
+  for (const words of proposed.checks) section.append(el('p', { className: 'sc-proposal__warning', textContent: words }));
+  section.append(el('p', { textContent: `Dictated ${when(proposed.dictatedAt)}.` }));
+  return section;
 }
 
 // That the checks are not a complete reference, beside a medication's form, as the page says it.
