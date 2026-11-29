@@ -1,11 +1,13 @@
 // The Audit view, an administrator's, as the web's audit log (Areas/Clinical/Pages/Admin/Audit.cshtml): the events,
-// newest first, with the page's filters and "Older events"; patients by ID, never a value of patient data. An emergency
-// access's row leads to its review, a screen of this view (access.js). Asked of the server each time (common.js).
+// newest first, with the page's filters and "Older events"; patients by ID, never a value of patient data; times in
+// UTC, labeled "UTC". An emergency access's row leads to its review, a screen of this view (access.js). Asked of the
+// server each time (common.js).
 
-import { byId, el } from '../dom.js';
+import { byId, cell, dash, el, empty, failureNotice, link, loading, notice, showFields, table, tag } from '../dom.js';
 import { screens } from '../screens.js';
-import { openReview } from './access.js';
-import { ask, cell, dash, failureNotice, link, loading, table, utc } from './common.js';
+import { utcTime } from '../time.js';
+import { openReview, partName } from './access.js';
+import { ask } from './common.js';
 
 const section = byId('audit');
 const filters = byId('audit-filters');
@@ -18,6 +20,45 @@ let loads = 0;
 
 // The filters as the form had them when "Show" was chosen, by the API's names; paging keeps them.
 let applied = {};
+
+// The filters that can be wrong say so beside themselves (showFields), WebKitGTK showing no message of its own: a
+// place for each one's message, tied to its control.
+filters.noValidate = true;
+const filterNotice = el('div', { className: 'desktop-notices', hidden: true });
+filters.before(filterNotice);
+// Shows `shown` above the filters, or nothing (and no gap) without it.
+function filtersSay(shown) {
+  filterNotice.replaceChildren(...(shown ? [shown] : []));
+  filterNotice.hidden = !shown;
+}
+for (const name of ['patient', 'to']) {
+  const control = filters.elements[name];
+  const error = el('p', { className: 'sc-field__error', id: `${control.id}-error` });
+  error.dataset.for = name;
+  control.after(error);
+  control.setAttribute('aria-describedby', error.id);
+}
+
+// An empty date field is marked (data-empty), so that the stylesheet can keep it from reading as a date chosen: some
+// systems draw today's date in an empty one.
+const dates = [filters.elements.from, filters.elements.to];
+function markEmptyDates() {
+  for (const date of dates) date.toggleAttribute('data-empty', !date.value);
+}
+for (const date of dates) for (const type of ['input', 'change']) date.addEventListener(type, markEmptyDates);
+filters.addEventListener('reset', () => setTimeout(markEmptyDates));
+
+// A patient's ID as the server reads one (a GUID, with or without its hyphens or braces).
+const patientId = /^[{(]?[0-9a-f]{8}(-?)[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{12}[)}]?$/i;
+
+// What's wrong with the filters, by field, before asking: an ID that can't be a patient's, or dates the wrong way round.
+function check({ patient, from, to }) {
+  const fields = {};
+  const id = patient.value.trim();
+  if (id && !patientId.test(id)) fields.patient = ["Patient ID must be a patient's ID."];
+  if (from.value && to.value && to.value < from.value) fields.to = ['To must be on or after From.'];
+  return fields;
+}
 
 function apply() {
   const { action, part, actor, patient, from, to, flagged, review } = filters.elements;
@@ -36,11 +77,11 @@ function showChoices(answer) {
     select.value = chosen;
   };
   fill(filters.elements.action, answer.actions.map(({ value, name }) => [value, name]));
-  fill(filters.elements.part, answer.parts.map((part) => [part, part]));
+  fill(filters.elements.part, answer.parts.map((part) => [part, partName(part)]));
   fill(filters.elements.actor, answer.staff.map(({ value, name }) => [value, name]));
 }
 
-async function load(focus) {
+async function load(paged) {
   const run = ++loads;
   if (!log.firstChild) log.replaceChildren(loading());
   const { value: page, failed } = await ask('admin_audit', { query: { ...applied, before: pages.at(-1) ?? null } });
@@ -52,7 +93,7 @@ async function load(focus) {
   }
   showChoices(page);
   const parts = [];
-  if (!page.events.length) parts.push(el('p', { className: 'sc-empty', textContent: 'No events match.' }));
+  if (!page.events.length) parts.push(empty('No events match.'));
   else {
     parts.push(table('sc-audit', [['When (UTC)'], ['User'], ['Action'], ['Patient'], ['Record'], ['Part'], ['Details']], page.events.map(row)));
   }
@@ -61,22 +102,23 @@ async function load(focus) {
   if (pages.length) {
     paging.push(link('Newer events', () => {
       pages.pop();
-      load('newer');
+      load(true);
     }));
   }
   if (page.more) {
     paging.push(link('Older events', () => {
       pages.push(page.olderBefore);
-      load('older');
+      load(true);
     }));
   }
   if (paging.length) parts.push(el('p', { className: 'desktop-paging' }, ...paging));
   log.replaceChildren(...parts);
-  // Paged, the focus stays on the way it went, or on the title where that way is gone.
-  if (focus) {
-    const ways = log.querySelectorAll('.desktop-paging a');
-    const way = [...ways].find((a) => a.textContent.startsWith(focus === 'older' ? 'Older' : 'Newer'));
-    (way ?? section.querySelector('h1')).focus();
+  // Paged, the new page is read from its top, as a page the web opens is: the view at the top and the focus on the
+  // title.
+  if (paged) {
+    const heading = section.querySelector('[data-screen="main"] h1');
+    heading.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
   }
 }
 
@@ -85,28 +127,27 @@ async function load(focus) {
 function row(event) {
   const access = event.access;
   const tr = el('tr', {},
-    cell('sc-table__mono', utc(event.occurredAt)),
+    cell('sc-table__mono', utcTime(event.occurredAt)),
     cell('', event.actor),
     cell('', event.actionName, ...accessTags(access)),
     event.patientId ? cell('sc-table__id', event.patientId) : dash(),
     event.table ? cell('sc-table__id', `${event.table} ${event.rowId ?? ''}`.trim()) : dash(),
-    event.part ? cell('sc-table__mono', event.part) : dash(),
+    event.part ? cell('', partName(event.part)) : dash(),
     details(event));
   if (access && !access.outcome) tr.className = 'sc-table__flagged';
   return tr;
 }
 
-// An emergency access: "Review" until reviewed, then "Reviewed" and, when so, "Not appropriate"; either way the way to
-// its review.
+// An emergency access: "Needs review" until reviewed, then "Reviewed" and, when so, "Not appropriate"; either way the
+// way to its review.
 function accessTags(access) {
   if (!access) return [];
-  const tag = (words, tone = '') => [' ', el('span', { className: `sc-tag ${tone}`.trim(), textContent: words })];
   const tags = access.outcome
-    ? [...tag('Reviewed'), ...(access.outcome === 'not-appropriate' ? tag('Not appropriate', 'sc-tag--danger') : [])]
-    : tag('Review', 'sc-tag--danger');
+    ? [tag('Reviewed'), ...(access.outcome === 'not-appropriate' ? [tag('Not appropriate', 'danger')] : [])]
+    : [tag('Needs review', 'danger')];
   const open = link('Open the review', () => openReview(auditScreens, access.id, 'Back to audit log'));
   open.dataset.reviewLink = '';
-  return [...tags, ' ', open];
+  return [...tags.flatMap((each) => [' ', each]), ' ', open];
 }
 
 function details(event) {
@@ -114,8 +155,7 @@ function details(event) {
   if (event.reason) td.append(event.reason, ' ');
   if (event.sensitive) {
     // A write to a sensitive item: that it changed and who changed it, never its values.
-    td.append(el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Sensitive' }), ' ',
-      el('span', { textContent: 'A sensitive item changed. Its values aren\'t shown here.' }));
+    td.append(tag('Sensitive', 'warning'), ' ', el('span', { textContent: 'A sensitive item changed. Its values aren\'t shown here.' }));
   } else if (event.table === 'chart_history') {
     td.append(el('span', { className: 'sc-muted', textContent: 'A copy for the lists\' history. Its values aren\'t shown here: see the entry\'s own event.' }));
   } else if (event.fields) {
@@ -130,8 +170,18 @@ function details(event) {
   return td;
 }
 
+// "Show": the filters checked first, each mistake beside its field and the cursor in the first; then the log as they
+// ask, from its newest event.
 filters.addEventListener('submit', (event) => {
   event.preventDefault();
+  const mistakes = check(filters.elements);
+  showFields(filters, mistakes);
+  if (Object.keys(mistakes).length) {
+    filtersSay(notice('Not shown.', 'Fix the highlighted fields and try again.', 'danger'));
+    filters.querySelector('[aria-invalid="true"]')?.focus();
+    return;
+  }
+  filtersSay();
   apply();
   load();
 });
@@ -142,6 +192,9 @@ export const auditView = {
   open() {
     auditScreens.main();
     filters.reset();
+    showFields(filters);
+    filtersSay();
+    markEmptyDates();
     apply();
     log.replaceChildren();
     load();
@@ -151,6 +204,8 @@ export const auditView = {
     auditScreens.main();
     pages = [];
     filters.reset();
+    showFields(filters);
+    filtersSay();
     log.replaceChildren();
     section.querySelector('[data-screen="review"]').replaceChildren();
   },
