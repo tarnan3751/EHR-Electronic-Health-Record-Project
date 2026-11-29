@@ -104,14 +104,11 @@ public class EditModel(PhiReader phi, PatientAssignments assignments, BreakGlass
         Response.Headers.CacheControl = "no-store";
         // Empty fields are valid in a draft. Razor's default string binder converts them to null.
         var content = new NoteContent(Subjective ?? "", Objective ?? "", Assessment ?? "", Plan ?? "");
-        var result = ModelState.IsValid
-            ? await notes.SaveAsync(patientId, draftId, Version, content, HttpContext.RequestAborted, NoteTemplateCode)
-            : new NoteResult(422, ["Reload the page and try again."]);
-        var errors = result.Errors;
-        if (review && result.Draft is { } saved)
-        {
-            errors = await notes.SigningProblemsAsync(saved, HttpContext.RequestAborted);
-        }
+        // Saved, and for "Sign note…" checked for signing: the domain's rule (ClinicalNotes), which the desktop's notes
+        // API follows too.
+        var (result, errors) = ModelState.IsValid
+            ? await notes.SaveForEditorAsync(patientId, draftId, Version, content, review, HttpContext.RequestAborted, NoteTemplateCode)
+            : (new NoteResult(422, ["Reload the page and try again."]), (IReadOnlyList<string>)["Reload the page and try again."]);
 
         var status = errors.Count > 0 && result.Status == 200 ? 422 : result.Status;
         var url = review && status == 200 ? Url.Page("Confirm", new { patientId, draftId, version = result.Draft!.Version }) : null;

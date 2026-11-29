@@ -99,3 +99,33 @@ public sealed record WithdrawSummaryRequest(string? Reason);
 // "Released.", "Withdrawn."), and whether to show sensitive items when the note is shown again: what was just marked or
 // written sensitive is shown to the person who did it, as the page shows it.
 public sealed record NoteChanged(string Done, bool ShowSensitive);
+
+// A draft as the note editor opens it (the Edit page): its four sections as the editor fills them, where their text
+// came from (Origin: "sections"; "history", a draft written before four sections, its History in Subjective; or "body",
+// one last saved by the desktop's offline drafts, all its text in Subjective: the page then says to sort it), its
+// version, which a save names, and its visit type. VisitTypes: the visit types in the editor's order, each with its
+// prompts for the four sections as the page shows them ("Title: prompt"). Definitions: what each section holds, as the
+// page says under its heading, by section. DictationWaiting: a dictation into it is being recorded or waits for its
+// review. WaitingProposals: the orders and allergies its dictations proposed that still wait. CanWrite: the clinic's
+// server can be reached; while it can't, the page shows the draft as last saved (Saved) and no editor.
+public sealed record EditorAnswer(
+    Guid Id, long Version, string Subjective, string Objective, string Assessment, string Plan, string Origin, string? NoteTemplateCode,
+    IReadOnlyList<VisitType> VisitTypes, IReadOnlyDictionary<string, string> Definitions, IReadOnlyList<NoteSectionText> Saved, bool DictationWaiting,
+    int WaitingProposals, bool CanWrite, CopyOf Copy, string ClinicTimeZone);
+
+public sealed record VisitType(string Code, string Title, string Subjective, string Objective, string Assessment, string Plan);
+
+// "New note": the new draft, empty, at its first version.
+public sealed record DraftStarted(Guid Id, long Version);
+
+// "Save draft" (and the editor's saving as the clinician types), or "Sign note…" (Review): the version the editor last
+// had acknowledged, the four sections and the visit type, or none.
+public sealed record SaveDraftRequest(long Version, string? Subjective, string? Objective, string? Assessment, string? Plan, string? NoteTemplateCode, bool Review);
+
+// Saved, at Version. Problems: for "Sign note…", what holds the signature in the Confirm page's words; none, and it can
+// be signed at Version.
+public sealed record DraftSaved(long Version, IReadOnlyList<string> Problems);
+
+// "Add vital signs to Objective…": the latest day's vital signs as text (none when there are none), the day they were
+// taken, and whether it is today.
+public sealed record VitalsOffer(string? Text, string? Day, bool Today);

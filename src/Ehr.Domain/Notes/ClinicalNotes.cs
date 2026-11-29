@@ -92,6 +92,17 @@ public sealed class ClinicalNotes(EhrDbContext db, PhiReader phi, UserContext us
         return new(200, [], draft);
     }
 
+    // "Save draft", or "Sign note…" (`review`), as the Edit page and the desktop's notes API do it: the draft saved
+    // (SaveAsync) and, for a review, what stands in the way of signing it as saved (SigningProblemsAsync). Problems:
+    // what wasn't saved, or what holds the signature once saved; with none and a review, it can be signed at the
+    // saved draft's version.
+    public async Task<(NoteResult Result, IReadOnlyList<string> Problems)> SaveForEditorAsync(
+        Guid patient, Guid id, long version, NoteContent content, bool review, CancellationToken cancel, string? template = null)
+    {
+        var result = await SaveAsync(patient, id, version, content, cancel, template);
+        return review && result.Draft is { } saved ? (result, await SigningProblemsAsync(saved, cancel)) : (result, result.Errors);
+    }
+
     // Discards the author's own unsigned draft, for good. The database empties the row, sets the time and refuses every
     // later change (db/policies/51-draft-discard.sql); the apps then read it as a draft that isn't there
     // (PhiReader.ReadDraftAsync). `version` is the draft's as its author last saw it, as for saving and signing: text

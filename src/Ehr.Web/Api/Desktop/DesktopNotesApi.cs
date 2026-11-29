@@ -66,6 +66,10 @@ static class DesktopNotesApi
         notes.MapGet("", NotesAsync);
         notes.MapGet("/{noteId:guid}", NoteAsync);
         notes.MapGet("/drafts/{draftId:guid}", DraftAsync);
+        notes.MapPost("/drafts", StartDraftAsync);
+        notes.MapGet("/drafts/{draftId:guid}/edit", EditorAsync);
+        notes.MapPost("/drafts/{draftId:guid}/save", SaveDraftAsync);
+        notes.MapGet("/drafts/{draftId:guid}/vitals", VitalsAsync);
         notes.MapPost("/drafts/{draftId:guid}/sign", SignAsync);
         notes.MapPost("/drafts/{draftId:guid}/discard", DiscardAsync);
         notes.MapPost("/{noteId:guid}/addenda", AddAddendumAsync);
@@ -180,6 +184,109 @@ static class DesktopNotesApi
             return copy => Results.Ok(new DraftAnswer(
                 draft.Id, draft.Version, Sections(NoteSections.AsSaved(draft)), signing, discarding, openDictation, atTheClinic, onPrem.IsReachable, copy,
                 clinic.Id));
+        }, cancellationToken);
+
+    // "New note", as the chart's button: a draft of the clinician's own, for a patient on their panel only.
+    static Task<IResult> StartDraftAsync(
+        Guid id, EhrDbContext db, ChartAccess access, ClinicalNotes notes, NoteWriteAuthority authority, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(db, async () =>
+        {
+            var gate = await access.GateAsync(id, cancellationToken);
+            if (!gate.Open)
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            if (!gate.OnPanel)
+            {
+                return Refused(StatusCodes.Status403Forbidden, [WriteOffPanel]);
+            }
+
+            if (!authority.IsPrimaryHost)
+            {
+                return Refused(StatusCodes.Status503ServiceUnavailable, ["Saving or signing needs the clinic's server. Your work is still here."]);
+            }
+
+            return await notes.CreateAsync(id, cancellationToken) is { } draft
+                ? Results.Ok(new DraftStarted(draft.Id, draft.Version))
+                : Refused(StatusCodes.Status403Forbidden, [WriteOffPanel]);
+        }, cancellationToken);
+
+    // The Edit page's reads, in its order, recorded as it records them.
+    static Task<IResult> EditorAsync(
+        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalNotes notes, AuditSource site, ClinicTime clinic,
+        OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        {
+            var gate = await access.GateAsync(id, cancellationToken);
+            if (!gate.Open || await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            {
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
+            }
+
+            if (await phi.ReadDraftAsync(draftId, id, cancellationToken, tracking: false) is not { } draft)
+            {
+                return _ => Refused(StatusCodes.Status404NotFound, NoteResult.Missing.Errors);
+            }
+
+            if (await phi.SignedDraftAsync(draftId, id, cancellationToken) is not null)
+            {
+                return _ => Refused(StatusCodes.Status409Conflict, AlreadySigned);
+            }
+
+            var reviews = await phi.AiReviewsAsync(draftId, AuditParts.NoteDraft, cancellationToken);
+            var waiting = onPrem.IsReachable
+                ? await phi.WaitingChartProposalsAsync([.. reviews.Select(r => r.Id)], AuditParts.NoteDraft, cancellationToken)
+                : [];
+            var content = NoteContent.From(draft);
+            var templates = await notes.TemplatesAsync(cancellationToken);
+            var origin = NoteContent.OriginOf(draft) switch { NoteOrigin.History => "history", NoteOrigin.Body => "body", _ => "sections" };
+            return copy => Results.Ok(new EditorAnswer(
+                draft.Id, draft.Version, content.Subjective, content.Objective, content.Assessment, content.Plan, origin, draft.NoteTemplateCode,
+                [.. templates.Select(t => new VisitType(t.Code, t.Title, $"{t.Title}: {t.SubjectivePrompt}", $"{t.Title}: {t.ObjectivePrompt}",
+                    $"{t.Title}: {t.AssessmentPrompt}", $"{t.Title}: {t.PlanPrompt}"))],
+                NoteSections.Definitions, Sections(NoteSections.AsSaved(draft)),
+                reviews.Any(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording), waiting.Count, onPrem.IsReachable, copy, clinic.Id));
+        }, cancellationToken);
+
+    // The Edit page's Save and Review posts: saved at the version the editor last had acknowledged, and, for "Sign
+    // note…", checked for signing (ClinicalNotes.SaveForEditorAsync).
+    static Task<IResult> SaveDraftAsync(
+        Guid id, Guid draftId, SaveDraftRequest request, EhrDbContext db, ChartAccess access, ClinicalNotes notes, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        InTransactionAsync(db, async () =>
+        {
+            if (await access.GateAsync(id, cancellationToken) is not { Open: true })
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            var content = new NoteContent(request.Subjective ?? "", request.Objective ?? "", request.Assessment ?? "", request.Plan ?? "");
+            var template = string.IsNullOrEmpty(request.NoteTemplateCode) ? null : request.NoteTemplateCode;
+            var (result, problems) = await notes.SaveForEditorAsync(id, draftId, request.Version, content, request.Review, cancellationToken, template);
+            return result.Draft is { } saved ? Results.Ok(new DraftSaved(saved.Version, problems)) : Answer(result.Status, result.Errors, "note");
+        }, cancellationToken);
+
+    // "Add vital signs to Objective…": as the Edit page's Vitals handler, for a patient on the clinician's panel and their
+    // own unsigned draft only; otherwise not found, nothing read. Read as the vital signs page reads them.
+    static Task<IResult> VitalsAsync(
+        Guid id, Guid draftId, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
+        CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        {
+            if (await access.GateAsync(id, cancellationToken) is not { Open: true })
+            {
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
+            }
+
+            if (!await phi.IsAssignedAsync(id, cancellationToken) || !await phi.OwnsUnsignedDraftAsync(draftId, id, cancellationToken))
+            {
+                return _ => Refused(StatusCodes.Status404NotFound, NoteResult.Missing.Errors);
+            }
+
+            var offer = ObjectiveVitals.Of(await phi.ObjectiveVitalsAsync(id, clinic, cancellationToken), clinic);
+            return _ => Results.Ok(new VitalsOffer(offer.Text, offer.Day, offer.Today));
         }, cancellationToken);
 
     // The Confirm page's post: SignAsync alone, as the page's post calls it.
@@ -338,6 +445,9 @@ static class DesktopNotesApi
     }
 
     static readonly string[] SummaryFields = ["talkedAbout", "found", "nextSteps"];
+
+    // "To write a note, add this patient to My patients.", as the chart says it.
+    const string WriteOffPanel = "To write a note, add this patient to My patients.";
 
     static readonly string[] NoteUnavailable = ["This note is unavailable."];
 
