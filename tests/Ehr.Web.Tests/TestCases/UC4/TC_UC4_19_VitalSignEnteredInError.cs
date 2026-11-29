@@ -95,7 +95,7 @@ public class TC_UC4_19_VitalSignEnteredInError(WebApps apps) : IClassFixture<Web
         Assert.Matches("(?s)<strong>Blood pressure</strong>\\s*126/80 mmHg\\s*<span class=\"sc-tag sc-tag--warning\">High</span>\\s*<span class=\"sc-muted\">", chart);
         Assert.Matches("(?s)<strong>Weight</strong>\\s*79 kg", chart);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var results = await portal.Client.GetStringAsync("/portal/results", Cancel);
         Assert.Contains("Latest 126 mmHg, up from 108.", Words(results));
         foreach (var view in new[] { chart, await offline.Content.ReadAsStringAsync(Cancel), results, await session.Client.GetStringAsync(Path(patient), Cancel) })

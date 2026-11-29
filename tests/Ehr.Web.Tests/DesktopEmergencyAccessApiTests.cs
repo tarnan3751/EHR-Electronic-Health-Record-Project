@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -12,12 +11,12 @@ using Ehr.Domain.Patients;
 using Ehr.Testing;
 using Ehr.Web.Api.Desktop;
 using Ehr.Web.CloudAudit;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using NpgsqlTypes;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using PatientChart = Ehr.Domain.Phi.PatientChart;
 using PhiReader = Ehr.Domain.Phi.PhiReader;
 
@@ -28,7 +27,8 @@ namespace Ehr.Web.Tests;
 // kept, and "Add to my patients" and "Remove from my patients", each by the web's rules (BreakGlass, ChartAccess), with
 // its words and its audit rows; and the chart's new optional fields. The panel, search and panel chart themselves are in
 // DesktopPatientsApiTests.
-public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Patients)]
+public class DesktopEmergencyAccessApiTests(WebApps apps)
 {
     const string Reason = EmergencyAccessFlows.Reason;
 
@@ -133,7 +133,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         await AnswerAsync<EmergencyAccessStarted>(await PostAsync(apps.OnPrem, Start(patient), token, new { reason = Reason }));
 
         Assert.Equal(2, await apps.AuditEventsAsync(AuditActions.BreakGlass, actorId: clinician.Id, patientId: patient));
-        var chart = await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(patient), token);
+        var chart = await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(patient), token);
         Assert.Null(chart.EmergencyAccess);
     }
 
@@ -154,7 +154,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         var started = await AnswerAsync<EmergencyAccessStarted>(await PostAsync(apps.OnPrem, Start(patient), token, new { reason = Reason }));
 
         var since = DateTimeOffset.UtcNow;
-        using var response = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get, Shown(patient), token);
+        using var response = await DesktopHttp.SendAsync(apps.OnPrem, HttpMethod.Get, Shown(patient), token);
         var body = await response.Content.ReadAsStringAsync(Cancel);
         var desktopReads = await ReadsSinceAsync(clinician.Id, patient, since);
         since = DateTimeOffset.UtcNow;
@@ -176,7 +176,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         var access = Guid.Parse((await apps.QueryAsync("SELECT id::text FROM ehr.break_glass_accesses WHERE patient_id = @p", ("p", patient))).Single());
         await EmergencyAccessFlows.EndAsync(apps, access);
         var reads = await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id, patientId: patient);
-        using var ended = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get, Shown(patient), token);
+        using var ended = await DesktopHttp.SendAsync(apps.OnPrem, HttpMethod.Get, Shown(patient), token);
         await AssertNotYoursAsync(ended, NotYours);
         Assert.Equal(reads, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id, patientId: patient));
     }
@@ -192,19 +192,19 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
 
         foreach (var path in new[] { Chart(access.Patient), Chart(access.Patient) + "?emergencyAccess=false" })
         {
-            using var refused = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get, path, token);
+            using var refused = await DesktopHttp.SendAsync(apps.OnPrem, HttpMethod.Get, path, token);
             await AssertNotYoursAsync(refused, NotYours);
         }
 
         Assert.Equal(reads, await ReadsAsync(access.Clinician.Id, access.Patient));
-        Assert.NotNull((await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(access.Patient), token)).EmergencyAccess);
+        Assert.NotNull((await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(access.Patient), token)).EmergencyAccess);
 
         var mine = await apps.InsertPatientAsync("Synthetic", "Optinpaneldesk");
         await apps.AssignAsync(access.Clinician, mine);
         foreach (var path in new[] { Chart(mine), Shown(mine) })
         {
             var since = DateTimeOffset.UtcNow;
-            var answer = await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, path, token);
+            var answer = await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, path, token);
             Assert.Null(answer.EmergencyAccess);
             Assert.Equal(["patients offline"], await ReadsSinceAsync(access.Clinician.Id, mine, since));
         }
@@ -239,10 +239,10 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         await apps.AssignAsync(clinician, patient);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
 
-        var first = await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(patient), token);
+        var first = await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(patient), token);
         await apps.InsertConditionAsync(patient, "Essential hypertension");
-        var second = await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(patient), token);
-        var cloud = await DesktopPatientsApiTests.ReadAsync<PatientList>(apps.Cloud, "/api/desktop/patients/panel", token);
+        var second = await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(patient), token);
+        var cloud = await DesktopHttp.ReadAsync<PatientList>(apps.Cloud, "/api/desktop/patients/panel", token);
 
         Assert.True(NpgsqlLogSequenceNumber.Parse(second.Copy.Position!) > NpgsqlLogSequenceNumber.Parse(first.Copy.Position!));
         Assert.Equal(AuditSources.Cloud, cloud.Copy.Site);
@@ -261,7 +261,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
 
         foreach (var app in new[] { apps.OnPrem, apps.Cloud })
         {
-            using var response = await DesktopSignInTests.PostAsync(app, "/api/desktop/offline-panel", token);
+            using var response = await DesktopHttp.PostAsync(app, "/api/desktop/offline-panel", token);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal([AuditSources.OnPrem], response.Headers.GetValues(DesktopApi.CopySiteHeader));
             Assert.True(NpgsqlLogSequenceNumber.TryParse(Assert.Single(response.Headers.GetValues(DesktopApi.CopyPositionHeader)), out _));
@@ -296,7 +296,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
     {
         var access = await EmergencyAccessFlows.GrantAsync(apps, "Dr. Desktop Offline Glass");
         var token = await apps.DesktopSignInAsync(apps.OnPrem, access.Clinician);
-        await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(access.Patient), token);
+        await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(access.Patient), token);
 
         Assert.DoesNotContain(access.Patient, await OfflinePanelAsync(token));
 
@@ -330,9 +330,9 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         // Again: nothing changes, as on the page.
         Assert.Equal(new PanelChange(true), await AnswerAsync<PanelChange>(await PostAsync(apps.OnPrem, Assign(patient), token, null)));
         Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.Insert, actorId: clinician.Id, patientId: patient, table: "patient_assignments"));
-        Assert.Contains(patient, (await DesktopPatientsApiTests.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/panel", token)).Patients.Select(p => p.Id));
+        Assert.Contains(patient, (await DesktopHttp.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/panel", token)).Patients.Select(p => p.Id));
         var since = DateTimeOffset.UtcNow;
-        var panelChart = await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(patient), token);
+        var panelChart = await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(patient), token);
         Assert.Null(panelChart.EmergencyAccess);
         Assert.Equal(["patients offline"], await ReadsSinceAsync(clinician.Id, patient, since));
         // The access is still recorded, and still in force.
@@ -342,8 +342,8 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         Assert.False(removed.OnPanel);
         Assert.InRange(removed.EmergencyAccess!.Until, started.Until.AddMilliseconds(-1), started.Until.AddMilliseconds(1));
         Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.Update, actorId: clinician.Id, patientId: patient, table: "patient_assignments"));
-        Assert.DoesNotContain(patient, (await DesktopPatientsApiTests.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/panel", token)).Patients.Select(p => p.Id));
-        Assert.NotNull((await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(patient), token)).EmergencyAccess);
+        Assert.DoesNotContain(patient, (await DesktopHttp.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/panel", token)).Patients.Select(p => p.Id));
+        Assert.NotNull((await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Shown(patient), token)).EmergencyAccess);
 
         // The same rows as the page's buttons leave, besides the reads the page's chart makes as it loads.
         var web = await EmergencyAccessFlows.GrantAsync(apps, "Dr. Web Assign");
@@ -389,7 +389,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
             }
         }
 
-        using (var chart = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get, Chart(patient), adminToken))
+        using (var chart = await DesktopHttp.SendAsync(apps.OnPrem, HttpMethod.Get, Chart(patient), adminToken))
         {
             Assert.Equal(HttpStatusCode.Forbidden, chart.StatusCode);
         }
@@ -429,7 +429,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         var patient = await apps.InsertPatientAsync("Synthetic", "Codedesk");
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
 
-        using var refused = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get, Chart(patient), token);
+        using var refused = await DesktopHttp.SendAsync(apps.OnPrem, HttpMethod.Get, Chart(patient), token);
         var body = JsonNode.Parse(await refused.Content.ReadAsStringAsync(Cancel))!.AsObject();
         Assert.Equal(["problem", "code", "copy"], body.Select(p => p.Key));
         Assert.Equal((NotYours, "not-on-panel"), (body["problem"]!.GetValue<string>(), body["code"]!.GetValue<string>()));
@@ -455,7 +455,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         var forwarded = apps.Forwarded.Count;
 
         var started = await AnswerAsync<EmergencyAccessStarted>(await PostAsync(apps.Cloud, Start(patient), token, new { reason = Reason }));
-        var chart = await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.Cloud, Shown(patient), token);
+        var chart = await DesktopHttp.ReadAsync<ChartAnswer>(apps.Cloud, Shown(patient), token);
         await apps.ShipCloudAuditAsync();
 
         Assert.Contains($"POST {Start(patient)}", apps.Forwarded.Skip(forwarded));
@@ -475,9 +475,9 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
             Assert.Equal("""{"problem":"Not saved. The clinic's server can't be reached."}""", await refused.Content.ReadAsStringAsync(Cancel));
         }
 
-        var shown = await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.CloudCutOff, Shown(patient), token);
+        var shown = await DesktopHttp.ReadAsync<ChartAnswer>(apps.CloudCutOff, Shown(patient), token);
         Assert.InRange(shown.EmergencyAccess!.Until, started.Until.AddMilliseconds(-1), started.Until.AddMilliseconds(1));
-        using var notNow = await DesktopPatientsApiTests.SendAsync(apps.CloudCutOff, HttpMethod.Get, Shown(other), token);
+        using var notNow = await DesktopHttp.SendAsync(apps.CloudCutOff, HttpMethod.Get, Shown(other), token);
         await AssertNotYoursAsync(notNow, "Not one of your patients. Breaking the glass needs the clinic's server.");
         Assert.Empty(await apps.QueryAsync("SELECT id::text FROM ehr.break_glass_accesses WHERE patient_id = @p", ("p", other)));
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Insert, actorId: clinician.Id, patientId: patient, table: "patient_assignments"));
@@ -485,7 +485,7 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         // Reachable again: "Add to my patients" is forwarded, and the cloud's copy then has the patient on the panel.
         await AnswerAsync<PanelChange>(await PostAsync(apps.Cloud, Assign(patient), token, null));
         Assert.Contains($"POST {Assign(patient)}", apps.Forwarded.Skip(forwarded));
-        Assert.Null((await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.Cloud, Chart(patient), token)).EmergencyAccess);
+        Assert.Null((await DesktopHttp.ReadAsync<ChartAnswer>(apps.Cloud, Chart(patient), token)).EmergencyAccess);
     }
 
     // The new optional fields: a diagnosis's code, "No known allergies" with when and by whom, the names apart, and the
@@ -515,19 +515,19 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
 
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
 
-        var first = (await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(recorded), token)).Chart;
+        var first = (await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(recorded), token)).Chart;
         Assert.Equal(("Fieldsdesk", "Ada", "Ada Fieldsdesk"), (first.FamilyName, first.GivenName, first.Name));
         Assert.Equal("J30.2", Assert.Single(first.Conditions).Code);
         Assert.Equal("none-known", first.AllergyStatus);
         Assert.Equal("Dr. Desktop Fields", first.NoKnownAllergiesRecordedBy);
         Assert.InRange(first.NoKnownAllergiesRecordedAt!.Value, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(1));
 
-        var second = (await DesktopPatientsApiTests.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(seeded), token)).Chart;
+        var second = (await DesktopHttp.ReadAsync<ChartAnswer>(apps.OnPrem, Chart(seeded), token)).Chart;
         Assert.Equal(new DateTimeOffset(2025, 3, 4, 10, 0, 0, TimeSpan.Zero), second.NoKnownAllergiesRecordedAt);
         Assert.Null(second.NoKnownAllergiesRecordedBy);
 
         // The plain chart, as JSON: the fields it always had, the names, and nothing else new.
-        using var response = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get, Chart(plain), token);
+        using var response = await DesktopHttp.SendAsync(apps.OnPrem, HttpMethod.Get, Chart(plain), token);
         var answer = JsonNode.Parse(await response.Content.ReadAsStringAsync(Cancel))!.AsObject();
         Assert.Equal(["chart", "copy"], answer.Select(p => p.Key));
         var chart = answer["chart"]!.AsObject();
@@ -538,8 +538,8 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
         Assert.Equal(["display", "onsetDate"], chart["conditions"]![0]!.AsObject().Select(p => p.Key));
 
         // The lists name the clinic's time zone.
-        var panel = await DesktopPatientsApiTests.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/panel", token);
-        var search = await DesktopPatientsApiTests.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/search?name=Fieldsdesk", token);
+        var panel = await DesktopHttp.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/panel", token);
+        var search = await DesktopHttp.ReadAsync<PatientList>(apps.OnPrem, "/api/desktop/patients/search?name=Fieldsdesk", token);
         Assert.Equal(("UTC", "UTC"), (panel.ClinicTimeZone, search.ClinicTimeZone));
     }
 
@@ -567,50 +567,23 @@ public class DesktopEmergencyAccessApiTests(WebApps apps) : IClassFixture<WebApp
 
     async Task<List<Guid>> OfflinePanelAsync(string token)
     {
-        using var response = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var response = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return [.. (await response.Content.ReadFromJsonAsync<List<CachedChart>>(JsonSerializerOptions.Web, Cancel))!.Select(c => c.Id)];
     }
 
     // "action table" for each event by the account about the patient that isn't a read, sorted.
-    async Task<List<string>> WritesAsync(Guid actor, Guid patient) => await apps.QueryAsync(
-        "SELECT action || ' ' || coalesce(table_name, '-') FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND NOT action = ANY(@reads) ORDER BY 1",
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads));
+    Task<List<string>> WritesAsync(Guid actor, Guid patient) =>
+        apps.AuditAsync("action || ' ' || coalesce(table_name, '-')", patient, actor, kind: Audited.Others);
 
     async Task<List<string>> ReadsAsync(Guid actor, Guid patient) => await ReadsSinceAsync(actor, patient, DateTimeOffset.MinValue);
 
     // "table part" for each read of the patient by the account since the moment given, sorted.
-    async Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
+    Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("table_name || ' ' || coalesce(part, 'none')", patient, actor, since, Audited.Reads);
 
     // Each administrator's inbox item for an access, without its IDs: its kind, summary and whether it is done.
     async Task<List<string>> ItemShapesAsync(Guid access) => await apps.QueryAsync(
         "SELECT recipient_id::text || ' ' || kind || ' ' || coalesce(summary, '') || ' ' || (done_at IS NOT NULL)::text FROM ehr.inbox_items WHERE source_id = @a ORDER BY 1",
         ("a", access));
-
-    static Task<HttpResponseMessage> PostAsync(WebApplicationFactory<Program> app, string path, string token, object? body) =>
-        SendAsync(app, HttpMethod.Post, path, token, body);
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
 }

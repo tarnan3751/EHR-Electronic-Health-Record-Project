@@ -83,7 +83,7 @@ public class TC_UC4_14_VitalSignsSuccessfulFlow(WebApps apps) : IClassFixture<We
         Assert.Matches("<tbody>\\s*<tr>\\s*<td class=\"sc-table__mono\">[^<]*</td>\\s*<td>[^<]*</td>\\s*<td>126/80 mmHg</td>\\s*<td>68/min</td>", chart);
         Assert.Matches("(?s)data-latest-vitals.*?<strong>Blood pressure</strong>\\s*126/80 mmHg\\s*<span class=\"sc-tag sc-tag--warning\">High</span>\\s*<span class=\"sc-trendmark\" data-direction=\"down\">.*?down from 148/92</span></span>\\s*<span class=\"sc-muted\">.*?<strong>Weight</strong>\\s*81 kg.*?<strong>Body mass index</strong>\\s*25 kg/m&#xB2;\\s*<span class=\"sc-tag sc-tag--warning\">High</span>", chart);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         Assert.Matches("\"systolicMmHg\":126,\"diastolicMmHg\":80,\"heartRatePerMinute\":68", await offline.Content.ReadAsStringAsync(Cancel));
     }
 }

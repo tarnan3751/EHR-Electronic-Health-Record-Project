@@ -47,7 +47,7 @@ public class TC_UC14_17_SensitiveNotesAddendaInherit(WebApps apps) : IClassFixtu
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         async Task<string> OfflineAsync()
         {
-            using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+            using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
             return await offline.Content.ReadAsStringAsync(Cancel);
         }
 

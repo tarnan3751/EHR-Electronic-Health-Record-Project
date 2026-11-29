@@ -118,7 +118,7 @@ public class TC_UC22_08_FormsForEachVisit(WebApps apps) : IClassFixture<WebApps>
 
         // The desktop app's offline copy holds none of them, and counts them among what it doesn't keep.
         var token = await apps.DesktopSignInAsync(apps.OnPrem, visit.Clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var copy = await offline.Content.ReadAsStringAsync(Cancel);
         Assert.Contains("\"sensitiveNotKept\":4", copy);
         foreach (var never in new[] { "PHQ", "GAD", "Moderate", "Below mild", "LA65" })

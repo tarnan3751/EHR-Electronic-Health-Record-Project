@@ -5,7 +5,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ehr.Data.Accounts;
-using Ehr.Testing;
 using Ehr.Web.Api.Dictation;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
@@ -14,7 +13,8 @@ namespace Ehr.Web.Tests;
 
 // Discarding a draft from the note editor ("Discard draft…"): its own page asks once, the draft is then gone from the
 // chart and from every page that opened it, and the desktop's draft sync hears of it. All rows are synthetic.
-public class DraftDiscardTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Notes)]
+public class DraftDiscardTests(WebApps apps)
 {
     const string Text = "Synthetic subjective: to be discarded.";
 

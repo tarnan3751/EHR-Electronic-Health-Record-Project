@@ -1,8 +1,6 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
 using Ehr.Web.Api.Desktop;
 using Ehr.Web.CloudAudit;
@@ -10,25 +8,22 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 
 namespace Ehr.Web.Tests;
 
 // The desktop's vital signs and chart lists (DesktopChartEditingApi) where it is hardest to get right: off-site, a clinic
 // on a clock that isn't UTC, a form sent twice or at once with another, the chart closing under it, and the flowsheet's
 // sets. The ordinary flows are in DesktopChartEditingApiTests.
-public class DesktopChartEditingEdgeTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.ChartEditing)]
+public class DesktopChartEditingEdgeTests(WebApps apps)
 {
     static string Base(Guid patient) => $"/api/desktop/patients/{patient}";
 
     const string NotSavedOffSite = """{"problem":"Not saved. The clinic's server can't be reached."}""";
 
-    async Task<(StaffAccount Clinician, Guid Patient, string Token)> PanelPatientAsync(string clinicianName, string family, WebApplicationFactory<Program>? app = null)
-    {
-        var clinician = await apps.CreateStaffAsync(clinicianName, StaffRoles.Clinician);
-        var patient = await apps.InsertPatientAsync("Synthetic", family);
-        await apps.AssignAsync(clinician, patient);
-        return (clinician, patient, await apps.DesktopSignInAsync(app ?? apps.OnPrem, clinician));
-    }
+    Task<(StaffAccount Clinician, Guid Patient, string Token)> PanelPatientAsync(string clinicianName, string family, WebApplicationFactory<Program>? app = null) =>
+        apps.DesktopPanelPatientAsync(clinicianName, family, app);
 
     // Off-site: each read answered from the cloud's copy, naming it, its read queued and recorded as the clinic's would
     // be, with the cloud as source; each write forwarded and saved on the clinic's server. Cut off: every write is a 503
@@ -299,41 +294,6 @@ public class DesktopChartEditingEdgeTests(WebApps apps) : IClassFixture<WebApps>
         ORDER BY 1
         """, ("p", patient));
 
-    async Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT action || ' ' || table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
-
-    static Task<T> ReadAsync<T>(WebApplicationFactory<Program> app, string path, string token) => DesktopPatientsApiTests.ReadAsync<T>(app, path, token);
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<Dictionary<string, string[]>> ProblemsAsync(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors")
-                .EnumerateObject().ToDictionary(p => p.Name, p => p.Value.EnumerateArray().Select(e => e.GetString()!).ToArray());
-        }
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
+    Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("action || ' ' || table_name || ' ' || coalesce(part, 'none')", patient, actor, since, Audited.Reads);
 }

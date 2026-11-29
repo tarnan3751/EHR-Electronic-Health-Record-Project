@@ -62,7 +62,7 @@ public class TC_UC14_07_AddendumSuccessfulFlow(WebApps apps) : IClassFixture<Web
         Assert.True(await apps.AuditEventsAsync(AuditActions.Read, clinician.Id, patient) >= 3);
 
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var copy = await offline.Content.ReadAsStringAsync(Cancel);
         // Signed in four sections (step 14): a desktop build that knows only History is given Subjective and Objective there.
         Assert.Matches("\"notes\":\\[\\{\"signedAt\":\"[^\"]+\",\"signer\":\"Dr. Test\",\"history\":\"Subjective\\\\nSynthetic subjective: cough for two days.\\\\n\\\\nObjective\\\\nSynthetic objective: chest clear.\"", copy);

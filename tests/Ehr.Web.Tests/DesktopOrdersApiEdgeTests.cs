@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data;
@@ -9,11 +8,11 @@ using Ehr.Domain.Orders;
 using Ehr.Domain.Phi;
 using Ehr.Web.Api.Desktop;
 using Ehr.Web.CloudAudit;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 
 namespace Ehr.Web.Tests;
 
@@ -21,7 +20,8 @@ namespace Ehr.Web.Tests;
 // whatever type its address names; off-site, through the cloud app's copy, forwarded and cut off; what each route
 // records, against the page's; a refill request no longer renewable and the patient's one email; the database's own
 // late refusals; and the collection time on a clinic clock that isn't UTC.
-public class DesktopOrdersApiEdgeTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Orders)]
+public class DesktopOrdersApiEdgeTests(WebApps apps)
 {
     static string Orders(Guid patient) => $"/api/desktop/patients/{patient}/orders";
 
@@ -376,13 +376,7 @@ public class DesktopOrdersApiEdgeTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(["718-7 13 normal"], await ResultTests.FiledAsync(apps, patient));
     }
 
-    async Task<(StaffAccount Clinician, Guid Patient, string Token)> OnPanelAsync(string family)
-    {
-        var clinician = await apps.CreateStaffAsync($"Dr. {family}", StaffRoles.Clinician);
-        var patient = await apps.InsertPatientAsync("Synthetic", family);
-        await apps.AssignAsync(clinician, patient);
-        return (clinician, patient, await apps.DesktopSignInAsync(apps.OnPrem, clinician));
-    }
+    Task<(StaffAccount Clinician, Guid Patient, string Token)> OnPanelAsync(string family) => apps.DesktopPanelPatientAsync($"Dr. {family}", family);
 
     async Task<Guid> SignedAsync(Guid patient, string token, OrderRequest order) =>
         (await AnswerAsync<OrderSigned>(await SendAsync(apps.OnPrem, HttpMethod.Post, Orders(patient), token, order))).Id;
@@ -418,43 +412,4 @@ public class DesktopOrdersApiEdgeTests(WebApps apps) : IClassFixture<WebApps>
     Task<List<string>> WritesSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => apps.QueryAsync(
         "SELECT action || ' ' || coalesce(table_name, '-') FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND NOT action = ANY(@reads) AND occurred_at >= @since ORDER BY 1",
         ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
-
-    static async Task<List<string>> ErrorsAsync(HttpResponseMessage response, string field)
-    {
-        var body = await response.Content.ReadAsStringAsync(Cancel);
-        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {body}");
-        var errors = JsonDocument.Parse(body).RootElement.GetProperty("errors");
-        Assert.True(errors.TryGetProperty(field, out var messages), body);
-        return [.. messages.EnumerateArray().Select(e => e.GetString()!)];
-    }
-
-    static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string problem, string code)
-    {
-        var body = await response.Content.ReadAsStringAsync(Cancel);
-        Assert.True(response.StatusCode == status, $"{(int)response.StatusCode}: {body}");
-        var refusal = JsonSerializer.Deserialize<Refusal>(body, JsonSerializerOptions.Web)!;
-        Assert.Equal((problem, code), (refusal.Problem, refusal.Code));
-    }
-
-    static async Task<T> ReadAsync<T>(WebApplicationFactory<Program> app, string path, string token) =>
-        await AnswerAsync<T>(await SendAsync(app, HttpMethod.Get, path, token, null));
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, body.GetType(), options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
 }
