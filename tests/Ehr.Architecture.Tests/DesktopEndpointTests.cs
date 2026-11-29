@@ -11,12 +11,13 @@ using Xunit;
 namespace Ehr.Architecture.Tests;
 
 // The desktop app's API (Ehr.Web's Api/Desktop and Api/Sync) as it is mapped. Every endpoint but the sign-in and the
-// updates, which are anonymous, takes only policies of the desktop's token. The patient data under /api/desktop (the
-// offline charts, the patients, drafts and offline dictation) takes DesktopClinician, a clinician's token only, and the
-// administration under /api/desktop/admin takes DesktopAdmin, an administrator's token only, each on those routes and
-// nowhere else; the lock, sign-out, the updates and quick text, which either token may use, take neither. Everything but the sign-in,
-// the lock and sign-out refuses a build older than the minimum (DesktopVersionFilter, marked by DesktopVersionRequired).
-// A route added without these turns this red.
+// updates, which are anonymous, takes only policies of the desktop's token. Every route under /api/desktop is a
+// clinician's patient data, and takes DesktopClinician, a clinician's token only, unless it is listed here as not: the
+// sign-in and the updates, the lock and sign-out, which either token may use, and the administration under
+// /api/desktop/admin, which takes DesktopAdmin, an administrator's token only, and nothing else does. Quick text sync,
+// under /api/sync, takes neither. So a route added under /api/desktop is checked as patient data until someone decides
+// otherwise here. Everything but the sign-in, the lock and sign-out refuses a build older than the minimum
+// (DesktopVersionFilter, marked by DesktopVersionRequired). A route added without these turns this red.
 public class DesktopEndpointTests
 {
     // Anonymous: the sign-in, and the updates, which a copy signed out or wiped fetches too.
@@ -25,8 +26,8 @@ public class DesktopEndpointTests
     // Signed in, and never refused for the version: so an old build's lock opens and it can sign out.
     static readonly string[] Unversioned = ["/api/desktop/unlock", "/api/desktop/sign-out"];
 
-    // The desktop's patient data: a clinician's token only.
-    static readonly string[] PatientData = ["/api/desktop/offline-panel", "/api/desktop/patients/", "/api/desktop/drafts/", "/api/desktop/offline-dictation/"];
+    // Under /api/desktop and not patient data: the anonymous routes, those either token may use, and the administration.
+    static readonly string[] NotPatientData = [.. Anonymous, .. Unversioned];
 
     // What the web's admin pages offer: an administrator's token only (DesktopAdmin).
     const string AdministrationPrefix = DesktopAdminApi.Path + "/";
@@ -62,13 +63,13 @@ public class DesktopEndpointTests
                 problems.Add($"{path} takes a policy that isn't the desktop's token's: {string.Join(", ", named)}.");
             }
 
-            var patientData = PatientData.Any(prefix => path == prefix || (prefix.EndsWith('/') && path.StartsWith(prefix, StringComparison.Ordinal)));
+            var administration = path.StartsWith(AdministrationPrefix, StringComparison.Ordinal);
+            var patientData = path.StartsWith("/api/desktop/", StringComparison.Ordinal) && !administration && !NotPatientData.Contains(path);
             if (patientData != named.Contains(EhrPolicies.DesktopClinician))
             {
                 problems.Add(patientData ? $"{path} is patient data without DesktopClinician." : $"{path} takes DesktopClinician, which an administrator's token can't pass.");
             }
 
-            var administration = path.StartsWith(AdministrationPrefix, StringComparison.Ordinal);
             if (administration != named.Contains(EhrPolicies.DesktopAdmin))
             {
                 problems.Add(administration ? $"{path} is the administration without DesktopAdmin." : $"{path} takes DesktopAdmin, which a clinician's token can't pass.");
