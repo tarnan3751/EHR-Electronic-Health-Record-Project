@@ -3,17 +3,25 @@
 // heading each, with the same tabs, Needs action and Done. Asked of the server each time it's shown
 // (src-tauri/src/inbox.rs): nothing of the inbox is kept on this computer.
 //
-// A clinician's item names its patient, as the page does, and opens where the page's link goes. A conversation opens
-// in the patient's chart, as the chart's Messages screen (messages.js); an item whose screen is another's (a result, a
-// refill request, a note, a pre-visit form's answers) opens the patient's chart for now. "Mark done" is offered where
-// the page offers it, and is sent once: one the server didn't confirm says so, and the list is asked for again.
+// A clinician's item names its patient, as the page does, and opens where the page's link goes: the screen of the
+// patient's chart for it (a conversation, messages.js; results and a refill request, orders/; a note and a pre-visit
+// form's answers, their areas'), over the chart in the Patients view, with the way back to the inbox beside the chart's
+// ("Back to chart", "Back to inbox"). While the views registry lets it (views.js, `borrow`), the app bar still has
+// Inbox as the view shown; otherwise the Patients view is chosen, as before.
+//
+// "Mark done" is offered where the page offers it, and is sent once. Its answer is one notice, which takes the focus:
+// refused ("Nothing to mark."), not confirmed (the list asked for again, to show whether it was done), or not sent
+// ("Not saved. Offline.", with "Try again", the list left as it was); gone once a later try is answered. Done, the list
+// is drawn again with the focus on the next "Mark done".
 
-import { button, byId, el, notice } from '../dom.js';
-import { announced, ask, busy, cell, dash, failureNotice, link, loading, table } from '../admin/common.js';
+import { asAnswer, busy, button, byId, cell, dash, el, empty, failureNotice, focusAnswer, link, loading, muted, notice, stated, table } from '../dom.js';
+import { clinicTime } from '../time.js';
+import { ask } from '../admin/common.js';
 import { inboxView as administratorsInbox } from '../admin/inbox.js';
 import { openChartAction } from '../patients/actions.js';
-import { clinicTime, showChart } from '../patients/parts.js';
-import { setBackToInbox } from './messages.js';
+import { showChart } from '../patients/parts.js';
+// The chart's Messages action, registered as it loads (patients/actions.js), which a conversation opens.
+import './messages.js';
 
 const section = byId('inbox');
 const tabs = [...byId('inbox-tabs').querySelectorAll('a')];
@@ -53,19 +61,23 @@ async function load(focusAt = null) {
   const { value: inbox, failed } = await ask('inbox_items', { done });
   if (run !== loads) return;
   if (failed) {
-    const shown = failureNotice(failed, 'Not shown.', () => load());
+    // "Try again" goes with the list drawn again: the focus, lost with it, goes to the view's title.
+    const shown = failureNotice(failed, 'Not shown.', async () => {
+      await load();
+      if (!document.activeElement || document.activeElement === document.body) section.querySelector('h1')?.focus();
+    });
     if (shown) list.replaceChildren(shown);
     return;
   }
   const parts = [];
-  if (inbox.notNow) parts.push(el('p', { className: 'sc-muted', textContent: inbox.notNow }));
+  if (inbox.notNow) parts.push(muted(inbox.notNow));
   if (!inbox.items.length) {
-    parts.push(el('p', { className: 'sc-empty', textContent: done ? 'Nothing done yet.' : 'Nothing needs your action.' }));
+    parts.push(empty(done ? 'Nothing done yet.' : 'Nothing needs your action.'));
   } else {
     // Each row: when, one line saying what it is, the patient, then what to do about it, on the right.
     parts.push(table('', [[done ? 'Done' : 'Received', 'sc-table__fit'], ['What'], ['Patient', 'sc-table__fit'], ['', 'sc-table__actions']],
       inbox.items.map((item) => row(item, inbox.clinicTimeZone))));
-    if (inbox.more) parts.push(el('p', { className: 'sc-muted', textContent: `Showing the first ${inbox.limit}.` }));
+    if (inbox.more) parts.push(muted(`Showing the first ${inbox.limit}.`));
   }
   list.replaceChildren(...parts);
   if (focusAt !== null) {
@@ -74,23 +86,30 @@ async function load(focusAt = null) {
   }
 }
 
-// The patient's chart, in the Patients view, and on it `then`, a screen of the chart's: as the inbox's links go to the
-// patient's pages on the web.
+// Back to the inbox from a screen an item opened: the Inbox view chosen in the app bar (again, while it is the view
+// shown), which draws the list as it is now, an answered item done.
+const backToInbox = () => byId('views').querySelector('a[data-view="inbox"]').click();
+
+// The patient's chart, in the Patients view's place, and on it `then`, a screen of the chart's: as the inbox's links go
+// to the patient's pages on the web. Kept under the Inbox in the app bar where the registry allows it (views.js gives
+// each view `borrow(id)`, which shows view `id`'s section while this view's link stays current); otherwise the
+// Patients view is chosen, as the person would.
 function openPatient(item, then = null) {
-  byId('views').querySelector('a[data-view="patients-view"]').click();
+  if (!inboxView.borrow?.('patients-view')) byId('views').querySelector('a[data-view="patients-view"]').click();
   showChart({ id: item.patientId, name: item.patientName ?? '', mrn: item.patientMrn ?? '', born: '', onPanel: true });
   if (then) openChartAction(then.id, then.params);
 }
 
 // The chart's screen each kind opens, with what it takes: a conversation (messages.js), a refill request (the orders'
 // "refill-request"), an order's results (the orders' "orders"), a note (the notes' "notes") and a pre-visit form's
-// answers ("forms"). Where the screen's area isn't in this build, openChartAction finds no action and the chart stays.
+// answers ("forms"). Each is given `inbox`, the way back here, to offer beside "Back to chart". Where the screen's area
+// isn't in this build, openChartAction finds no action and the chart stays.
 const screens = {
-  conversation: (source) => ({ id: 'messages', params: { thread: source, fromInbox: true } }),
-  refill: (source) => ({ id: 'refill-request', params: { request: source } }),
-  results: (source) => ({ id: 'orders', params: { results: source } }),
-  note: (source) => ({ id: 'notes', params: { note: source } }),
-  'form-answers': (source) => ({ id: 'forms', params: { response: source } }),
+  conversation: (source) => ({ id: 'messages', params: { thread: source, inbox: backToInbox } }),
+  refill: (source) => ({ id: 'refill-request', params: { request: source, inbox: backToInbox } }),
+  results: (source) => ({ id: 'orders', params: { results: source, inbox: backToInbox } }),
+  note: (source) => ({ id: 'notes', params: { note: source, inbox: backToInbox } }),
+  'form-answers': (source) => ({ id: 'forms', params: { response: source, inbox: backToInbox } }),
 };
 
 function opens(item) {
@@ -118,29 +137,35 @@ function row(item, zone) {
     todo.append(mark);
   }
   const actions = cell('sc-table__actions', todo);
-  if (item.note) actions.append(el('p', { className: 'sc-muted', textContent: item.note }));
+  if (item.note) actions.append(muted(item.note));
   const tr = el('tr', {}, cell('sc-table__mono', clinicTime(item.doneAt ?? item.createdAt, zone)), what, patient, actions);
   tr.dataset.inboxItem = item.kind;
   return tr;
 }
 
-// "Mark done": the list again once answered, whatever the answer, so it shows what the server has now.
+// "Mark done": answered, the list again, so it shows what the server has now; not sent, the list as it was, with the one
+// notice that says so and "Try again", which sends it again.
 async function markDone(item, control) {
   const at = [...list.querySelectorAll('button[data-mark-done]')].indexOf(control);
-  await busy(control, async () => {
-    const { failed } = await ask('inbox_mark_done', { id: item.id });
-    if (failed?.kind === 'stopped') return;
-    let said = null;
-    if (failed?.kind === 'refused') {
-      // The page's words, said as it says them: the item was done already, or isn't this person's.
-      const [state, ...rest] = failed.words.split('. ');
-      said = announced(notice(`${state}.`, rest.join('. '), 'info'), 'info');
-    } else if (failed) {
-      said = failureNotice(failed, 'Not saved.');
-    }
-    notices.replaceChildren(...(said ? [said] : []));
+  await busy(control, () => send(item, at));
+}
+
+async function send(item, at) {
+  const { failed } = await ask('inbox_mark_done', { id: item.id });
+  if (failed?.kind === 'stopped') return;
+  if (!failed) {
+    notices.replaceChildren();
     await load(at);
-  });
+    return;
+  }
+  // The page's words when refused, said as it says them (the item was done already, or isn't this person's), which may
+  // start with their own state; not confirmed, the state and the place to check; not sent, "Not saved. Offline.".
+  const said = asAnswer(failed.kind === 'refused' ? stated('Not saved.', failed.words, 'info')
+    : failed.kind === 'unknown' ? notice('Not confirmed.', 'Check the list before marking it done again.', 'warning')
+      : failureNotice(failed, 'Not saved.', failed.kind === 'unreachable' ? () => send(item, at) : undefined));
+  notices.replaceChildren(...(said ? [said] : []));
+  if (failed.kind !== 'unreachable') await load(null);
+  focusAnswer(notices);
 }
 
 for (const tab of tabs) {
@@ -158,9 +183,6 @@ function clear() {
   notices.replaceChildren();
   list.replaceChildren();
 }
-
-// Back to the inbox from a conversation opened from it: the list as it is now, an answered conversation done.
-setBackToInbox(() => byId('views').querySelector('a[data-view="inbox"]').click());
 
 // The account's roles as the app bar offers its views (views.js), which it has done by the time a view opens, before
 // the views' render: a clinician's Patients, an administrator's Inbox.

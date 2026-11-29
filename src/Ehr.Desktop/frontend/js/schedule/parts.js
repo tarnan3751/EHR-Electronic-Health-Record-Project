@@ -7,7 +7,6 @@ import { el, field, tag } from '../dom.js';
 import { plainDate } from '../time.js';
 import { showChart } from '../patients/parts.js';
 
-export { plainDate } from '../time.js';
 
 // The patients a booking was sent for whose outcome wasn't confirmed (book.js): a later "already booked" for them may
 // be that booking. Forgotten at sign-out (view.js) and once one of theirs is booked.
@@ -26,17 +25,28 @@ export const labeled = (words, required, name, control, prefix) => field(words, 
 
 export const formPrefix = (kind) => `${kind}-${++forms}`;
 
+// A time on the clinic's 24-hour clock, typed and shown as it is written ("14:30", what the server takes), never in this
+// computer's own 12-hour form, which a time control would show ("02:30 PM"). Its label says which clock
+// ("Time (clinic time)"), and a hint how it is written. Also the results' "Time collected" (orders/results.js).
+export function clockInput(label, name, value, id) {
+  const control = el('input', { value: value ?? '', maxLength: 5, autocomplete: 'off', spellcheck: false });
+  return field(label, name, control, { required: true, hint: '24-hour clock, as 14:30.', id });
+}
+
+// The server's label for the time ("Time, clinic time", the web's), written as the guide writes a field's clock:
+// "Time (clinic time)".
+const clockLabel = (label) => label.replace(/^([^,()]+), ([^,()]+)$/, '$1 ($2)');
+
 // The day, time, length and reason fields, opening with `values` ({ day, time, minutes, reason }); `form` is what the
 // server says they offer (WhenForm): the lengths, the time's label and the longest reason.
 export function whenFields(form, values, prefix) {
   const day = el('input', { type: 'date', value: values.day ?? '' });
-  const time = el('input', { type: 'time', value: values.time ?? '' });
   const minutes = el('select', {}, ...form.lengths.map((length) =>
     el('option', { value: String(length), textContent: `${length} minutes`, selected: length === values.minutes })));
   const reason = el('input', { value: values.reason ?? '', maxLength: form.reasonMaxLength, autocomplete: 'off' });
   return [
     labeled('Day', true, 'day', day, prefix),
-    labeled(form.timeLabel, true, 'time', time, prefix),
+    clockInput(clockLabel(form.timeLabel), 'time', values.time, `${prefix}-time`),
     labeled('Length', false, 'minutes', minutes, prefix),
     labeled('Reason (shown to the patient)', true, 'reason', reason, prefix),
   ];
@@ -62,9 +72,25 @@ export function statusTag(status, name) {
   return shown;
 }
 
+// The patient as an appointment's answer names them, as the banner and the chart take them: "Family, Given", the MRN,
+// the date of birth written out, the gender where the answer has it, and the allergies, each a name, or an object with
+// its reaction and whether it is high risk where the answer has those (dom.js patientBanner).
+export function bannerPatient(patient) {
+  const items = patient.allergyStatus === 'listed'
+    ? patient.allergies.map((allergy) => (typeof allergy === 'string'
+      ? { display: allergy, reaction: null, high: false }
+      : { display: allergy.display, reaction: allergy.reaction ?? null, high: Boolean(allergy.high ?? allergy.criticality === 'high') }))
+    : [];
+  return {
+    shown: { name: `${patient.familyName}, ${patient.givenName}`, mrn: patient.mrn, born: plainDate(patient.birthDate), gender: patient.gender ?? '' },
+    allergies: { items, status: patient.allergyStatus },
+  };
+}
+
 // The patient's chart, in the Patients view, opened by its own function, as a chart chosen from its list: the view is
 // chosen in the app bar first, as the person would.
 export function openPatientChart(patient) {
   document.querySelector('#views a[data-view="patients-view"]')?.click();
-  showChart({ id: patient.id, name: `${patient.familyName}, ${patient.givenName}`, mrn: patient.mrn, born: plainDate(patient.birthDate) });
+  const { shown } = bannerPatient(patient);
+  showChart({ id: patient.id, name: shown.name, mrn: shown.mrn, born: shown.born });
 }

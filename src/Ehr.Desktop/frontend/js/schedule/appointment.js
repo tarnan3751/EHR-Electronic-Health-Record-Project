@@ -3,11 +3,15 @@
 // the patient is on the clinician's panel, what can happen to it: check the patient in, mark a no-show, reschedule or
 // cancel with a reason. The server decides whether it opens and may be changed (the chart's gate), holds each change to
 // the page's rules and words, and refuses a change to an appointment someone else changed first; nothing is kept here.
-// "Open chart" opens the patient's chart in the Patients view.
+// The patient's banner heads the screen, as on every page about a patient; "Open chart", beside "Back to schedule",
+// opens the patient's chart in the Patients view.
+//
+// What a change came to is one notice, which takes the focus (dom.js answerNotice): under the title once the appointment
+// is drawn again, or in the form's place when what was typed stays to be sent again.
 
-import { actions, button, el, notice } from '../dom.js';
-import { announced, ask, busy, failureNotice, loading, showFields } from '../admin/common.js';
-import { formPrefix, labeled, openPatientChart, plainDate, statusTag, whenFields, whenValues } from './parts.js';
+import { actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, patientBanner, showFields } from '../dom.js';
+import { ask } from '../admin/common.js';
+import { bannerPatient, formPrefix, labeled, openPatientChart, statusTag, whenFields, whenValues } from './parts.js';
 
 // The appointment open, or being opened: each open has a number of its own, and an answer for any but the current one
 // is dropped, never drawn, so nothing of an appointment left behind lands over the one shown or the day.
@@ -38,10 +42,18 @@ export async function openAppointment(screens, patient, id) {
 
 const title = () => el('h1', { tabIndex: -1, textContent: 'Appointment' });
 
+// The line above the title: the way back to the day, and, once the appointment names its patient, the way on to their
+// chart beside it, with a list link's weight (docs/brand: sc-back).
+function head(context, patient = null) {
+  const line = el('p', {}, backLink('Back to schedule', () => context.screens.back()));
+  if (patient) line.append(' · ', link('Open chart', () => openPatientChart(patient)));
+  return el('div', { className: 'sc-pagehead' }, line);
+}
+
 // Reads the appointment and draws it, with `notices` (what became of a change just sent) under its title. `fresh`: a new
 // open, so the screen is emptied first, never showing the appointment before.
 async function drawAppointment(screen, context, notices = [], fresh = false) {
-  if (fresh || !screen.firstChild) screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), loading());
+  if (fresh || !screen.firstChild) screen.replaceChildren(head(context), title(), loading());
   const { value: shown, failed } = await ask('schedule_appointment', { patient: context.patient, appointment: context.id });
   if (!isCurrent(context)) return;
   if (failed) {
@@ -56,29 +68,17 @@ async function drawAppointment(screen, context, notices = [], fresh = false) {
       await drawAppointment(screen, context);
       if (isCurrent(context)) screen.querySelector('h1').focus();
     });
-    screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), ...notices, notice);
+    screen.replaceChildren(head(context), title(), ...notices, ...(notice ? [notice] : []));
     return;
   }
   render(screen, context, shown, notices);
 }
 
-const success = (words) =>
-  announced(el('p', { className: 'sc-notice sc-notice--success' }, el('span', { className: 'sc-notice__state', textContent: words })), 'success');
-
-// The banner: who the appointment is for, as the page's banner names them.
-function banner(patient) {
-  const allergies = patient.allergyStatus === 'listed'
-    ? el('ul', { className: 'sc-banner__end' }, ...patient.allergies.map((name) => el('li', { className: 'sc-allergy' }, el('strong', { textContent: name }))))
-    : el('span', { className: 'sc-allergy sc-banner__end', textContent: patient.allergyStatus === 'none-known' ? 'No known allergies' : 'Allergies not recorded' });
-  if (patient.allergyStatus === 'listed') allergies.setAttribute('aria-label', 'Allergies');
-  const section = el('section', { className: 'sc-banner' },
-    el('p', { className: 'sc-banner__name', textContent: `${patient.familyName}, ${patient.givenName}` }),
-    el('div', { className: 'sc-banner__meta' },
-      el('span', {}, 'MRN ', el('span', { className: 'sc-banner__mrn', textContent: patient.mrn })),
-      el('span', { textContent: `Born ${plainDate(patient.birthDate)}` })),
-    allergies);
-  section.setAttribute('aria-label', 'Patient');
-  return section;
+// Draws `notices` again with the appointment as it now is, then focuses the answer among them, or the title.
+async function answered(screen, context, notices, drawn = null) {
+  if (drawn) render(screen, context, drawn, notices);
+  else await drawAppointment(screen, context, notices);
+  if (isCurrent(context) && !focusAnswer(screen)) screen.querySelector('h1')?.focus();
 }
 
 function render(screen, context, shown, notices) {
@@ -93,13 +93,16 @@ function render(screen, context, shown, notices) {
   panel.setAttribute('aria-label', 'Appointment');
   const panels = [panel];
   if (shown.canChange) panels.push(arrival(screen, context, shown), reschedule(screen, context, shown), cancel(screen, context, shown));
-  else if (shown.note) panels.push(el('p', { className: 'sc-muted', textContent: shown.note }));
+  else if (shown.note) panels.push(muted(shown.note));
 
-  const chart = button('Open chart', () => openPatientChart(patient), 'sc-btn sc-btn--compact');
   for (const each of notices) each.dataset.outcome = '';
-  // The banner, "Open chart", what a change came to and the panels, a stack apart from one another (docs/brand).
-  screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), el('div', { className: 'sc-stack' },
-    banner(patient), actions(chart), ...notices, el('div', { className: 'sc-split sc-split--even' }, ...panels)));
+  // The line above, then the patient's banner over the title, as the Patients view's chart has them, then what a change
+  // came to and the panels two to a row, a stack apart (docs/brand). The banner has no allergy area when the answer says
+  // nothing of them.
+  const { shown: who, allergies } = bannerPatient(patient);
+  screen.replaceChildren(head(context, patient), el('div', { className: 'sc-stack' },
+    patientBanner(who, { level: 0, allergies: patient.allergyStatus ? allergies : null }), title(),
+    ...notices, el('div', { className: 'sc-split sc-split--even' }, ...panels)));
 }
 
 // Where a form says what its last submit came to.
@@ -120,33 +123,29 @@ async function changed(screen, context, answer, form, formNotice) {
   // An answer for an appointment the person has left: the change was made or not, there is only nothing to draw.
   if (!isCurrent(context)) return;
   if (answer.value) {
-    const done = [success(answer.value.message)];
     // Saved, but no longer open to them (their chart closed meanwhile): the appointment as it now reads to them.
-    if (answer.value.appointment) render(screen, context, answer.value.appointment, done);
-    else await drawAppointment(screen, context, done);
-    if (isCurrent(context)) screen.querySelector('h1')?.focus();
+    await answered(screen, context, [answerNotice(answer.value.message, '', 'success')], answer.value.appointment ?? null);
     return;
   }
   const { failed } = answer;
   if (failed.kind === 'stopped') return;
   if (form && failed.kind === 'refused' && Object.keys(failed.fields).length) {
+    // One notice: the fields' messages beside them, any with no place on the form in it, and the cursor in the first.
     const rest = showFields(form, failed.fields);
-    formNotice.replaceChildren(announced(notice('Not saved.', 'Fix the highlighted fields and try again.', 'danger'), 'danger'),
-      ...(rest ? [failureNotice({ ...failed, words: rest }, 'Not saved.')] : []));
+    formNotice.replaceChildren(answerNotice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
     form.querySelector('[aria-invalid="true"]')?.focus();
     return;
   }
   // Never sent: what was typed stays, to send again once a server answers.
   if (failed.kind === 'unreachable') {
-    formNotice.replaceChildren(failureNotice(failed, 'Not saved.'));
-    formNotice.querySelector('.sc-notice')?.setAttribute('tabindex', '-1');
-    formNotice.querySelector('.sc-notice')?.focus();
+    formNotice.replaceChildren(asAnswer(failureNotice(failed, 'Not saved.')));
+    focusAnswer(formNotice);
     return;
   }
   // Refused for a rule (changed by someone else first, off the panel), not confirmed, or a problem: the appointment as
   // it is now, with why, so the person sees whether the change was saved.
-  await drawAppointment(screen, context, [failureNotice(failed, 'Not saved.')]);
-  if (isCurrent(context)) screen.querySelector('h1')?.focus();
+  const why = asAnswer(failureNotice(failed, 'Not saved.'));
+  await answered(screen, context, why ? [why] : []);
 }
 
 let panels = 0;
@@ -160,7 +159,9 @@ function titled(words) {
 
 function undoneNote() {
   const id = `appointment-note-${++panels}`;
-  return [id, el('p', { className: 'sc-muted', id, textContent: 'This can\'t be undone.' })];
+  const note = muted("This can't be undone.");
+  note.id = id;
+  return [id, note];
 }
 
 function arrival(screen, context, shown) {
