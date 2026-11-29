@@ -147,8 +147,8 @@ for (const tab of tabs) {
   tab.addEventListener('click', (event) => {
     event.preventDefault();
     done = tab.dataset.done === 'true';
-    notices.replaceChildren();
-    list.replaceChildren();
+    showTabs();
+    clear();
     if (roles.clinician) load();
   });
 }
@@ -162,21 +162,31 @@ function clear() {
 // Back to the inbox from a conversation opened from it: the list as it is now, an answered conversation done.
 setBackToInbox(() => byId('views').querySelector('a[data-view="inbox"]').click());
 
+// The account's roles as the app bar offers its views (views.js), which it has done by the time a view opens, before
+// the views' render: a clinician's Patients, an administrator's Staff.
+const offered = (view) => !byId('views').querySelector(`a[data-view="${view}"]`).hidden;
+
 export const inboxView = {
   id: 'inbox',
-  async open() {
-    // Shown as the sign-in's redraw draws the views: their render, which says whose account it is, comes first.
-    await null;
+  // Drawn at once, so that views.js focuses the main screen's heading: an administrator back from a review included.
+  open() {
+    roles = { clinician: offered('patients-view'), admin: offered('staff') };
     showRoles();
     done = false;
     showTabs();
     clear();
+    // Each role's list asks only for its own: neither's command runs for the other.
     if (roles.admin) administratorsInbox.open();
+    else administratorsInbox.close();
     if (roles.clinician) load();
   },
+  // Signed out: nothing of either list stays, nor whose they were.
   close() {
     clear();
     administratorsInbox.close();
+    roles = { clinician: false, admin: false };
+    done = false;
+    showRoles();
   },
   render(view, signedIn) {
     roles = { clinician: Boolean(signedIn && view.lock.clinician), admin: Boolean(signedIn && view.lock.admin) };

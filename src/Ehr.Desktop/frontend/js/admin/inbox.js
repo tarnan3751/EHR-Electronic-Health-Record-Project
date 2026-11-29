@@ -15,6 +15,9 @@ const tabs = [...byId('inbox-tabs').querySelectorAll('a')];
 const inboxScreens = screens(section, () => load());
 let done = false;
 let loads = 0;
+// Shown to an administrator: the tabs ask for this list only then, never for a clinician's sign-in, whose Inbox shares
+// them (inbox/view.js).
+let active = false;
 
 function showTabs() {
   for (const tab of tabs) {
@@ -63,6 +66,7 @@ function row(item) {
 for (const tab of tabs) {
   tab.addEventListener('click', (event) => {
     event.preventDefault();
+    if (!active) return;
     done = tab.dataset.done === 'true';
     showTabs();
     list.replaceChildren();
@@ -74,6 +78,7 @@ export const inboxView = {
   id: 'inbox',
   for: 'admin',
   open() {
+    active = true;
     inboxScreens.main();
     done = false;
     showTabs();
@@ -81,6 +86,7 @@ export const inboxView = {
     load();
   },
   close() {
+    active = false;
     loads += 1;
     inboxScreens.main();
     list.replaceChildren();
