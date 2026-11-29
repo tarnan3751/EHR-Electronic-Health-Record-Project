@@ -75,6 +75,25 @@ public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(8, sheet.Fields.Count);
         Assert.Equal(("UTC", "UTC"), (sheet.ClockName, sheet.ClinicTimeZone));
         Assert.Empty(sheet.Trends);
+
+        // A second set: each sign with two values has a trend, drawn as the page draws it.
+        var second = (await apps.Database.NowAsync()).AddMinutes(-5).ToString("yyyy-MM-ddTHH:mm");
+        using (var again = await SendAsync(HttpMethod.Post, $"{Base(desktop)}/vitals", token,
+            new { values = new Dictionary<string, string> { [VitalTests.Systolic] = "150", [VitalTests.Diastolic] = "95" }, takenAt = second }))
+        {
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        }
+
+        var trends = (await ReadAsync<VitalsAnswer>($"{Base(desktop)}/vitals", token)).Trends;
+        var systolic = trends.Single(t => t.Code == VitalTests.Systolic);
+        Assert.Equal(["150", "128"], systolic.Values.Select(v => v.Shown));
+        Assert.Equal((320, 120, 2), (systolic.Chart!.Width, systolic.Chart.Height, systolic.Chart.Points.Count));
+        Assert.Equal(systolic.Chart.Line, string.Join(' ', systolic.Chart.Points.Select(p => $"{p.X},{p.Y}")));
+        Assert.Equal([false, true], systolic.Chart.Points.Select(p => p.Outside));
+        Assert.NotNull(systolic.Chart.Band);
+        Assert.Equal("Values outside the shaded reference range are diamonds.", systolic.Shapes);
+        var flowsheetPage = await session.Client.GetStringAsync(VitalTests.Path(desktop), Cancel);
+        Assert.Contains($"points=\"{systolic.Chart.Line}\"", flowsheetPage);
     }
 
     // The page's rules and words, by field, and nothing recorded.
@@ -321,6 +340,100 @@ public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
         using var refused = await SendAsync(HttpMethod.Post, $"{Base(other)}/no-known-allergies", token, null);
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         Assert.Equal("An allergy is already recorded.", (await refused.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem);
+    }
+
+    // Another patient's entry, set or readings named under this patient's ID: nothing of theirs is read, shown, changed
+    // or recorded, whichever patient's chart the clinician has open.
+    [Fact]
+    public async Task Another_patients_entry_set_and_readings_are_refused_under_this_patients_id()
+    {
+        var (clinician, mine, token, session) = await PanelPatientAsync("Dr. Desktop Two Charts", "Mineofmine");
+        var theirs = await apps.InsertPatientAsync("Synthetic", "Theirsoftheirs");
+        await apps.AssignAsync(clinician, theirs);
+        var now = await apps.Database.NowAsync();
+        var at = now.AddMinutes(-15).ToString("yyyy-MM-ddTHH:mm:00");
+        using (var recorded = await VitalTests.RecordAtAsync(session.Client, theirs, now.AddMinutes(-15).ToString("yyyy-MM-ddTHH:mm"),
+            (VitalTests.Systolic, "140"), (VitalTests.Diastolic, "90")))
+        {
+            Assert.Equal(HttpStatusCode.OK, recorded.StatusCode);
+        }
+
+        var entry = await AnswerAsync<ChartEntrySaved>(await SendAsync(HttpMethod.Post, $"{Base(theirs)}/lists/allergies/entry", token,
+            new { name = "Peanut", status = "active" }));
+        var theirReadings = (await ReadAsync<VitalSetAnswer>($"{Base(theirs)}/vitals/set?at={at}", token)).Readings.Select(r => r.Id).ToArray();
+        Assert.Single(theirReadings);
+        var states = await VitalTests.StatesAsync(apps, theirs);
+        var since = DateTimeOffset.UtcNow;
+
+        using (var form = await SendAsync(HttpMethod.Get, $"{Base(mine)}/lists/allergies/entry/{entry.Id}", token, null))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, form.StatusCode);
+        }
+
+        using (var change = await SendAsync(HttpMethod.Post, $"{Base(mine)}/lists/allergies/entry/{entry.Id}", token,
+            new { name = "Peanut", status = "resolved" }))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, change.StatusCode);
+        }
+
+        // A new entry sent with their entry's ID as its own: refused by the database, nothing moved.
+        using (var moved = await SendAsync(HttpMethod.Post, $"{Base(mine)}/lists/allergies/entry", token,
+            new { name = "Peanut", status = "resolved", newEntryId = entry.Id }))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, moved.StatusCode);
+        }
+
+        Assert.Empty((await ReadAsync<VitalSetAnswer>($"{Base(mine)}/vitals/set?at={at}", token)).Readings);
+        var errors = await ProblemsAsync(await SendAsync(HttpMethod.Post, $"{Base(mine)}/vitals/set/in-error?at={at}", token,
+            new { chosen = theirReadings, reason = "Synthetic: not this patient's" }));
+        Assert.Equal(["Select at least one reading."], errors["chosen"]);
+
+        Assert.Equal(["active " + theirs], await apps.QueryAsync(
+            "SELECT clinical_status || ' ' || patient_id FROM ehr.allergy_intolerances WHERE id = @id", ("id", entry.Id)));
+        Assert.Equal(states, await VitalTests.StatesAsync(apps, theirs));
+        Assert.Empty(await EventsSinceAsync(clinician.Id, theirs, since));
+        Assert.DoesNotContain(await EventsSinceAsync(clinician.Id, mine, since), e => !e.StartsWith("read ", StringComparison.Ordinal));
+    }
+
+    // Sensitive entries: left out of the lists and their history, counted, unless asked for, which is recorded as a read of
+    // sensitive items; the form for a sensitive entry is recorded as the page records it, a read of sensitive items.
+    [Fact]
+    public async Task Sensitive_entries_are_hidden_unless_asked_for_and_recorded_as_the_pages_record_them()
+    {
+        var (clinician, desktop, token, session) = await PanelPatientAsync("Dr. Desktop Sensitive", "Sensitivedesk");
+        var web = await apps.InsertPatientAsync("Synthetic", "Sensitiveweb");
+        await apps.AssignAsync(clinician, web);
+        var ids = new Dictionary<Guid, Guid>();
+        foreach (var patient in new[] { desktop, web })
+        {
+            ids[patient] = (await AnswerAsync<ChartEntrySaved>(await SendAsync(HttpMethod.Post, $"{Base(patient)}/lists/medications/entry", token,
+                new { name = "sertraline 50 MG Oral Tablet", status = "active", sensitive = true }))).Id;
+        }
+
+        var since = DateTimeOffset.UtcNow;
+        var lists = await ReadAsync<ChartListsAnswer>($"{Base(desktop)}/lists", token);
+        Assert.Equal((0, 1), (lists.Medications.Count, lists.SensitiveHidden));
+        var history = await ReadAsync<ChartHistoryAnswer>($"{Base(desktop)}/lists/history", token);
+        Assert.Equal((0, 1, false), (history.Changes.Count, history.SensitiveHidden, history.SensitiveShown));
+        Assert.Equal(["read patients chart", "read patients lists"], await EventsSinceAsync(clinician.Id, desktop, since));
+
+        since = DateTimeOffset.UtcNow;
+        Assert.Single((await ReadAsync<ChartListsAnswer>($"{Base(desktop)}/lists?sensitive=true", token)).Medications);
+        Assert.Single((await ReadAsync<ChartHistoryAnswer>($"{Base(desktop)}/lists/history?sensitive=true", token)).Changes);
+        Assert.Equal(["read_sensitive patients chart", "read_sensitive patients lists"], await EventsSinceAsync(clinician.Id, desktop, since));
+
+        // The form for a sensitive entry, as the page's.
+        since = DateTimeOffset.UtcNow;
+        using (var page = await session.Client.GetAsync($"/patients/{web}/medications/{ids[web]}", Cancel))
+        {
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        }
+
+        var webEvents = await EventsSinceAsync(clinician.Id, web, since);
+        since = DateTimeOffset.UtcNow;
+        Assert.True((await ReadAsync<ChartEntryAnswer>($"{Base(desktop)}/lists/medications/entry/{ids[desktop]}", token)).Fields.Sensitive);
+        Assert.Equal(webEvents, await EventsSinceAsync(clinician.Id, desktop, since));
+        Assert.Equal(["read_sensitive patients lists"], webEvents);
     }
 
     // The code search: the page's options, a diagnosis with its code; nothing about a patient, nothing recorded.

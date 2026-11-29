@@ -82,6 +82,11 @@ static class DesktopChartEditingApi
 
     static string Number(decimal value) => value.ToString("0.#", CultureInfo.InvariantCulture);
 
+    // A trend's chart as the page's _Trend draws it, in its coordinates.
+    static TrendChart Chart(Trend trend) =>
+        new(Trend.Width, Trend.Height, trend.HasRange ? new TrendBand(trend.Band.Y, trend.Band.Height) : null, trend.Line,
+            [.. trend.Points.Select((point, index) => new TrendMark(Trend.Number(trend.X(index)), Trend.Number(trend.Y(point.Value)), point.IsOutside))]);
+
     // The vital signs page.
     static Task<IResult> FlowsheetAsync(
         Guid id, bool? earlier, bool? showErrors, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
@@ -110,7 +115,9 @@ static class DesktopChartEditingApi
             var trends = sheet.Trends.Select(trend => new VitalTrend(
                 trend.Code, trend.Title, trend.Unit, clinic.IsUtc ? trend.Summary : trend.SummaryIn(clinic),
                 [.. trend.Points.Reverse().Select(point => new TrendValue(point.At, point.Value.ToString("0.####", CultureInfo.InvariantCulture),
-                    point.Flag is null ? null : point.Flag == VitalFlag.FollowUp ? "needs follow-up" : "outside the range"))])).ToList();
+                    point.Flag is null ? null : point.Flag == VitalFlag.FollowUp ? "needs follow-up" : "outside the range"))],
+                Chart(trend),
+                trend.HasRange ? trend.IsScreening ? "Values at or above the shaded band need follow-up and are diamonds." : "Values outside the shaded reference range are diamonds." : null)).ToList();
             return copy => Results.Ok(new VitalsAnswer(
                 NameOf(read.Patient), sets, rows, trends, [.. VitalSigns.Fields.Select(field => new VitalField(field.Code, field.Label, field.Unit))],
                 clinic.Now.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture), gate.OnPanel, gate.OnPanel && onPrem.IsReachable,

@@ -37,8 +37,19 @@ public sealed record FlowsheetCell(string? Shown, IReadOnlyList<string> Flags, I
 
 public sealed record StruckValue(string Shown, string? Reason);
 
-// A trend (_Trend): its title and unit, its summary sentence, and every value, newest first, as its table lists them.
-public sealed record VitalTrend(string Code, string Title, string? Unit, string Summary, IReadOnlyList<TrendValue> Values);
+// A trend (_Trend): its title and unit, its summary sentence, what its shapes mean for a screen reader (Shapes), every
+// value, newest first, as its table lists them, and its chart as the page draws it (Chart).
+public sealed record VitalTrend(
+    string Code, string Title, string? Unit, string Summary, IReadOnlyList<TrendValue> Values, TrendChart? Chart = null, string? Shapes = null);
+
+// The trend's chart in the page's own coordinates (Trend: Width by Height), worked out by the server as the page's SVG is:
+// the reference range's band (absent without a range), the line through the points, and each point, oldest first, a
+// diamond when Outside (flagged), a circle otherwise.
+public sealed record TrendChart(int Width, int Height, TrendBand? Band, string Line, IReadOnlyList<TrendMark> Points);
+
+public sealed record TrendBand(string Y, string Height);
+
+public sealed record TrendMark(string X, string Y, bool Outside);
 
 // Flag: "outside the range", "needs follow-up", or null.
 public sealed record TrendValue(DateTimeOffset TakenAt, string Shown, string? Flag);
