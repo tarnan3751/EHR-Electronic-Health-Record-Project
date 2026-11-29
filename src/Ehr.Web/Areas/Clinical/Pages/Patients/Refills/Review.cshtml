@@ -9,8 +9,7 @@
     var refill = Model.Refill;
     var patient = refill.Patient;
     ViewData["Title"] = "Refill request";
-    var status = refill.Medication.Status;
-    var statusSaid = char.ToUpperInvariant(status[0]) + status[1..].Replace('-', ' ');
+    var statusSaid = refill.Medication.StatusSaid;
 }
 @* Step 13d. Keyboard first (NFR-12): the page opens on "Approve request…", or on the message when only a decline is
    possible; Tab reaches the message and "Decline request". *@
@@ -68,17 +67,9 @@ else
         @* The cursor starts here, unless a decline came back to be fixed: then it is in the message (below). *@
         <p><a class="sc-btn sc-btn--primary" asp-page="/Patients/Orders/New" asp-route-id="@patient.Id" asp-route-type="medication" asp-route-refill="@refill.Id" autofocus="@(Model.Error is null)" data-refill-approve>Approve request…</a></p>
     }
-    else if (status != MedicationStatementStatus.Active)
-    {
-        <p class="sc-notice sc-notice--warning" data-refill-not-renewable><span class="sc-notice__state">Can't be approved.</span> The medication is no longer active on the chart (@statusSaid).</p>
-    }
-    else if (refill.Changed)
-    {
-        <p class="sc-notice sc-notice--warning" data-refill-not-renewable><span class="sc-notice__state">Can't be approved.</span> The medication on the chart has changed since this was asked.</p>
-    }
     else
     {
-        <p class="sc-notice sc-notice--warning" data-refill-not-renewable><span class="sc-notice__state">Can't be approved.</span> The medication on the chart isn't a product the clinic orders.</p>
+        <p class="sc-notice sc-notice--warning" data-refill-not-renewable><span class="sc-notice__state">Can't be approved.</span> @refill.NotRenewable</p>
     }
     <form method="post" asp-page-handler="Decline" class="sc-form" data-refill-decline>
         @if (Model.Error is not null)

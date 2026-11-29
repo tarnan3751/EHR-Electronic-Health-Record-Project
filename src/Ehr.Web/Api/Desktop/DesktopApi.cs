@@ -55,6 +55,8 @@ public static class DesktopApi
         data.MapOfflineDictation();
         // The panel, search and one chart, read-only (DesktopPatientsApi.cs): under this group, so a clinician's only.
         data.MapDesktopPatients();
+        // Orders, results and refill requests (DesktopOrdersApi.cs), under the same group.
+        data.MapDesktopOrders();
         // What the web's admin pages offer, an administrator's only (DesktopAdminApi).
         desktop.MapDesktopAdmin();
         return endpoints;

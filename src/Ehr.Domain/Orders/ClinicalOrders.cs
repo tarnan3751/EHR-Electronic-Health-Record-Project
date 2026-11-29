@@ -237,6 +237,18 @@ public sealed partial class ClinicalOrders(EhrDbContext db)
     // What a replaced order's reason says when the clinician gave none.
     public const string ReplacedReason = "Replaced by a changed order";
 
+    // What is wrong with the reason for discontinuing an order, once trimmed: the discontinue page's rule and words, which
+    // the desktop's orders API holds a discontinuation to too. Null when it can be saved.
+    public static string? DiscontinueReasonProblem(string? reason)
+    {
+        var trimmed = reason?.Trim();
+        return string.IsNullOrEmpty(trimmed)
+            ? "Reason for discontinuing is required."
+            : trimmed.Length > OrderForms.MaximumReasonLength
+            ? $"Reason must be {OrderForms.MaximumReasonLength} characters or less."
+            : null;
+    }
+
     // Discontinues an active order, with the reason: the database sets who and when, and holds the update to that one
     // change (db/policies/60-orders.sql). False when the order is no longer active, or isn't one this clinician may
     // discontinue; nothing is saved then. Only in the page's own transaction.
