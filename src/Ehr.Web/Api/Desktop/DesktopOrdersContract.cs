@@ -9,8 +9,10 @@ namespace Ehr.Web.Api.Desktop;
 // A refusal's stable names, for the desktop to act on rather than the words (Refusal.Code).
 public static class OrderRefusalCodes
 {
-    // Signing: warnings that don't stop the order haven't been shown. The desktop asks for the form with the item
-    // (GET .../orders/form?item=) to show them, and the next "Sign order" sends safetySeen.
+    // Signing: warnings that don't stop the order haven't been shown. The desktop asks for the form again with the
+    // item, the type, and the same replaces, refill or proposal it signs with (GET .../orders/form?type=&item=&replaces=
+    // &refill=&proposal=) to show them, and the next "Sign order" sends safetySeen. A change's form reads the item under
+    // the replaced order's type whatever type is asked for; a refill's is always a medication.
     public const string Notes = "order-notes";
 
     // The order to change or discontinue is no longer active: someone discontinued or changed it first.
