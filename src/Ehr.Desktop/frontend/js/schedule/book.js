@@ -1,0 +1,73 @@
+// "Book appointment", an action of a chart in the Patients view (patients/actions.js), as the web's booking page offers
+// it (Areas/Clinical/Pages/Schedule/New.cshtml): with which clinician, when (the clinic's clock), for how long and why.
+// The server opens the form only for a patient on the clinician's panel and holds a booking to the page's rules and
+// words, refusing a time the clinician is already booked for; nothing is kept here. main.js imports this once, which
+// registers the action.
+
+import { actions, el, notice } from '../dom.js';
+import { registerChartAction } from '../patients/actions.js';
+import { announced, ask, busy, failureNotice, link, loading, showFields } from '../admin/common.js';
+import { formPrefix, labeled, whenFields, whenValues } from './parts.js';
+
+const title = () => el('h2', { tabIndex: -1, textContent: 'Book appointment' });
+
+async function open(patient, screen) {
+  screen.element.replaceChildren(screen.backLink(), title(), loading());
+  screen.element.querySelector('h2').focus();
+  const { value: form, failed } = await ask('schedule_booking_form', { patient: patient.id });
+  if (!screen.isOpen()) return;
+  if (failed) {
+    const shown = failureNotice(failed, 'Not shown.', async () => {
+      await open(patient, screen);
+    });
+    if (shown) screen.element.replaceChildren(screen.backLink(), title(), shown);
+    return;
+  }
+  draw(patient, screen, form);
+  // The heading drawn again takes the focus the loading one had.
+  screen.element.querySelector('h2').focus();
+}
+
+function draw(patient, screen, offered, notices = []) {
+  const prefix = formPrefix('book');
+  const formNotice = el('div', {}, ...notices);
+  const clinician = el('select', {}, ...offered.clinicians.map((each) =>
+    el('option', { value: each.id, textContent: each.name, selected: each.id === offered.clinician })));
+  const submit = el('button', { type: 'submit', className: 'sc-btn sc-btn--primary', textContent: 'Book appointment' });
+  const form = el('form', { className: 'sc-form sc-formcard sc-formcard--wide sc-formgrid', noValidate: true }, formNotice,
+    labeled('Clinician', true, 'clinician', clinician, prefix),
+    ...whenFields(offered.form, { day: offered.day, minutes: offered.minutes }, prefix),
+    actions(submit, link('Cancel', () => screen.close())));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const sent = { patient: patient.id, clinician: clinician.value || null, ...whenValues(form) };
+    const answer = await busy(submit, () => ask('schedule_book', sent));
+    if (!screen.isOpen()) return;
+    if (answer.value) {
+      // Booked: the form again, for the next, with the words for this one.
+      draw(patient, screen, offered, [announced(el('p', { className: 'sc-notice sc-notice--success' },
+        el('span', { className: 'sc-notice__state', textContent: answer.value.message })), 'success')]);
+      screen.element.querySelector('h2').focus();
+      return;
+    }
+    const { failed } = answer;
+    if (failed.kind === 'stopped') return;
+    if (failed.kind === 'refused' && Object.keys(failed.fields).length) {
+      const rest = showFields(form, failed.fields);
+      formNotice.replaceChildren(announced(notice('Not saved.', 'Fix the highlighted fields and try again.', 'danger'), 'danger'),
+        ...(rest ? [failureNotice({ ...failed, words: rest }, 'Not saved.')] : []));
+      form.querySelector('[aria-invalid="true"]')?.focus();
+      return;
+    }
+    // Never sent, refused for a rule (off the panel), not confirmed, or a problem: what was typed stays, with why. Not
+    // sent again: when it wasn't confirmed, the chart's appointments in the web app or the schedule say whether it was.
+    showFields(form, {});
+    formNotice.replaceChildren(failureNotice(failed, 'Not saved.'));
+    const shown = formNotice.querySelector('.sc-notice');
+    shown?.setAttribute('tabindex', '-1');
+    shown?.focus();
+  });
+  screen.element.replaceChildren(screen.backLink(), title(), form);
+}
+
+registerChartAction({ id: 'book-appointment', label: 'Book appointment', open });
