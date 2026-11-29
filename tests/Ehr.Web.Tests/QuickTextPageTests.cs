@@ -73,7 +73,7 @@ public class QuickTextPageTests(WebApps apps) : IClassFixture<WebApps>
 
         using var response = await page.PostAsync("Add", ("Shortcut", shortcut), ("Body", "Second"));
 
-        Assert.Contains($"{shortcut} is already in use.", await ReadAsync(response));
+        Assert.Contains("Shortcut is already in use.", await ReadAsync(response));
         Assert.Equal([(shortcut, "First", 1)], await apps.RowsAsync(shortcut));
     }
 

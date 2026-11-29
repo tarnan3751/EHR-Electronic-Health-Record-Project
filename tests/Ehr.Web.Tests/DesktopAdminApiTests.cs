@@ -9,12 +9,12 @@ using Ehr.Domain.Accounts;
 using Ehr.Domain.Authorization;
 using Ehr.Web.Api.Desktop;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.EmergencyAccessFlows;
 
 namespace Ehr.Web.Tests;
@@ -166,7 +166,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         var invited = await apps.CreateStaffWithoutAuthenticatorAsync("Dr. Half Set Up", StaffRoles.Clinician);
         var page = await (await SignInAsync(apps.OnPrem, self)).Client.GetStringAsync("/admin/staff", Cancel);
 
-        var staff = await ReadAsync<List<StaffMember>>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/staff", token, null));
+        var staff = await AnswerAsync<List<StaffMember>>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/staff", token, null));
 
         Assert.Equal(Count(page, "Desktop sign-ins</a>"), staff.Count);
         foreach (var member in staff)
@@ -192,7 +192,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         var token = await apps.DesktopSignInAsync(apps.OnPrem, adminAccount);
         var email = WebApps.NewEmail();
 
-        var created = await ReadAsync<SetupLink>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff", token,
+        var created = await AnswerAsync<SetupLink>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff", token,
             new { email, displayName = "Dr. Desktop Invited", clinician = true, admin = false }));
 
         Assert.StartsWith("https://", created.Link);
@@ -219,8 +219,9 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("Select at least one role.", errors.GetProperty("roles")[0].GetString());
 
         using var taken = await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff", token, new { email, displayName = "Dr. Again", clinician = true, admin = false });
-        Assert.Equal(HttpStatusCode.Conflict, taken.StatusCode);
-        Assert.Contains("is already taken.", await ProblemAsync(taken));
+        Assert.Equal(HttpStatusCode.BadRequest, taken.StatusCode);
+        var takenErrors = (await taken.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors");
+        Assert.Equal("Email is already in use.", takenErrors.GetProperty("email")[0].GetString());
         Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.StaffInvited, actorId: adminAccount.Id));
     }
 
@@ -245,7 +246,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Contains("Account created.", await Browser.ReadAsync(created));
         }
 
-        await ReadAsync<SetupLink>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff", token,
+        await AnswerAsync<SetupLink>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff", token,
             new { email = WebApps.NewEmail(), displayName = "Dr. Desktop Invited Too", clinician = true, admin = false }));
 
         foreach (var (handler, route) in new[] { ("Reissue", "setup-link"), ("ResetAuthenticator", "reset-authenticator"), ("Disable", "disable"), ("Enable", "enable") })
@@ -256,14 +257,14 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal(HttpStatusCode.OK, answered.StatusCode);
             if (route == "setup-link")
             {
-                var link = await ReadAsync<SetupLink>(answered);
+                var link = await AnswerAsync<SetupLink>(answered);
                 Assert.Equal(onDesktop.Id, link.Id);
                 Assert.Contains($"/sign-in/setup?user={onDesktop.Id}&token=", link.Link);
                 Assert.Contains($"/sign-in/setup?user={onWeb.Id}&amp;token=", html);
             }
             else
             {
-                var message = (await ReadAsync<AdminDone>(answered)).Message;
+                var message = (await AnswerAsync<AdminDone>(answered)).Message;
                 Assert.Contains(WebUtility.HtmlEncode(message.Replace("Dr. Desktop Target", "Dr. Web Target")), html);
             }
         }
@@ -318,14 +319,14 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         string[] tokens = [await apps.DesktopSignInAsync(apps.OnPrem, lost), await apps.DesktopSignInAsync(apps.OnPrem, lost)];
         var page = await (await SignInAsync(apps.OnPrem, adminAccount)).Client.GetStringAsync($"/admin/staff/{lost.Id}/desktop", Cancel);
 
-        var summary = await ReadAsync<DesktopSignInsSummary>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/staff/{lost.Id}/desktop-sign-ins", token, null));
+        var summary = await AnswerAsync<DesktopSignInsSummary>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/staff/{lost.Id}/desktop-sign-ins", token, null));
 
         Assert.Equal((lost.Id, "Dr. Lost Laptop", 2, (string?)null), (summary.Id, summary.DisplayName, summary.Unended, summary.NotNow));
         Assert.Contains("Dr. Lost Laptop has 2 active desktop sign-ins.", page);
         Assert.Contains(WebUtility.HtmlEncode(summary.WhatIsLost), page);
         Assert.Contains(WebUtility.HtmlEncode(summary.RevokeNow), page);
 
-        var revoked = await ReadAsync<DesktopSignInsRevoked>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{lost.Id}/desktop-sign-ins/revoke", token, null));
+        var revoked = await AnswerAsync<DesktopSignInsRevoked>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{lost.Id}/desktop-sign-ins/revoke", token, null));
         Assert.Equal(2, revoked.Revoked);
         Assert.StartsWith("Dr. Lost Laptop's desktop sign-ins are revoked.", revoked.Message);
         Assert.Equal(
@@ -339,11 +340,11 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal([DesktopTokenHandler.Revoked], refused.Headers.GetValues(DesktopTokenHandler.SignInHeader));
         }
 
-        var none = await ReadAsync<DesktopSignInsRevoked>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{lost.Id}/desktop-sign-ins/revoke", token, null));
+        var none = await AnswerAsync<DesktopSignInsRevoked>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{lost.Id}/desktop-sign-ins/revoke", token, null));
         Assert.Equal((0, "Dr. Lost Laptop had no desktop sign-in to revoke."), (none.Revoked, none.Message));
 
         // Their own: this token too is revoked, and says so.
-        var own = await ReadAsync<DesktopSignInsRevoked>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{adminAccount.Id}/desktop-sign-ins/revoke", token, null));
+        var own = await AnswerAsync<DesktopSignInsRevoked>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{adminAccount.Id}/desktop-sign-ins/revoke", token, null));
         Assert.Equal(1, own.Revoked);
         using var self = await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/staff", token, null);
         Assert.Equal([DesktopTokenHandler.Revoked], self.Headers.GetValues(DesktopTokenHandler.SignInHeader));
@@ -400,9 +401,9 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Contains(log.Staff, s => s.Value == adminAccount.Id.ToString());
         }
 
-        var waiting = await ReadAsync<AuditLogPage>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/audit?patient={patient}&review=waiting", token, null));
+        var waiting = await AnswerAsync<AuditLogPage>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/audit?patient={patient}&review=waiting", token, null));
         Assert.Equal([AuditActions.BreakGlass], waiting.Events.Select(e => e.Action));
-        var signIns = await ReadAsync<AuditLogPage>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/audit?actor={clinician.Id}&action={AuditActions.SignIn}", token, null));
+        var signIns = await AnswerAsync<AuditLogPage>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/audit?actor={clinician.Id}&action={AuditActions.SignIn}", token, null));
         Assert.Contains(signIns.Events, e => e.Details?.Contains("test desktop") == true);
     }
 
@@ -425,7 +426,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             ("reader", reader.Id), ("other", other.Id), ("patient", patient));
         var token = await apps.DesktopSignInAsync(apps.OnPrem, await apps.CreateStaffAsync("Desktop Page Reader", StaffRoles.Admin));
         async Task<AuditLogPage> PageAsync(string query) =>
-            await ReadAsync<AuditLogPage>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/audit?patient={patient}{query}", token, null));
+            await AnswerAsync<AuditLogPage>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/audit?patient={patient}{query}", token, null));
 
         // Besides those, the patient's own row was recorded as it was inserted.
         var total = int.Parse((await apps.QueryAsync("SELECT count(*)::text FROM ehr.audit_events WHERE patient_id = @p", ("p", patient))).Single(),
@@ -465,7 +466,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal(HttpStatusCode.OK, before.StatusCode);
         }
 
-        await ReadAsync<AdminDone>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{leaving.Id}/disable", token, null));
+        await AnswerAsync<AdminDone>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{leaving.Id}/disable", token, null));
 
         foreach (var site in new[] { apps.OnPrem, apps.Cloud })
         {
@@ -488,7 +489,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         await EndAsync(apps, onWeb.Id);
 
         // Still in force: shown, and refused as the page refuses it.
-        var inForce = await ReadAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/emergency-access/{onDesktop.Id}", token, null));
+        var inForce = await AnswerAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/emergency-access/{onDesktop.Id}", token, null));
         Assert.False(inForce.Ended);
         using (var early = await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/emergency-access/{onDesktop.Id}/review", token,
             new { outcome = EmergencyAccessOutcomes.Appropriate, note = Note }))
@@ -499,7 +500,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
 
         await EndAsync(apps, onDesktop.Id);
         var html = await web.Client.GetStringAsync($"/admin/emergency-access/{onDesktop.Id}", Cancel);
-        var access = await ReadAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/emergency-access/{onDesktop.Id}", token, null));
+        var access = await AnswerAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/emergency-access/{onDesktop.Id}", token, null));
         Assert.Equal((onDesktop.Patient, onDesktop.Clinician.Id, Reason, true, false, (string?)null), (access.PatientId, access.ClinicianId, access.Reason, access.Ended, access.Own, access.NotNow));
         Assert.Contains(WebUtility.HtmlEncode(access.Clinician), html);
         Assert.Contains(WebUtility.HtmlEncode(access.Reason), html);
@@ -523,7 +524,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Contains("data-review-saved", await Browser.ReadAsync(reviewedOnWeb));
         }
 
-        var reviewed = await ReadAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/emergency-access/{onDesktop.Id}/review", token,
+        var reviewed = await AnswerAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/emergency-access/{onDesktop.Id}/review", token,
             new { outcome = EmergencyAccessOutcomes.Appropriate, note = $"  {Note}  " }));
         Assert.Equal((EmergencyAccessOutcomes.Appropriate, Note), (reviewed.Review!.Outcome, reviewed.Review.Note));
         Assert.StartsWith("Desktop Reviewer (", reviewed.Review.Reviewer);
@@ -550,7 +551,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         var theirs = await GrantAsync(apps, "", clinician: both);
         await EndAsync(apps, theirs.Id);
         var bothToken = await apps.DesktopSignInAsync(apps.OnPrem, both);
-        Assert.True((await ReadAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/emergency-access/{theirs.Id}", bothToken, null))).Own);
+        Assert.True((await AnswerAsync<EmergencyAccessView>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/emergency-access/{theirs.Id}", bothToken, null))).Own);
         using (var own = await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/emergency-access/{theirs.Id}/review", bothToken,
             new { outcome = EmergencyAccessOutcomes.Appropriate, note = Note }))
         {
@@ -571,9 +572,10 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         var access = await GrantAsync(apps, "Dr. Inbox Glass");
         var page = await (await SignInAsync(apps.OnPrem, adminAccount)).Client.GetStringAsync("/inbox", Cancel);
 
-        var inbox = await ReadAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox", token, null));
+        var inbox = await AnswerAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox", token, null));
 
         Assert.Equal(Count(page, "data-inbox-item="), inbox.Items.Count);
+        Assert.Equal("UTC", inbox.ClinicTimeZone);
         var item = Assert.Single(inbox.Items, i => i.EmergencyAccessId == access.Id);
         Assert.Equal(("Break the glass to review", access.Patient), (item.KindName, item.PatientId));
         Assert.Contains(WebUtility.HtmlEncode(item.Summary), page);
@@ -588,9 +590,9 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal(HttpStatusCode.OK, reviewed.StatusCode);
         }
 
-        var done = await ReadAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox?done=true", token, null));
+        var done = await AnswerAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox?done=true", token, null));
         Assert.Contains(done.Items, i => i.EmergencyAccessId == access.Id && i.DoneAt is not null);
-        Assert.DoesNotContain((await ReadAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox", token, null))).Items,
+        Assert.DoesNotContain((await AnswerAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox", token, null))).Items,
             i => i.EmergencyAccessId == access.Id);
     }
 
@@ -626,7 +628,7 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         }
 
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: dual.Id));
-        var done = await ReadAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox?done=true", token, null));
+        var done = await AnswerAsync<AdminInbox>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/inbox?done=true", token, null));
         Assert.Empty(done.Items);
 
         // The web Inbox page, for the same account, as before: every item, the patient by name, and the reads recorded.
@@ -680,9 +682,9 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         // The page says why only when there is a sign-in to revoke.
         var laptop = await apps.CreateStaffAsync("Dr. Remote Laptop", StaffRoles.Clinician);
         await apps.DesktopSignInAsync(apps.OnPrem, laptop);
-        var summary = await ReadAsync<DesktopSignInsSummary>(await SendAsync(apps.CloudCutOff, HttpMethod.Get, $"{Admin}/staff/{laptop.Id}/desktop-sign-ins", token, null));
+        var summary = await AnswerAsync<DesktopSignInsSummary>(await SendAsync(apps.CloudCutOff, HttpMethod.Get, $"{Admin}/staff/{laptop.Id}/desktop-sign-ins", token, null));
         Assert.Equal("Revoking needs the clinic's server.", summary.NotNow);
-        var review = await ReadAsync<EmergencyAccessView>(await SendAsync(apps.CloudCutOff, HttpMethod.Get, $"{Admin}/emergency-access/{other.Id}", token, null));
+        var review = await AnswerAsync<EmergencyAccessView>(await SendAsync(apps.CloudCutOff, HttpMethod.Get, $"{Admin}/emergency-access/{other.Id}", token, null));
         Assert.Equal("Marking an access reviewed needs the clinic's server.", review.NotNow);
         // The pages say the same, cut off.
         var cut = await SignInAsync(apps.Cloud, adminAccount);
@@ -730,16 +732,4 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
 
         return await client.SendAsync(request, Cancel);
     }
-
-    static async Task<T> ReadAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
-
-    static async Task<string> ProblemAsync(HttpResponseMessage response) =>
-        (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem;
 }

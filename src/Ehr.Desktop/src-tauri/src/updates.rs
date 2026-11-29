@@ -1,4 +1,4 @@
-//! The app's updates (the expansion plan's step 20, Tahseen's 15a, proposed FR-70): Tauri's updater, from Rust only, as
+//! The app's updates (Tahseen's 15a, proposed FR-70): Tauri's updater, from Rust only, as
 //! every network call is (the page has no permission for the plugin: capabilities/default.json).
 //!
 //! - **Where from:** the servers this build was made for (sync.rs), in order, at /api/desktop/updates on each
@@ -13,7 +13,7 @@
 //!   puts it away, or a notice that it failed, until a check finds a release to offer again. Accepted, it is downloaded and checked; on macOS the checked app then replaces
 //!   this one on disk at once, and runs from the next start; on Windows its installer runs at Restart now, which a
 //!   recording holds off (quitting instead offers it again at the next start). A start after an update opens on the
-//!   lock (step 19a). There is no going back from inside the app: a bad release is followed by a newer one.
+//!   lock. There is no going back from inside the app: a bad release is followed by a newer one.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -261,7 +261,7 @@ mod tests {
         assert_eq!(shown(Some(&failed), true, false, false), None, "put away");
     }
 
-    /// Step 20's final review: the daily check goes on after an offer is put away or fails, offering a release it
+    /// The daily check goes on after an offer is put away or fails, offering a release it
     /// hasn't offered, or one that failed, again; never over one being got ready or ready.
     #[test]
     fn the_daily_check_goes_on_after_an_offer_is_put_away_or_fails() {

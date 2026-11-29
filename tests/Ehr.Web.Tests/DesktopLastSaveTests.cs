@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
 using Ehr.Web.Api.Desktop;
 using Ehr.Web.Forwarding;
@@ -119,16 +118,13 @@ public class DesktopLastSaveTests(WebApps apps) : IClassFixture<WebApps>
 
     async Task<(string Token, Guid Patient)> ClinicianWithPatientAsync(string name, string family)
     {
-        var clinician = await apps.CreateStaffAsync(name, StaffRoles.Clinician);
-        var patient = await apps.InsertPatientAsync("Synthetic", family);
-        await apps.AssignAsync(clinician, patient);
-        return (await apps.DesktopSignInAsync(apps.OnPrem, clinician), patient);
+        var (_, patient, token) = await apps.DesktopPanelPatientAsync(name, family);
+        return (token, patient);
     }
 
     // "table part source" for each read of the patient, as the audit log holds them.
-    async Task<List<string>> ReadsAsync(Guid patient) => await apps.QueryAsync(
-        "SELECT table_name || ' ' || coalesce(part, 'none') || ' ' || source FROM ehr.audit_events WHERE patient_id = @patient AND action = ANY(@reads)",
-        ("patient", patient), ("reads", AuditActions.Reads));
+    Task<List<string>> ReadsAsync(Guid patient) =>
+        apps.AuditAsync("table_name || ' ' || coalesce(part, 'none') || ' ' || source", patient, kind: Audited.Reads, order: null);
 
     static async Task<ChartAnswer> ChartAsync(HttpResponseMessage response)
     {

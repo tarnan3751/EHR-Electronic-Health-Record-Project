@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
@@ -7,13 +6,15 @@ using Ehr.Data.Audit;
 using Ehr.Web.Api.Desktop;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 
 namespace Ehr.Web.Tests;
 
 // The desktop's orders, results and refill requests (Api/Desktop/DesktopOrdersApi.cs): each route by the web page's rules
 // and words (OrderSigning, ClinicalOrders, LabResults, RefillRequests), recording what the page records, as the same
 // clinician; the chart's gate before anything is read; and the page's checks as field errors with nothing saved.
-public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Orders)]
+public class DesktopOrdersApiTests(WebApps apps)
 {
     static string Orders(Guid patient) => $"/api/desktop/patients/{patient}/orders";
 
@@ -236,7 +237,7 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         var empty = await ReadAsync<ResultsAnswer>(path, token);
         Assert.Empty(empty.Filed);
         Assert.True(empty.OpenToResults && empty.CanEnter && !empty.CanAcknowledge);
-        Assert.Contains(empty.Waiting, test => test.Code == ResultTests.Hemoglobin && test.Hint == "(g/dL; reference 12 to 17.5)");
+        Assert.Contains(empty.Waiting, test => test.Code == ResultTests.Hemoglobin && test.Hint == "(g/dL; reference range 12 to 17.5)");
         Assert.Equal("UTC", empty.ClockName);
 
         var collected = (await apps.Database.NowAsync()).AddMinutes(-5).ToString("yyyy-MM-ddTHH:mm");
@@ -298,7 +299,7 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal([true, false], trend.Points.Select(p => p.Outside));
         Assert.NotNull(trend.Band);
         Assert.Contains("2 values from", trend.Summary);
-        Assert.Contains("Latest 13 g/dL, up from 10. Reference range 12 to 17.5.", trend.Summary);
+        Assert.Contains("Latest 13 g/dL. First 10 g/dL. Reference range 12 to 17.5.", trend.Summary);
         Assert.Equal("Values outside the shaded reference range are diamonds.", trend.Note);
         Assert.Equal(["13", "10, outside the range"], trend.Rows.Select(r => r.Value));
     }
@@ -553,20 +554,6 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(1, await OrderTests.OrdersAsync(apps, patient));
     }
 
-    // An administrator's token is refused at the orders routes before anything runs.
-    [Fact]
-    public async Task An_administrators_token_is_refused()
-    {
-        var admin = await apps.CreateStaffAsync("Desktop Orders Admin", StaffRoles.Admin);
-        var token = await apps.DesktopSignInAsync(apps.OnPrem, admin);
-        var patient = await apps.InsertPatientAsync("Synthetic", "Admindesk");
-        foreach (var (method, path) in Routes(patient, Guid.NewGuid()))
-        {
-            using var response = await SendAsync(method, path, token, method == HttpMethod.Post ? new { } : null);
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        }
-    }
-
     static IEnumerable<(HttpMethod Method, string Path)> Routes(Guid patient, Guid order) =>
     [
         (HttpMethod.Get, Orders(patient)), (HttpMethod.Get, $"{Orders(patient)}/discontinued"), (HttpMethod.Get, $"{Orders(patient)}/form?type=lab"),
@@ -616,41 +603,11 @@ public class DesktopOrdersApiTests(WebApps apps) : IClassFixture<WebApps>
         "SELECT table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) AND occurred_at >= @since ORDER BY 1",
         ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
 
-    static async Task<List<string>> ErrorsAsync(HttpResponseMessage response, string field)
-    {
-        var body = await response.Content.ReadAsStringAsync(Cancel);
-        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {body}");
-        var errors = JsonDocument.Parse(body).RootElement.GetProperty("errors");
-        Assert.True(errors.TryGetProperty(field, out var messages), body);
-        return [.. messages.EnumerateArray().Select(e => e.GetString()!)];
-    }
-
-    static async Task<Refusal> RefusalAsync(HttpResponseMessage response, HttpStatusCode status)
-    {
-        var body = await response.Content.ReadAsStringAsync(Cancel);
-        Assert.True(response.StatusCode == status, $"{response.RequestMessage?.RequestUri}: {(int)response.StatusCode}: {body}");
-        return JsonSerializer.Deserialize<Refusal>(body, JsonSerializerOptions.Web)!;
-    }
-
-    static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string problem, string code)
-    {
-        var refusal = await RefusalAsync(response, status);
-        Assert.Equal((problem, code), (refusal.Problem, refusal.Code));
-    }
-
     async Task<T> ReadAsync<T>(string path, string token) => await AnswerAsync<T>(await SendAsync(HttpMethod.Get, path, token, null));
 
     Task<HttpResponseMessage> PostAsync(string path, string token, object body) => SendAsync(HttpMethod.Post, path, token, body);
 
-    async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, body.GetType(), options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(apps.OnPrem).SendAsync(request, Cancel);
-    }
+    Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string token, object? body) => DesktopHttp.SendAsync(apps.OnPrem, method, path, token, body);
 
     static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
     {

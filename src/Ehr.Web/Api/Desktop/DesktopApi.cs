@@ -8,6 +8,7 @@ using Ehr.Domain.Authorization;
 using Ehr.Domain.Phi;
 using Ehr.Web.Api.Dictation;
 using Microsoft.EntityFrameworkCore;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 
 namespace Ehr.Web.Api.Desktop;
 
@@ -42,6 +43,17 @@ namespace Ehr.Web.Api.Desktop;
 // On-prem, the answer to every request that can change data reports how far the primary's WAL has got, as a page's
 // post does (DatabaseTransactionFilter), so the cloud app can send this desktop's reads to the on-prem app until its
 // replica has the save (Forwarding/LastSaveCookie.cs).
+//
+// What every route of the desktop's data shares (the patients, notes, orders, chart, inbox and schedule routes): each
+// takes the account from the token (DesktopPatientsApi.IdentifyAsync) and is never cached. Every rule is the domain
+// service's the matching web page calls, and every read and write records what that page records, in its words. A
+// patient's route asks the chart's gate first (ChartAccess.GateAsync), before reading or recording anything: a chart not
+// open to the clinician, or an ID that is nobody's, gets the chart's 403 (DesktopPatientsApi.NotOpen); a write, like the
+// page's post, needs the patient on the clinician's panel. Reads are GETs in one repeatable-read snapshot whose copy the
+// answer names (CopyOf, DesktopPatientsApi.InSnapshotAsync), which the cloud app answers from its copy while the clinic
+// can't be reached; writes are POSTs in one transaction, which the cloud app forwards to the clinic's server and refuses
+// with a 503 Refusal while it can't reach it (Forwarding/). What to fix is a 400 ValidationProblem by field in camelCase;
+// any other refusal is a Refusal with the page's status and words.
 public static class DesktopApi
 {
     public const string Path = "/api/desktop";
@@ -58,10 +70,12 @@ public static class DesktopApi
         desktop.MapPost("/unlock", UnlockAsync);
         desktop.MapPost("/sign-out", SignOutAsync);
         desktop.MapDesktopUpdates();
+        // The app bar's inbox count, either role's (DesktopInboxApi.cs).
+        desktop.MapDesktopInboxCount();
         // The desktop's patient data, a clinician's only, and refused to a build older than the minimum
         // (DesktopVersionFilter).
         var data = desktop.MapGroup("").RequireAuthorization(EhrPolicies.DesktopClinician).RequireDesktopVersion();
-        data.MapPost("/offline-panel", OfflinePanelAsync);
+        data.MapPost("/offline-panel", OfflinePanelAsync).AddEndpointFilter(DesktopPatientsApi.IdentifyAsync);
         data.MapDraftSync();
         data.MapOfflineDictation();
         // The panel, search and one chart, read-only (DesktopPatientsApi.cs): under this group, so a clinician's only.
@@ -92,7 +106,8 @@ public static class DesktopApi
         return result;
     }
 
-    static async Task<IResult> SignInAsync(SignInRequest request, DesktopSessions sessions, EhrDbContext db, CancellationToken cancellationToken)
+    static async Task<IResult> SignInAsync(
+        SignInRequest request, DesktopSessions sessions, EhrDbContext db, Ehr.Domain.Time.ClinicTime clinic, CancellationToken cancellationToken)
     {
         var missing = new Dictionary<string, string[]>();
         Require(missing, "email", request.Email);
@@ -113,14 +128,14 @@ public static class DesktopApi
         {
             DesktopSignInOutcome.SignedIn => Results.Ok(new SignInResponse(
                 signIn.Token!, signIn.ExpiresAt!.Value, signIn.DisplayName!,
-                new OfflineAccess(signIn.AccountId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()), signIn.Roles!)),
+                new OfflineAccess(signIn.AccountId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()), signIn.Roles!, clinic.Id)),
             DesktopSignInOutcome.LockedOut => Results.Json(
                 new Refusal("Account locked. Try again in 15 minutes."), statusCode: StatusCodes.Status401Unauthorized),
             DesktopSignInOutcome.NotSetUp => Results.Json(
                 new Refusal("Finish setting up your account in the web app first."), statusCode: StatusCodes.Status403Forbidden),
             DesktopSignInOutcome.NotAllowed => Results.Json(
                 new Refusal("This account can't use the desktop app."), statusCode: StatusCodes.Status403Forbidden),
-            _ => Results.Json(new Refusal("Wrong email, password or code."), statusCode: StatusCodes.Status401Unauthorized),
+            _ => Refusing(StatusCodes.Status401Unauthorized, "Wrong email, password or code."),
         };
     }
 
@@ -130,19 +145,11 @@ public static class DesktopApi
 
     public const string CopyPositionHeader = "Ehr-Copy-Position";
 
-    // POST so the cloud forwards this to the primary, where the chart reads are audited.
+    // POST so the cloud forwards this to the primary, where the chart reads are audited. The account, and no-store, as
+    // for the patients' routes (DesktopPatientsApi.IdentifyAsync).
     static async Task<IResult> OfflinePanelAsync(
-        EhrDbContext db, PhiReader phi, UserContext user, HttpContext context, Ehr.Domain.Time.ClinicTime clinic, AuditSource site,
-        CancellationToken cancellationToken)
+        EhrDbContext db, PhiReader phi, HttpContext context, Ehr.Domain.Time.ClinicTime clinic, AuditSource site, CancellationToken cancellationToken)
     {
-        // The Desktop policy authenticates the bearer scheme after UserContextMiddleware.
-        if (!Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var clinicianId))
-        {
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
-        }
-
-        user.UserId = clinicianId;
-        context.Response.Headers.CacheControl = "no-store";
         var before = await PositionBeforeSnapshotAsync(db, site, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         var charts = await phi.OfflinePanelAsync(limit: 25, visits: 5, cancellationToken);
@@ -159,8 +166,9 @@ public static class DesktopApi
 
     // The WAL position an answer names (CopyOf.Position). On the cloud's copy it is read before the snapshot is taken:
     // before the repeatable-read transaction begins, since setting the user context is its first statement
-    // (UserContextInterceptor), so the snapshot holds at least this much. On the clinic's server it is read after the
-    // answer's reads, so the answer holds at most this much. One small statement either way, on no table.
+    // (UserContextInterceptor), so the snapshot holds at least this much. On the clinic's server it is read once the
+    // snapshot is taken, after the offline copy's reads or, for the other reads, with the watermark
+    // (DesktopPatientsApi.InSnapshotAsync), so the answer holds at most this much. On no table.
     internal static Task<string?> PositionBeforeSnapshotAsync(EhrDbContext db, AuditSource site, CancellationToken cancellationToken) =>
         site.Name == Ehr.Data.Audit.AuditSources.Cloud ? WalPosition.OfThisCopyAsync(db, cancellationToken) : Task.FromResult<string?>(null);
 
@@ -210,7 +218,7 @@ public static class DesktopApi
     {
         if (string.IsNullOrEmpty(request.Password))
         {
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["password"] = ["Enter the password."] });
+            return FieldProblem("password", "Enter the password.");
         }
 
         // The policy has just authenticated the token, so its session is in the principal. One transaction, for the
@@ -223,7 +231,7 @@ public static class DesktopApi
             DesktopUnlockOutcome.Unlocked => Results.NoContent(),
             DesktopUnlockOutcome.LockedOut => Results.Json(
                 new Refusal("Account locked. Try again in 15 minutes."), statusCode: StatusCodes.Status403Forbidden),
-            _ => Results.Json(new Refusal("Wrong password."), statusCode: StatusCodes.Status403Forbidden),
+            _ => Refusing(StatusCodes.Status403Forbidden, "Wrong password."),
         };
     }
 
@@ -241,4 +249,14 @@ public static class DesktopApi
             missing[field] = [$"Enter the {field}."];
         }
     }
+}
+
+// The desktop API's answers that aren't data: a Refusal with its status, and a 400 with one field's problem.
+static class DesktopAnswers
+{
+    public static IResult Refusing(int status, string problem, string? code = null, CopyOf? copy = null) =>
+        Results.Json(new Refusal(problem, code, copy), statusCode: status);
+
+    public static IResult FieldProblem(string field, string problem) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [problem] });
 }

@@ -28,11 +28,18 @@ public sealed record ScheduledAppointment(
 // the clinician's panel, the appointment booked, and the clinic's server reachable); Note: the page's words when they
 // aren't, for an appointment still booked ("Changing an appointment needs the clinic's server.", "To change this
 // appointment, add this patient to My patients."); absent otherwise. Form: what the reschedule form offers. Copy: the
-// copy that answered a read; absent from a change's answer, which the clinic's server always gives.
+// copy that answered a read; absent from a change's answer, which the clinic's server always gives. CanCheckIn and
+// CanNoShow: whether the page offers "Check in" (on the appointment's calendar day on the clinic's clock) and "Mark as a
+// no-show" (once its start has passed), each only where CanChange is true; when false the button isn't offered.
 public sealed record AppointmentAnswer(
     AppointmentShown Appointment, AppointmentPatient Patient, bool CanChange,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Note, WhenForm Form,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CopyOf? Copy, string ClinicTimeZone);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CopyOf? Copy, string ClinicTimeZone)
+{
+    public bool CanCheckIn { get; init; }
+
+    public bool CanNoShow { get; init; }
+}
 
 // When: as the page writes it ("Sunday, November 29, 2026, 09:30 to 09:50 UTC"). Day and Time: its start on the clinic's
 // clock, as the reschedule form opens with them, and Day for "Back to schedule". Version: sent back with every change.
@@ -45,8 +52,8 @@ public sealed record AppointmentShown(
 public sealed record AppointmentPatient(
     Guid Id, string FamilyName, string GivenName, string Mrn, DateOnly BirthDate, IReadOnlyList<string> Allergies, string AllergyStatus);
 
-// The day, time, length and reason fields the forms share: the lengths offered, in minutes; the time's label ("Time,
-// clinic time"); the longest reason, and the longest reason for cancelling.
+// The day, time, length and reason fields the forms share: the lengths offered, in minutes; the time's label ("Time
+// (clinic time)"); the longest reason, and the longest reason for cancelling.
 public sealed record WhenForm(IReadOnlyList<int> Lengths, string TimeLabel, int ReasonMaxLength, int CancelReasonMaxLength);
 
 // The booking page's form: the clinicians one can book with, and what it opens with: the signed-in clinician, the
@@ -82,4 +89,8 @@ public static class ScheduleRefusalCodes
 
     // Someone else changed the appointment first: nothing was saved, and the appointment should be read again.
     public const string Changed = "appointment-changed";
+
+    // A check-in before or after the appointment's day, or a no-show before its start: nothing was saved, and the
+    // problem says why ("Not saved. Check-in opens on the day of the appointment.").
+    public const string NotNow = "not-now";
 }

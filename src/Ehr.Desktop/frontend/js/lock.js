@@ -1,10 +1,8 @@
-// The lock (the expansion plan's step 19a; src-tauri/src/lock.rs decides when, and main.rs refuses the offline charts
-// while it's up). Locked, the app bar and the page are inert and out of sight, kept exactly as they were, typed text,
-// scroll and focus and all, and the lock panel fills the window; nothing under it redraws until it opens. Signing out
-// from it is the one thing that clears the page (sign-in.js). After the remote wipe (step 20), the page shows only
-// that everything here was deleted (showDeleted, below).
+// The lock panel. src-tauri/src/lock.rs decides when to lock. While locked, the app bar and page are inert and hidden
+// but kept as they are (text, scroll, focus), and nothing redraws. Signing out from the lock clears the page
+// (sign-in.js). showDeleted shows the remote-wipe screen.
 
-import { byId, el, show } from './dom.js';
+import { byId, el, fillNotice, replaceChanged, show, showFields } from './dom.js';
 import { chartsUpdatedText } from './charts/panel.js';
 import { locked, refresh, setLocked } from './state.js';
 import { invoke } from './tauri.js';
@@ -25,8 +23,7 @@ export function setServerAnswered(value) {
 }
 
 // The lock's view from the Rust side (LockView in main.rs). Anything may lock the window, but only `uncover` may open
-// it: the lock's own events, and the answers to unlocking, locking now and signing out (step 19a's final review). A
-// view the page asked for along the way, such as the one with each redraw, never does.
+// it: the lock's own events, and the answers to unlocking, locking now and signing out; never a redraw's view.
 export function applyLock(view, uncover = false) {
   if (deleted || view.generation < lockGeneration) return;
   lockGeneration = view.generation;
@@ -59,7 +56,8 @@ function lockWindow() {
   document.body.classList.add('desktop-locked');
   byId('lock').hidden = false;
   lockForm.reset();
-  show(byId('lock-problem'), null);
+  showFields(lockForm, {});
+  fillNotice(byId('lock-problem'), '', null);
   lockForm.elements.password.focus();
 }
 
@@ -107,12 +105,17 @@ function renderLock(view) {
   byId('lock-code-field').hidden = !full;
   byId('lock-submit').textContent = full ? 'Sign in' : 'Unlock';
   byId('lock-account').textContent = view.account ?? 'a clinician';
-  // How old the offline copy is, prominently when nothing will refresh it until a full sign-in.
+  // How old the offline copy is, prominently when nothing will refresh it until a full sign-in: then a warning notice
+  // whose state is the age itself ("Offline charts updated Nov 29, 2026 01:06 CST.").
   const updated = chartsUpdatedText(view.chartsUpdated);
   const charts = byId('lock-charts');
-  charts.hidden = !updated;
-  charts.className = full ? 'sc-notice sc-notice--warning' : 'sc-status';
-  charts.textContent = updated;
+  if (full) {
+    fillNotice(charts, '', updated, 'warning');
+  } else {
+    charts.className = 'sc-status';
+    charts.hidden = !updated;
+    replaceChanged(charts, updated, updated);
+  }
 }
 
 // After the 12 hours, opened with the password alone: say a full sign-in is needed, and how old the charts are.
@@ -180,12 +183,12 @@ warning.addEventListener('cancel', (event) => {
 byId('lock-now').addEventListener('click', async () => applyLockAndRedraw(await invoke('lock_now')));
 byId('sign-in-now').addEventListener('click', async () => applyLockAndRedraw(await invoke('lock_now')));
 
-// An administrator revoked this computer's sign-in, and the Rust side deleted everything SwiftChart kept here, then
-// loaded this page again, so nothing it showed is kept (the expansion plan's step 20; src-tauri/src/wipe.rs). Only this
-// fills the window, as the lock does, and quitting is all there is to do. `problem` says what couldn't be deleted:
-// starting again finishes it.
+// An administrator revoked this computer's sign-in: Rust deleted everything kept here and reloaded the page (wipe.rs).
+// Only this fills the window; quitting is all there is to do. `problem`: what couldn't be deleted (a restart finishes
+// it).
 export function showDeleted(problem) {
   deleted = true;
+  setLocked(true);
   closeWarning();
   for (const part of [byId('app-bar'), byId('page')]) part.inert = true;
   document.body.classList.add('desktop-locked');
@@ -205,15 +208,25 @@ byId('quit').addEventListener('click', () => invoke('quit'));
 
 lockForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  // The page checks the password itself (the form is novalidate: WebKitGTK draws no bubble), in the sign-in pages'
+  // words, the message under the field and the cursor in it.
+  const empty = !lockForm.elements.password.value;
+  showFields(lockForm, empty ? { password: ['Enter your password.'] } : {});
+  if (empty) {
+    fillNotice(byId('lock-problem'), '', null);
+    lockForm.elements.password.focus();
+    return;
+  }
   const submit = byId('lock-submit');
   submit.disabled = true;
   try {
     const view = await invoke('unlock', { password: lockForm.elements.password.value, code: lockForm.elements.code.value });
-    show(byId('lock-problem'), null);
+    fillNotice(byId('lock-problem'), '', null);
     applyLockAndRedraw(view);
   } catch (problem) {
     lockForm.elements.password.value = '';
-    show(byId('lock-problem'), String(problem));
+    // A passive alert: the focus goes back to the password, the field to fix.
+    fillNotice(byId('lock-problem'), submit.textContent === 'Sign in' ? 'Not signed in.' : 'Not unlocked.', String(problem), 'danger');
     // What opens it may have changed: the code too, after the 12 hours.
     applyLock(await invoke('lock_state'));
     lockForm.elements.password.focus();

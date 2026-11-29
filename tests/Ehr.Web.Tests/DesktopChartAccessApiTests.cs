@@ -1,16 +1,15 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
-using Ehr.Domain.Audit;
 using Ehr.Web.Api.Desktop;
 using Ehr.Web.CloudAudit;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.PreVisitFormTests;
 
 namespace Ehr.Web.Tests;
@@ -18,7 +17,8 @@ namespace Ehr.Web.Tests;
 // What the web chart's "Patient portal" panel opens, through the desktop's API (Api/Desktop/DesktopChartAccessApi.cs):
 // pre-visit forms and one form's answers, the people who can see the record, and the portal enrollment code. Each by the
 // page's rules and words, behind the chart's gate, recording what the page records.
-public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Patients)]
+public class DesktopChartAccessApiTests(WebApps apps)
 {
     static string Forms(Guid patient, bool sensitive = false) => $"/api/desktop/patients/{patient}/forms" + (sensitive ? "?sensitive=true" : "");
 
@@ -125,7 +125,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         })
         {
             using var missing = await PostAsync(apps.OnPrem, Forms(visit.Patient), token, body);
-            var errors = await ErrorsAsync(missing);
+            var errors = await ProblemsAsync(missing);
             Assert.Equal(["Appointment and questionnaire are required."], errors["appointmentId"]);
             Assert.Equal(["Appointment and questionnaire are required."], errors["questionnaire"]);
         }
@@ -205,7 +205,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
                 Assert.Equal("no-store", refused.Headers.CacheControl?.ToString());
                 var refusal = (await refused.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!;
                 Assert.Equal(RefusalCodes.NotOnPanel, refusal.Code);
-                Assert.StartsWith("Not one of your patients. Break the glass", refusal.Problem);
+                Assert.Equal("Not one of your patients.", refusal.Problem);
             }
         }
 
@@ -296,14 +296,14 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
 
         foreach (var (body, field, problem) in new (object, string, string)[]
         {
-            (new { email = "", scope = "record", days = 90 }, "email", "Enter the person's email address."),
+            (new { email = "", scope = "record", days = 90 }, "email", "Email is required."),
             (new { email = "not an address", scope = "record", days = 90 }, "email", "Enter an email address, like name@example.com."),
             (new { email = "a@example.com", scope = "everything", days = 90 }, "scope", "Choose what they can see."),
             (new { email = "a@example.com", scope = "record", days = 7 }, "days", "Choose how long the access lasts."),
         })
         {
             using var refused = await PostAsync(apps.OnPrem, Proxies(patient), token, body);
-            Assert.Equal([problem], (await ErrorsAsync(refused))[field]);
+            Assert.Equal([problem], (await ProblemsAsync(refused))[field]);
         }
 
         var since = await apps.Database.NowAsync();
@@ -470,7 +470,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
 
         using (var ask = await PostAsync(apps.OnPrem, Forms(a.Patient), token, new { appointmentId = bAppointment, questionnaire = Gad7 }))
         {
-            Assert.Equal(["Appointment and questionnaire are required."], (await ErrorsAsync(ask))["appointmentId"]);
+            Assert.Equal(["Appointment and questionnaire are required."], (await ProblemsAsync(ask))["appointmentId"]);
         }
 
         using (var revoke = await PostAsync(apps.OnPrem, Revoke(a.Patient, bGrant), token, null))
@@ -596,57 +596,17 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
     }
 
     // "action table part" for each read of the patient by the account since then, sorted.
-    async Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT action || ' ' || table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
+    Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("action || ' ' || table_name || ' ' || coalesce(part, 'none')", patient, actor, since, Audited.Reads);
 
     // "action table" for each event by the account about the patient since then that isn't a read, sorted.
-    async Task<List<string>> WritesSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT action || ' ' || coalesce(table_name, '-') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND NOT action = ANY(@reads) AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
-
-    static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string problem)
-    {
-        Assert.Equal(status, response.StatusCode);
-        Assert.Equal(problem, (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem);
-    }
-
-    static async Task<Dictionary<string, string[]>> ErrorsAsync(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors")
-            .Deserialize<Dictionary<string, string[]>>(JsonSerializerOptions.Web)!;
-    }
+    Task<List<string>> WritesSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("action || ' ' || coalesce(table_name, '-')", patient, actor, since, Audited.Others);
 
     static async Task<T> ReadAsync<T>(WebApplicationFactory<Program> app, string path, string token)
     {
         using var response = await SendAsync(app, HttpMethod.Get, path, token, null);
         Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
         return await AnswerAsync<T>(response);
-    }
-
-    static Task<HttpResponseMessage> PostAsync(WebApplicationFactory<Program> app, string path, string token, object? body) =>
-        SendAsync(app, HttpMethod.Post, path, token, body);
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-        return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
     }
 }

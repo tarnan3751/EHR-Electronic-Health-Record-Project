@@ -4,6 +4,7 @@ using Ehr.Data.Scheduling;
 using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
 using Ehr.Domain.Time;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Ehr.Domain.Scheduling;
 
@@ -11,8 +12,28 @@ namespace Ehr.Domain.Scheduling;
 // desktop's schedule API both follow, so neither decides them alone: whose day is shown and which reasons it shows; who
 // may open an appointment and who may change it; who may book; and what is wrong with a form, in the pages' words. Each
 // read is PhiReader's, recorded as it records it; each write is Appointments', inside the caller's transaction.
-public sealed class AppointmentDesk(PhiReader phi, Appointments appointments, PatientAssignments assignments, ChartAccess access, ClinicTime clinic)
+//
+// When a patient can be checked in or marked a no-show is the schedule's rule too, checked here before the database is
+// asked (it holds only the moves between states, db/policies/80-appointments.sql), on the application's clock (Clock):
+// checking in is for a patient who has arrived, so only on the appointment's own calendar day on the clinic's clock,
+// early or late; marking a no-show is for one who didn't come, so only once the appointment's start has passed, that
+// day or any later one.
+public sealed class AppointmentDesk(
+    PhiReader phi, Appointments appointments, PatientAssignments assignments, ChartAccess access, ClinicTime clinic,
+    [FromKeyedServices(AppointmentDesk.Clock)] TimeProvider time)
 {
+    // The key of the application's clock (TimeProvider) in the services: the system's, and in the tests a shifted one.
+    public const string Clock = "ehr-clock";
+
+    // Why a check-in or a no-show isn't saved, after the state ("Not saved."), as the guide writes a failure.
+    public const string NotSaved = "Not saved.";
+
+    public const string CheckInNotYet = "Check-in opens on the day of the appointment.";
+
+    public const string CheckInDayPassed = "This appointment's day has passed.";
+
+    public const string NoShowNotYet = "A no-show can be marked after the appointment's start time.";
+
     public const string Overlap = "This clinician is already booked at that time.";
 
     public const string ClinicianRequired = "Clinician is required.";
@@ -145,12 +166,43 @@ public sealed class AppointmentDesk(PhiReader phi, Appointments appointments, Pa
         return new AppointmentChange(await appointments.CancelAsync(appointment, version, reason, cancellationToken), Empty);
     }
 
-    // Checking in starts the patient's visit, for the appointment's reason.
+    // Checking in starts the patient's visit, for the appointment's reason: only on the appointment's day (CheckInRefusal).
     public async Task<AppointmentChange> CheckInAsync(AppointmentDetail detail, int version, CancellationToken cancellationToken) =>
-        new(await appointments.CheckInAsync(detail.Appointment.Id, version, detail.Patient.Id, detail.Appointment.Reason, cancellationToken), Empty);
+        Timed(detail, version, CheckInRefusal(detail.Appointment)) is { } refused
+            ? refused
+            : new(await appointments.CheckInAsync(detail.Appointment.Id, version, detail.Patient.Id, detail.Appointment.Reason, cancellationToken), Empty);
 
-    public async Task<AppointmentChange> NoShowAsync(Guid appointment, int version, CancellationToken cancellationToken) =>
-        new(await appointments.NoShowAsync(appointment, version, cancellationToken), Empty);
+    // Marking a no-show: only once the appointment's start has passed (NoShowRefusal).
+    public async Task<AppointmentChange> NoShowAsync(AppointmentDetail detail, int version, CancellationToken cancellationToken) =>
+        Timed(detail, version, NoShowRefusal(detail.Appointment)) is { } refused
+            ? refused
+            : new(await appointments.NoShowAsync(detail.Appointment.Id, version, cancellationToken), Empty);
+
+    // Whether a booked appointment can be checked in, or marked a no-show, now: what the pages offer. False for one not
+    // booked, whose state the database holds.
+    public bool CanCheckIn(AppointmentEntry appointment) => appointment.Status == AppointmentStatus.Booked && CheckInRefusal(appointment) is null;
+
+    public bool CanNoShow(AppointmentEntry appointment) => appointment.Status == AppointmentStatus.Booked && NoShowRefusal(appointment) is null;
+
+    // The appointment's day and today are calendar days on the clinic's clock, from its midnight to the next; the day of
+    // the start is the one that counts, however long the appointment.
+    string? CheckInRefusal(AppointmentEntry appointment)
+    {
+        var (today, day) = (DayOf(time.GetUtcNow()), DayOf(appointment.StartsAt));
+        return today < day ? CheckInNotYet : today > day ? CheckInDayPassed : null;
+    }
+
+    // An instant, the same on every clock: from the start itself on.
+    string? NoShowRefusal(AppointmentEntry appointment) => time.GetUtcNow() < appointment.StartsAt ? NoShowNotYet : null;
+
+    DateOnly DayOf(DateTimeOffset moment) => DateOnly.FromDateTime(clinic.At(moment).DateTime);
+
+    // The time's refusal, for the appointment as the page showed it and still booked: one changed since, or no longer
+    // booked, is the database's to answer (Changed), as before.
+    static AppointmentChange? Timed(AppointmentDetail detail, int version, string? refusal) =>
+        refusal is not null && detail.Appointment.Version == version && detail.Appointment.Status == AppointmentStatus.Booked
+            ? AppointmentChange.NotNow(refusal)
+            : null;
 
     // An overlap is said on the time, as the forms say it.
     static AppointmentChange Said(AppointmentResult result) =>
@@ -195,7 +247,11 @@ public sealed record BookingOpening(AppointmentAccess Access, PatientHeader? Hea
 
 // A booking or change: what the database did (null when the form was refused first), and what is wrong, by field (the
 // forms' names: Clinician, Day, Time, Minutes, Reason, CancelReason). An overlap is Result Overlap with its words on Time.
-public sealed record AppointmentChange(AppointmentResult? Result, IReadOnlyDictionary<string, string> Errors)
+// Refused: a check-in or no-show not allowed at this time, the one reason (AppointmentDesk.CheckInNotYet and the others),
+// said after "Not saved."; nothing was asked of the database.
+public sealed record AppointmentChange(AppointmentResult? Result, IReadOnlyDictionary<string, string> Errors, string? Refused = null)
 {
     public static AppointmentChange Invalid(Dictionary<string, string> errors) => new(null, errors);
+
+    public static AppointmentChange NotNow(string reason) => new(null, new Dictionary<string, string>(), reason);
 }

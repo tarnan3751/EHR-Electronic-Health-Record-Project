@@ -1,8 +1,5 @@
-// What the web's Review page shows of a dictation before "Accept" (src/Ehr.Design/wwwroot/js/dictation-view.js), in its
-// words, for the desktop's Review screen (review.js): the transcript with its unclear passages marked, and who said each
-// passage of a recorded visit; each field's warnings and who said its words, or why it was left empty; and the
-// instructions not carried over. Moving to a field's warning, or to an instruction, highlights its words in the
-// transcript, as on the page. Everything goes in as text. Imports only what is after it in main.js's list.
+// The Review screen's transcript, warnings and instructions not carried over, as the web's dictation-view.js draws them.
+// Moving to a field's warning or an instruction highlights its words in the transcript.
 
 import { el } from '../dom.js';
 
@@ -48,11 +45,16 @@ export function transcriptView(transcript, spanish) {
     const paragraphs = [];
     let paragraph = el('p');
     let speaker = null;
+    // The segments are in order and apart: the one a slice is in, if any, is the first that doesn't end before it.
+    let k = 0;
     for (let i = 0; i + 1 < sorted.length; i++) {
       const [from, to] = [sorted[i], sorted[i + 1]];
-      const segment = segments.find((s) => s.start <= from && to <= s.end);
+      while (k < segments.length && segments[k].end <= from) k++;
+      const segment = segments[k]?.start <= from && to <= segments[k].end ? segments[k] : undefined;
       if (turns && !segment && !text.slice(from, to).trim()) {
-        if (speaker !== null && segments.find((s) => s.start >= to)?.speaker === speaker) paragraph.append(' ');
+        let next = k;
+        while (next < segments.length && segments[next].start < to) next++;
+        if (speaker !== null && segments[next]?.speaker === speaker) paragraph.append(' ');
         continue;
       }
       if (turns && segment && segment.speaker !== speaker) {

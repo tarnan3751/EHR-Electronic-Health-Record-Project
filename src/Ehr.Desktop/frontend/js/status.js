@@ -1,11 +1,12 @@
 // The app bar's connection status and account, the foot of the page, and the update notices.
 
-import { byId, el, show } from './dom.js';
-import { refresh } from './state.js';
+import { byId, el, fillNotice, replaceChanged, setText } from './dom.js';
+import { refresh, setAccount } from './state.js';
+import { clinicClock, clinicZone } from './time.js';
 import { call } from './tauri.js';
 import { openViews } from './views.js';
 
-export function host(url) {
+function host(url) {
   try {
     return new URL(url).host;
   } catch {
@@ -13,7 +14,40 @@ export function host(url) {
   }
 }
 
-export function renderStatus(status, waiting) {
+// Whether the notes editor holds unsaved text (`swiftchart:unsaved`): the foot says "Draft not saved." meanwhile.
+// Forgotten at sign-out and under the lock (sign-in.js, lock.js).
+let unsaved = false;
+let lastFoot = null;
+
+export function setUnsaved(value) {
+  unsaved = value;
+  if (lastFoot) renderWaiting(...lastFoot);
+}
+
+document.addEventListener('swiftchart:unsaved', (event) => setUnsaved(Boolean(event.detail?.unsaved)));
+
+// What's waiting to be sent, and while something typed isn't saved, that first: the foot's first words are always there,
+// so the line never shifts. `clinical` is the drafts and recordings waiting (Offline charts counts them on its own
+// line): while any wait, the foot doesn't say everything was sent.
+function renderWaiting(waiting, clinical = 0) {
+  lastFoot = [waiting, clinical];
+  const sent = waiting > 0 ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`
+    : clinical > 0 ? `${clinical} ${clinical === 1 ? 'draft or recording' : 'drafts or recordings'} waiting.`
+      : unsaved ? '' : 'All changes sent.';
+  setText(byId('waiting'), [unsaved ? 'Draft not saved.' : '', sent].filter(Boolean).join(' '));
+}
+
+// Why the last sync round didn't happen (Rust's status.problem), when it says more than the app bar's status: nothing
+// for "Offline." or "Couldn't connect to …" (sync.rs) while the status says "Offline", and nothing signed out.
+function syncProblem(status, signedIn, online) {
+  if (!signedIn || !status.problem) return null;
+  const sameAsStatus = !online && /^(Offline\.$|Couldn't connect to )/.test(status.problem);
+  return sameAsStatus ? null : status.problem;
+}
+
+// The time a server was last asked is on the clinic's clock, labeled: the zone the sign-in named (status.clinicTimeZone),
+// else `zone`, the offline charts' (view.chartsUpdated), else the latest answer's (time.js).
+export function renderStatus(status, waiting, zone, clinical = 0) {
   const signedIn = status.account != null;
   const checked = status.checkedAt != null;
   const online = status.server != null;
@@ -23,14 +57,19 @@ export function renderStatus(status, waiting) {
   connection.classList.toggle('sc-conn--online', signedIn && checked && online);
   connection.classList.toggle('sc-conn--offline', signedIn && checked && !online);
   const words = !signedIn ? ['Signed out'] : !checked ? ['Connecting…'] : !online ? ['Offline']
-    : ['Online: ', el('span', { className: 'sc-conn__server', textContent: host(status.server) })];
-  connection.replaceChildren(el('span', { className: 'sc-conn__dot' }), el('span', {}, ...words));
+    : ['Online', el('span', { className: 'desktop-conn__where' }, ': ', el('span', { className: 'sc-conn__server', textContent: host(status.server) }))];
+  // A live region: written only when its words change, so it isn't announced again after every sync round.
+  // In a narrow window the server's name is left out of sight (app.css), read by a screen reader and in the tooltip.
+  replaceChanged(connection, JSON.stringify([signedIn, checked, online, status.server]),
+    el('span', { className: 'sc-conn__dot' }), el('span', { title: signedIn && checked && online ? `Online: ${host(status.server)}` : '' }, ...words));
 
-  byId('waiting').textContent =
-    waiting === 0 ? 'All changes sent.' : `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`;
-  byId('checked').textContent = checked ? `Checked at ${new Date(status.checkedAt).toLocaleTimeString()}.` : '';
-  show(byId('sync-problem'), status.problem);
+  renderWaiting(waiting, clinical);
+  setText(byId('checked'), checked ? `Checked at ${clinicClock(status.checkedAt, status.clinicTimeZone ?? zone ?? clinicZone())}.` : '');
+  fillNotice(byId('sync-problem'), 'Not synced.', syncProblem(status, signedIn, online), 'warning');
   byId('open-browser').hidden = !online;
+  // Signed out, the screen is the sign-in card alone (docs/brand: Desktop app): no foot, and nothing to sync.
+  byId('foot').hidden = !signedIn;
+  byId('sync-now').hidden = !signedIn;
 }
 
 export function renderVersion(version) {
@@ -68,10 +107,10 @@ byId('update-dismiss').addEventListener('click', async () => {
 });
 byId('update-restart').addEventListener('click', () => call('restart_for_update'));
 
-// Who is signed in, in the app bar; signed out, the sign-in form instead. Which views are offered follows, by the
-// account's roles as the lock's view gives them (views.js).
+// Who is signed in, in the app bar, and the views their roles are offered (views.js).
 export function renderAccount(account, lock) {
   const signedIn = account != null;
+  setAccount(account);
   byId('account').hidden = !signedIn;
   byId('account-name').textContent = account ?? '';
   byId('sign-in').hidden = signedIn;

@@ -1,15 +1,19 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
+using Ehr.Domain.Authorization;
 using Ehr.Domain.Patients;
 using Ehr.Web.Api.Desktop;
-using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 
 namespace Ehr.Web.Tests;
 
@@ -19,7 +23,8 @@ namespace Ehr.Web.Tests;
 // not, each answer naming its copy. Emergency access, the chart under it, and adding and removing a patient are in
 // DesktopEmergencyAccessApiTests. What the cloud app answers during an outage is in OffSiteOutageTests too; the 12-hour
 // and revoked tokens in TC-UC8-07 and TC-UC8-09; old builds in TC-UC8-10.
-public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Patients)]
+public class DesktopPatientsApiTests(WebApps apps)
 {
     const string Panel = "/api/desktop/patients/panel";
 
@@ -197,7 +202,7 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.Forbidden, answers[0].Item1);
         Assert.Equal(answers[0], answers[1]);
         Assert.Equal(new Refusal(
-                "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.",
+                "Not one of your patients.",
                 RefusalCodes.NotOnPanel),
             answers[0].Item2);
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
@@ -261,7 +266,7 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
         await apps.InsertVisitAsync(patient, DateTimeOffset.UtcNow.AddDays(-1), reason: "Check-up", systolic: 124, diastolic: 78, heartRate: 70);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
 
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var kept = Assert.Single(System.Text.Json.Nodes.JsonNode.Parse(await offline.Content.ReadAsStringAsync(Cancel))!.AsArray())!.AsObject();
         var chart = await ReadAsync<ChartAnswer>(apps.OnPrem, Chart(patient), token);
 
@@ -361,6 +366,45 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
         }
     }
 
+    // Every route an administrator's token can't pass (DesktopClinician), as the app maps them, refuses it with the data
+    // group's 403 before anything runs: the orders, notes, lists, schedule, inbox, offline copy, drafts and dictation
+    // alike. Anonymous, it is a 401; a clinician's answer is never cached.
+    [Fact]
+    public async Task An_administrators_token_is_refused_at_every_clinician_route()
+    {
+        var admin = await apps.CreateStaffAsync("Desktop Routes Admin", StaffRoles.Admin);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, admin);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Adminroutes");
+        var routes = apps.OnPrem.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(route => route.Metadata.GetOrderedMetadata<IAuthorizeData>().Any(data => data.Policy == EhrPolicies.DesktopClinician))
+            .SelectMany(route => route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Select(method => (Method: method, Route: route.RoutePattern.RawText!.TrimEnd('/'))))
+            .ToList();
+        // Among them, those each area's own test once walked.
+        string[] known = ["/api/desktop/offline-panel", Panel, "/api/desktop/patients/{id:guid}/lists", "/api/desktop/patients/codes",
+                "/api/desktop/patients/{id:guid}/vitals", "/api/desktop/patients/{id:guid}/notes", "/api/desktop/patients/{id:guid}/orders",
+                "/api/desktop/patients/{id:guid}/orders/catalog", "/api/desktop/schedule", "/api/desktop/patients/{patientId:guid}/appointments/new",
+                "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}", "/api/desktop/inbox"];
+        Assert.Empty(known.Except(routes.Select(route => route.Route)));
+
+        foreach (var (method, route) in routes)
+        {
+            // Each parameter a value it takes: the patient's ID for theirs, another ID for any other, a list's name.
+            var path = System.Text.RegularExpressions.Regex.Replace(route, @"\{(\w+)[^}]*\}", parameter => parameter.Groups[1].Value switch
+            {
+                "id" or "patientId" => patient.ToString(),
+                "list" => "allergies",
+                _ => Guid.NewGuid().ToString(),
+            });
+            using var refused = await SendAsync(apps.OnPrem, new HttpMethod(method), path, token, method == HttpMethods.Post ? new { } : null);
+            Assert.True(refused.StatusCode == HttpStatusCode.Forbidden, $"{method} {path}: {(int)refused.StatusCode}");
+        }
+
+        using var anonymous = await CreateClient(apps.OnPrem).GetAsync("/api/desktop/schedule", Cancel);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var answered = await SendAsync(apps.OnPrem, HttpMethod.Get, $"/api/desktop/patients/{Guid.NewGuid()}/notes", await apps.DesktopTokenAsync());
+        Assert.Equal("no-store", answered.Headers.CacheControl?.ToString());
+    }
+
     // Read-only: any other method is refused.
     [Theory]
     [InlineData("POST")]
@@ -439,26 +483,10 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Unique(string stem) => stem + Guid.NewGuid().ToString("N")[..8];
 
     // "table part" for each read of the patient by the account, as the audit log holds them, oldest first.
-    async Task<List<string>> ReadsAsync(Guid actor, Guid patient) => await apps.QueryAsync(
-        "SELECT table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events WHERE actor_id = @actor AND patient_id = @patient AND action = ANY(@reads) ORDER BY occurred_at, id",
-        ("actor", actor), ("patient", patient), ("reads", AuditActions.Reads));
+    Task<List<string>> ReadsAsync(Guid actor, Guid patient) =>
+        apps.AuditAsync("table_name || ' ' || coalesce(part, 'none')", patient, actor, kind: Audited.Reads, order: "occurred_at, id");
 
     // The same with the row read.
-    async Task<List<string>> ReadRowsAsync(Guid actor, Guid patient) => await apps.QueryAsync(
-        "SELECT table_name || ' ' || coalesce(part, 'none') || ' ' || row_id FROM ehr.audit_events WHERE actor_id = @actor AND patient_id = @patient AND action = ANY(@reads)",
-        ("actor", actor), ("patient", patient), ("reads", AuditActions.Reads));
-
-    internal static async Task<T> ReadAsync<T>(WebApplicationFactory<Program> app, string path, string token)
-    {
-        using var response = await SendAsync(app, HttpMethod.Get, path, token);
-        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{path}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(Cancel)}");
-        return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-    }
-
-    internal static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token)
-    {
-        using var request = new HttpRequestMessage(method, path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
+    Task<List<string>> ReadRowsAsync(Guid actor, Guid patient) =>
+        apps.AuditAsync("table_name || ' ' || coalesce(part, 'none') || ' ' || row_id", patient, actor, kind: Audited.Reads, order: null);
 }

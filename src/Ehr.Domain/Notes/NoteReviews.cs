@@ -251,6 +251,9 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
     // discard page both ask this, and say the same words.
     public const string FinishAtTheClinic = "Finish this review at the clinic.";
 
+    // The discard page's and the discard's words for the same case: the draft is discarded only at the clinic.
+    public const string DiscardAtTheClinic = "Discard this draft at the clinic.";
+
     public static bool WaitsForTheClinic(AiNoteReview review, bool transcriptKept, bool atTheClinic) =>
         review.Mode == AiReviewModes.Ambient && transcriptKept && !atTheClinic;
 
@@ -258,13 +261,9 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
     public async Task<bool> DraftWaitsForTheClinicAsync(Guid draft, bool atTheClinic, CancellationToken cancel)
     {
         if (atTheClinic) return false;
-        foreach (var review in await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel))
-        {
-            if (review.Mode == AiReviewModes.Ambient
-                && WaitsForTheClinic(review, await phi.AmbientTranscriptKeptAsync(review.Id, cancel), atTheClinic)) return true;
-        }
-
-        return false;
+        // Its recorded visits' transcripts asked about in one query, not one a visit.
+        List<Guid> visits = [.. (await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel)).Where(r => r.Mode == AiReviewModes.Ambient).Select(r => r.Id)];
+        return visits.Count > 0 && await phi.AnyAmbientTranscriptKeptAsync(visits, cancel);
     }
 
     // Discards the author's own unsigned draft with whatever dictation it still has open ("Discard draft"). A dictation
@@ -272,7 +271,7 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
     // so nothing of it goes into any note, and a recorded visit's transcript goes with its review. Then the draft is
     // discarded (ClinicalNotes.DiscardAsync). All under the draft's row lock, as every review change is. `version` is the
     // draft's as the page showed it: text saved since then, in another tab or pushed by the desktop, is never discarded
-    // unseen. Off-site, never while a recorded visit's transcript is kept (FinishAtTheClinic).
+    // unseen. Off-site, never while a recorded visit's transcript is kept (DiscardAtTheClinic).
     public async Task<NoteResult> DiscardDraftAsync(Guid patient, Guid draftId, long version, bool atTheClinic, CancellationToken cancel)
     {
         if (!authority.IsPrimaryHost) return new(503, ["Discarding a draft needs the clinic's server."]);
@@ -280,7 +279,7 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
         if (draft is null) return NoteResult.Missing;
         if (await phi.SignedDraftAsync(draftId, patient, cancel) is not null) return new(409, ["This note is signed."]);
         if (draft.Version != version) return NoteResult.DiscardConflict;
-        if (await DraftWaitsForTheClinicAsync(draftId, atTheClinic, cancel)) return new(422, [FinishAtTheClinic]);
+        if (await DraftWaitsForTheClinicAsync(draftId, atTheClinic, cancel)) return new(422, [DiscardAtTheClinic]);
         if (await DraftDiscardProblemsAsync(draftId, cancel) is { Count: > 0 } problems) return new(422, problems);
         foreach (var open in await phi.AiReviewsAsync(draftId, AuditParts.NoteDraft, cancel))
         {
@@ -415,7 +414,7 @@ public sealed record TrustedReviewResult(string Json, IReadOnlyDictionary<string
 public sealed record ReviewResult(int Status, IReadOnlyList<string> Errors, AiNoteReview? Review = null, long? Version = null)
 {
     public static ReviewResult Missing => new(404, ["This review isn't available. Check that the patient is in My patients and the draft is yours."]);
-    public static ReviewResult Offline => new(503, ["Saving review decisions needs the clinic's server. Your work is still here."]);
+    public static ReviewResult Offline => new(503, ["Saving review decisions needs the clinic's server."]);
     public static ReviewResult Signed => new(409, ["This note is signed."]);
     public static ReviewResult Decided => new(409, ["Not saved. This proposal was already decided."]);
     public static ReviewResult Invalid(string error) => new(422, [error]);

@@ -1,18 +1,16 @@
-// "Book appointment", an action of a chart in the Patients view (patients/actions.js), as the web's booking page offers
-// it (Areas/Clinical/Pages/Schedule/New.cshtml): with which clinician, when (the clinic's clock), for how long and why.
-// The server opens the form only for a patient on the clinician's panel and holds a booking to the page's rules and
-// words, refusing a time the clinician is already booked for; nothing is kept here. main.js imports this once, which
-// registers the action.
+// "Book appointment", a chart action, as the web's booking page (Areas/Clinical/Pages/Schedule/New.cshtml). The server
+// holds a booking to the page's rules and words; nothing is kept here. What a booking came to is one focused notice.
 
-import { actions, el, notice } from '../dom.js';
+import { actions, answerNotice, asAnswer, busy, el, failureNotice, focusAnswer, link, loading, refuseFields, showFields, title as heading } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
-import { announced, ask, busy, failureNotice, link, loading, showFields } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { confirmed, formPrefix, isUnconfirmed, labeled, markUnconfirmed, whenFields, whenValues } from './parts.js';
 import { openScheduleDay } from './view.js';
 
-const MAY_BE_SAVED = 'Your earlier attempt may have been saved. Check the schedule before booking again.';
+// After a booking for this patient that wasn't confirmed, beside a time the server says is already booked.
+const MAY_BE_SAVED = "The earlier booking wasn't confirmed. Check the schedule before booking again.";
 
-const title = () => el('h2', { tabIndex: -1, textContent: 'Book appointment' });
+const title = () => heading(2, 'Book appointment');
 
 async function open(patient, screen) {
   screen.element.replaceChildren(screen.backLink(), title(), loading());
@@ -23,7 +21,11 @@ async function open(patient, screen) {
     const shown = failureNotice(failed, 'Not shown.', async () => {
       await open(patient, screen);
     });
-    if (shown) screen.element.replaceChildren(screen.backLink(), title(), shown);
+    if (shown) {
+      // Drawn again, the heading that had the focus is gone: the new one takes it.
+      screen.element.replaceChildren(screen.backLink(), title(), shown);
+      screen.element.querySelector('h2').focus();
+    }
     return;
   }
   draw(patient, screen, form);
@@ -48,10 +50,9 @@ function draw(patient, screen, offered, notices = []) {
     if (!screen.isOpen()) return;
     if (answer.value) {
       confirmed(patient.id);
-      // Booked: the form again, for the next, with the words for this one.
-      draw(patient, screen, offered, [announced(el('p', { className: 'sc-notice sc-notice--success' },
-        el('span', { className: 'sc-notice__state', textContent: answer.value.message })), 'success')]);
-      screen.element.querySelector('h2').focus();
+      // Booked: the form again, for the next, with the words for this one, which take the focus.
+      draw(patient, screen, offered, [answerNotice(answer.value.message, '', 'success')]);
+      if (!focusAnswer(screen.element)) screen.element.querySelector('h2').focus();
       return;
     }
     const { failed } = answer;
@@ -60,26 +61,22 @@ function draw(patient, screen, offered, notices = []) {
       // A time already booked, after a booking for this patient that wasn't confirmed, may be that booking.
       const fields = { ...failed.fields };
       if (fields.time && isUnconfirmed(patient.id)) fields.time = [...fields.time, MAY_BE_SAVED];
-      const rest = showFields(form, fields);
-      formNotice.replaceChildren(announced(notice('Not saved.', 'Fix the highlighted fields and try again.', 'danger'), 'danger'),
-        ...(rest ? [failureNotice({ ...failed, words: rest }, 'Not saved.')] : []));
-      form.querySelector('[aria-invalid="true"]')?.focus();
+      refuseFields(form, formNotice, fields);
       return;
     }
-    // Not confirmed: never sent again; the Schedule view shows that clinician's day, which lists it if it was booked.
+    // Not confirmed: never sent again; the Schedule view shows that clinician's day, which lists it if it was booked,
+    // with the place to check named.
     if (failed.kind === 'unknown') {
       markUnconfirmed(patient.id);
-      openScheduleDay(sent.clinician, sent.day, failureNotice(failed, 'Not confirmed.'));
+      openScheduleDay(sent.clinician, sent.day, answerNotice('Not confirmed.', 'Check the schedule before booking again.', 'warning'));
       return;
     }
     // Never sent, refused for a rule (off the panel), or a problem: what was typed stays, with why.
     showFields(form, {});
-    formNotice.replaceChildren(failureNotice(failed, 'Not saved.'));
-    const shown = formNotice.querySelector('.sc-notice');
-    shown?.setAttribute('tabindex', '-1');
-    shown?.focus();
+    formNotice.replaceChildren(...[asAnswer(failureNotice(failed, 'Not saved.'))].filter(Boolean));
+    focusAnswer(formNotice);
   });
   screen.element.replaceChildren(screen.backLink(), title(), form);
 }
 
-registerChartAction({ id: 'book-appointment', label: 'Book appointment', open });
+registerChartAction({ id: 'book-appointment', label: 'Book appointment', open, needsPanel: true });

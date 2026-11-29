@@ -78,10 +78,10 @@ public sealed record ProposedShown(
 public sealed record DuplicateShown(string Display, DateTimeOffset SignedAt);
 
 // A safety warning (step 8) in the form's words: its heading, its severity's name, the one line of advice, the source's
-// detail and "Source: …" line, and whether it stops the order until a reason is given. Kind and SourceCode are the
-// page's data-safety attributes; LookUp, DDInter's checker when the source is DDInter.
+// detail and "Source: …" line, and whether it stops the order until a reason is given. Kind is the page's data-safety
+// attribute; LookUp, DDInter's checker when the source is DDInter.
 public sealed record WarningShown(
-    string Kind, string SourceCode, string Heading, string Severity, string Advice, string? Detail, string Source, bool NeedsReason,
+    string Kind, string Heading, string Severity, string Advice, string? Detail, string Source, bool NeedsReason,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookUp = null);
 
 // What the database knows against the item: the duplicates and the warnings, allergies first, then interactions from
@@ -126,7 +126,7 @@ public sealed record OrderDiscontinued(Guid Id);
 public sealed record ResultShown(
     string Code, string Name, string? FullName, string Value, string? Flag, string Range, DateTimeOffset CollectedAt);
 
-// A test still waiting for its result, as the entry form labels it: the short name and "(mmol/L; reference 3.5 to 5.1)".
+// A test still waiting for its result, as the entry form labels it: the short name and "(mmol/L; reference range 3.5 to 5.1)".
 public sealed record WaitingTest(string Code, string Name, string? FullName, string Hint);
 
 // GET .../orders/{orderId}/results: the order's results, abnormal first, as the results page shows them. Abnormal: how

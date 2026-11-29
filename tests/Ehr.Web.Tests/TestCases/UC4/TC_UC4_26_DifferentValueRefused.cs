@@ -15,7 +15,9 @@ namespace Ehr.Web.Tests.TestCases.UC4;
 // Use case: UC 4, View patient chart
 // Preconditions: The clinician is signed in on the on-site app with the patient on their panel, who has an appointment
 //   booked with them.
-// Inputs and system conditions: POST /patients/{id}/vitals; POST /appointments/{id}?handler=CheckIn.
+// Inputs and system conditions: POST /patients/{id}/vitals; POST /appointments/{id}?handler=CheckIn, with the app's
+//   clock set to the appointment's start (check-in is only on the appointment's day; the database's clock, which
+//   starts the visit and judges the times, is not moved).
 // Test data: 120/80 taken five minutes ago; then 130/80, and 130/80 with heart rate 70; a heart rate of 70 taken ten
 //   minutes ago, then 72.
 // Steps:
@@ -59,6 +61,9 @@ public class TC_UC4_26_DifferentValueRefused(WebApps apps) : IClassFixture<WebAp
         await RefusedAsync(before, Systolic, Pressure, "130", "80");
 
         using var booked = await AppointmentTests.BookAsync(session.Client, patient, clinician.Id, AppointmentTests.Day(0), "10:00", "Synthetic: blood pressure check");
+        // The patient arrives: the app's clock at the appointment's start, the only day it can be checked in.
+        AppointmentTests.SetClock(apps, AppointmentTests.At(AppointmentTests.Day(0), "10:00"));
+        session = await SignInAsync(apps.OnPrem, clinician);
         using var checkedIn = await AppointmentTests.ChangeAsync(session.Client, await AppointmentTests.IdAsync(apps, patient), "CheckIn");
         Assert.Contains("Checked in.", Words(await ReadAsync(checkedIn)));
         using var after = await RecordAtAsync(session.Client, patient, taken, (Systolic, "130"), (Diastolic, "80"));

@@ -175,7 +175,7 @@ public class ChartListTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(before + 1, await apps.AuditEventsAsync(AuditActions.ReadSensitive, clinician.Id, patient));
 
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var copy = await offline.Content.ReadAsStringAsync(Cancel);
         Assert.Contains("lisinopril 10 MG Oral Tablet", copy);
         Assert.DoesNotContain("sertraline", copy, StringComparison.OrdinalIgnoreCase);

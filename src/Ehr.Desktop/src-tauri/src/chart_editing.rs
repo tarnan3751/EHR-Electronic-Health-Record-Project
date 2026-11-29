@@ -1,25 +1,17 @@
-//! The vital signs and the chart's lists screens' requests (frontend/js/chart-editing/): one command per request of the
-//! server's API for them (src/Ehr.Web/Api/Desktop/DesktopChartEditingApi.cs, its JSON in
-//! DesktopChartEditingContract.cs, camelCase on the wire), each asked for by the clinician on a screen, never by the
-//! background round (sync.rs). The server decides everything: whether the chart is open, what may be written, the rules
-//! and words of each form, and what is recorded. Each command checks the lock and that the session is a clinician's
-//! before it asks and again once the answer is in, as the patients commands do, so an answer that arrives after the lock
-//! or a sign-out gives the page nothing.
-//!
-//! Nothing of these screens is stored on this computer: the answers go to the page, which draws them and forgets them.
-//! With no server, a screen says it needs one; the offline charts (patients.rs) are unchanged. A write is sent once
-//! (`Sync::post`): when it isn't confirmed the screen reloads, so the clinician sees whether it was applied.
+//! The vital signs and the chart's lists (frontend/js/chart-editing/): one command per request of
+//! DesktopChartEditingApi.cs (its JSON in DesktopChartEditingContract.cs), each made as asking.rs says. The server
+//! decides every rule and word of each form. Nothing is kept on this computer, and the offline charts (patients.rs)
+//! are unchanged: with no server, a screen says it needs one.
 
 use std::collections::BTreeMap;
 
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::asking::{self, Failed, Role, asked};
+use crate::asking::{self, Failed, Role, asked, flag, with_query};
 use crate::sync::Sync;
 use crate::sync::request::NO_BODY;
 
@@ -90,27 +82,6 @@ async fn post<B: Serialize>(
         body,
     )
     .await
-}
-
-/// A path with its query, each value encoded; a value that is None or false is left out.
-fn with_query(path: &str, pairs: &[(&str, Option<&str>)]) -> String {
-    let mut url = Url::parse("http://query.invalid/").expect("a valid URL");
-    {
-        let mut query = url.query_pairs_mut();
-        for (name, value) in pairs {
-            if let Some(value) = value {
-                query.append_pair(name, value);
-            }
-        }
-    }
-    match url.query() {
-        Some(query) if !query.is_empty() => format!("{path}?{query}"),
-        _ => path.to_owned(),
-    }
-}
-
-const fn flag(on: bool) -> Option<&'static str> {
-    if on { Some("true") } else { None }
 }
 
 fn list_path(list: &str) -> Result<&'static str, Failed> {
@@ -231,9 +202,6 @@ async fn codes(sync: &Sync, kind: &str, typed: &str) -> Result<Value, Failed> {
     get(sync, "search the codes", &path).await
 }
 
-// The commands, run by asking.rs's asked!: the lock checked before the request and once the answer is in, then a
-// sign-in the server ended handed to the lock and an update it asked for to the update check.
-
 #[tauri::command]
 pub async fn chart_vitals(
     app: State<'_, App>,
@@ -353,40 +321,14 @@ pub async fn chart_codes(
 
 #[cfg(test)]
 mod tests {
-    use keyring_core::api::CredentialStoreApi;
-    use keyring_core::mock;
     use serde_json::json;
 
     use super::*;
-    use crate::asking::{NOT_CLINICIAN, SIGNED_OUT, answered};
-    use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
+    use crate::asking::NOT_CLINICIAN;
+    use crate::test_support::{FakeServer, clinician, signed_in};
 
-    const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
     const PATIENT: &str = "018f0000-0000-7000-8000-0000000000d1";
     const ENTRY: &str = "018f0000-0000-7000-8000-0000000000e1";
-
-    fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
-        let credentials = mock::Store::new().unwrap();
-        let entry = credentials
-            .build(crate::key::SERVICE, "server-session", None)
-            .unwrap();
-        if let Some(roles) = roles {
-            let session = json!({ "token": "the-token", "displayName": "Dr. Example",
-                "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
-                "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
-            entry.set_password(&session.to_string()).unwrap();
-        }
-        Sync::new(
-            servers.iter().map(|server| (*server).to_owned()).collect(),
-            entry,
-            "0.2.0",
-        )
-        .unwrap()
-    }
-
-    fn clinician_session(servers: &[&str]) -> Sync {
-        signed_in(servers, Some(&["Clinician"]))
-    }
 
     fn patient() -> Uuid {
         PATIENT.parse().unwrap()
@@ -401,7 +343,7 @@ mod tests {
     #[tokio::test]
     async fn each_request_is_the_one_the_api_expects() {
         let server = FakeServer::start(the_api);
-        let sync = clinician_session(&[&server.url]);
+        let sync = clinician(&[&server.url]);
         let patient = patient();
         let entry_id: Uuid = ENTRY.parse().unwrap();
         let values = BTreeMap::from([
@@ -520,12 +462,31 @@ mod tests {
         }
     }
 
+    /// This screen's requests go through asking.rs as Role::Clinician: an administrator's session is refused, with
+    /// nothing sent.
+    #[tokio::test]
+    async fn only_a_clinicians_session_is_sent() {
+        let server = FakeServer::start(the_api);
+        let admin = signed_in(&[&server.url], Some(&["Admin"]));
+        let refused = Failed::Refused {
+            words: NOT_CLINICIAN.to_owned(),
+            fields: BTreeMap::new(),
+        };
+
+        assert_eq!(lists(&admin, patient(), false).await.unwrap_err(), refused);
+        assert_eq!(
+            no_known_allergies(&admin, patient()).await.unwrap_err(),
+            refused
+        );
+        assert!(server.requests().is_empty(), "nothing sent");
+    }
+
     /// A list or a code kind the API doesn't have, and a session that isn't a clinician's, are refused here: nothing
     /// reaches the network. Signed out, the sign-in takes over.
     #[tokio::test]
     async fn what_the_api_would_refuse_is_never_sent() {
         let server = FakeServer::start(the_api);
-        let sync = clinician_session(&[&server.url]);
+        let sync = clinician(&[&server.url]);
         assert!(matches!(
             entry(&sync, patient(), "../admin", None).await,
             Err(Failed::Refused { .. })
@@ -555,233 +516,5 @@ mod tests {
             Err(Failed::Stopped { .. })
         ));
         assert!(server.requests().is_empty());
-    }
-
-    /// Each way a request doesn't happen reaches the page as its kind: no server, a write not confirmed, the server's
-    /// refusal with its words and fields (the chart's, read-only, a form's), anything else, and a revoked sign-in.
-    #[tokio::test]
-    async fn each_failure_reaches_the_page_as_its_kind() {
-        let address = nothing_there();
-        let Failed::Unreachable { words } =
-            vitals(&clinician_session(&[&address]), patient(), false, false)
-                .await
-                .unwrap_err()
-        else {
-            panic!("reached");
-        };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
-
-        let not_saved = FakeServer::start(|_| {
-            (
-                503,
-                json!({ "problem": "Not saved. The clinic's server can't be reached." })
-                    .to_string(),
-            )
-        });
-        assert_eq!(
-            no_known_allergies(&clinician_session(&[&not_saved.url]), patient())
-                .await
-                .unwrap_err(),
-            Failed::Unknown {
-                words: "Not saved. The clinic's server can't be reached.".to_owned()
-            }
-        );
-
-        let refuses = FakeServer::start(|request| {
-            if request.0.ends_with("/vitals") && request.0.starts_with("POST") {
-                (400, json!({ "title": "One or more validation errors occurred.", "status": 400,
-                    "errors": { "8462-4": ["Both blood pressure numbers are required."], "takenAt": ["Taken is required."] } })
-                    .to_string())
-            } else if request.0.contains("/no-known-allergies") {
-                (403, json!({ "problem": "You can't change this patient's allergies now.", "code": "read-only" }).to_string())
-            } else if request.0.contains("/lists/allergies/entry") {
-                (
-                    409,
-                    json!({ "problem": "The entry changed, or this isn't one of your patients." })
-                        .to_string(),
-                )
-            } else if request.0.contains("/lists") {
-                (
-                    403,
-                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
-                        .to_string(),
-                )
-            } else {
-                (429, "{}".to_owned())
-            }
-        });
-        let sync = clinician_session(&[&refuses.url]);
-        assert_eq!(
-            record_vitals(&sync, patient(), &BTreeMap::new(), "")
-                .await
-                .unwrap_err(),
-            Failed::Refused {
-                words: "Both blood pressure numbers are required. Taken is required.".to_owned(),
-                fields: BTreeMap::from([
-                    (
-                        "8462-4".to_owned(),
-                        vec!["Both blood pressure numbers are required.".to_owned()]
-                    ),
-                    ("takenAt".to_owned(), vec!["Taken is required.".to_owned()]),
-                ]),
-            }
-        );
-        assert_eq!(
-            no_known_allergies(&sync, patient()).await.unwrap_err(),
-            refused("You can't change this patient's allergies now.")
-        );
-        assert_eq!(
-            save_entry(&sync, patient(), "allergies", None, &EntryFields::default())
-                .await
-                .unwrap_err(),
-            refused("The entry changed, or this isn't one of your patients.")
-        );
-        assert_eq!(
-            lists(&sync, patient(), false).await.unwrap_err(),
-            refused("Not one of your patients.")
-        );
-        assert_eq!(
-            vital_set(&sync, patient(), "2026-11-29T09:30:00")
-                .await
-                .unwrap_err(),
-            Failed::Problem {
-                words: "Couldn't load the set. The server answered 429 Too Many Requests."
-                    .to_owned()
-            }
-        );
-
-        let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
-        let sync = clinician_session(&[&revoked.url]);
-        assert!(matches!(
-            history(&sync, patient(), false).await.unwrap_err(),
-            Failed::Stopped { .. }
-        ));
-        assert_eq!(
-            sync.take_ending(),
-            Some(crate::sync::Ending::Revoked),
-            "handed on"
-        );
-    }
-
-    /// A write that isn't confirmed is sent once: not again to the same server nor to the next.
-    #[tokio::test]
-    async fn a_write_that_isnt_confirmed_is_not_sent_again() {
-        let next = FakeServer::start(the_api);
-        for status in [503, HANG_UP] {
-            let first = FakeServer::start(move |_| (status, "{}".to_owned()));
-            let sync = clinician_session(&[&first.url, &next.url]);
-            let values = BTreeMap::from([("8867-4".to_owned(), "70".to_owned())]);
-            for write in [
-                record_vitals(&sync, patient(), &values, "2026-11-29T09:30").await,
-                mark_in_error(
-                    &sync,
-                    patient(),
-                    "2026-11-29T09:30:00",
-                    &[patient()],
-                    "Synthetic.",
-                )
-                .await,
-                save_entry(&sync, patient(), "diagnoses", None, &EntryFields::default()).await,
-                no_known_allergies(&sync, patient()).await,
-            ] {
-                assert!(matches!(write, Err(Failed::Unknown { .. })), "{status}");
-            }
-            assert_eq!(first.requests().len(), 4, "{status}: each once");
-        }
-        assert!(next.requests().is_empty(), "never to the next server");
-        // A read passes over a server that answers 503 to the next.
-        let busy = FakeServer::start(|_| (503, "{}".to_owned()));
-        let sync = clinician_session(&[&busy.url, &next.url]);
-        lists(&sync, patient(), false).await.unwrap();
-        assert_eq!(next.requests().len(), 1);
-    }
-
-    /// An answer that arrives after the window locked, or after the clinician signed out, gives the page nothing, for a
-    /// read and for a write alike. Answered while nothing changed, it does.
-    #[tokio::test]
-    async fn an_answer_after_the_lock_or_a_sign_out_gives_the_page_nothing() {
-        use std::sync::Mutex;
-
-        use ehr_desktop::lock::{Lock, Moment};
-        use tokio::sync::Notify;
-
-        for write in [false, true] {
-            for meanwhile in ["nothing", "the lock", "a sign-out"] {
-                let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-                let (go, going) = std::sync::mpsc::channel::<()>();
-                let going = Mutex::new(going);
-                let server = FakeServer::start(move |request| {
-                    heard.send(()).unwrap();
-                    going.lock().unwrap().recv().unwrap();
-                    the_api(request)
-                });
-                let mut lock = Lock::new(
-                    crate::times(),
-                    Some(std::time::SystemTime::now()),
-                    false,
-                    Moment::now(),
-                );
-                lock.unlocked(Moment::now());
-                let store =
-                    crate::store::Store::open(std::path::Path::new(":memory:"), &[7; 32]).unwrap();
-                let app = App {
-                    store: Ok(Mutex::new(store)),
-                    sync: Ok(clinician_session(&[&server.url])),
-                    status: Mutex::new(crate::Status::default()),
-                    wake: Notify::new(),
-                    lock: Mutex::new(lock),
-                    notice: Mutex::new(None),
-                    database: None,
-                    deleted: Mutex::new(None),
-                    version: "0.2.0".to_owned(),
-                    updates: crate::updates::Updates::default(),
-                };
-                let meanwhile_happens = async {
-                    hearing.recv().await.unwrap();
-                    match meanwhile {
-                        "the lock" => app.lock().lock_now(Moment::now()),
-                        "a sign-out" => app.sync().unwrap().forget_kept().unwrap(),
-                        _ => {}
-                    }
-                    go.send(()).unwrap();
-                };
-
-                let answer = if write {
-                    let (done, ()) = tokio::join!(
-                        answered(&app, |sync| no_known_allergies(sync, patient())),
-                        meanwhile_happens
-                    );
-                    done
-                } else {
-                    let (read, ()) = tokio::join!(
-                        answered(&app, |sync| vitals(sync, patient(), false, false)),
-                        meanwhile_happens
-                    );
-                    read
-                };
-
-                assert_eq!(server.requests().len(), 1, "{write} {meanwhile}: asked");
-                match meanwhile {
-                    "nothing" => assert!(answer.is_ok(), "{write}: {answer:?}"),
-                    "the lock" => assert_eq!(
-                        answer,
-                        Err(Failed::Stopped {
-                            words: "Locked.".to_owned()
-                        }),
-                        "{write}"
-                    ),
-                    _ => assert_eq!(
-                        answer,
-                        Err(Failed::Stopped {
-                            words: SIGNED_OUT.to_owned()
-                        }),
-                        "{write}"
-                    ),
-                }
-            }
-        }
     }
 }

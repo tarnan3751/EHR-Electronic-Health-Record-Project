@@ -1,4 +1,4 @@
-//! When the desktop app's window locks (the expansion plan's step 19a, proposed FR-68), as a state machine that knows
+//! When the desktop app's window locks (proposed FR-68), as a state machine that knows
 //! nothing of Tauri: main.rs feeds it the page's activity, its recordings, what the server said and the time, and shows
 //! what it says.
 //!
@@ -9,8 +9,8 @@
 //!   isn't locked again by each server that says so; every lock after it asks for a full sign-in.
 //! - When the server ends the session (a changed password, the account locked or disabled, the session's 30 days).
 //! - When the sign-in's 30 days pass by this computer's clock, how long the offline copy may be opened without one,
-//!   for a full sign-in with the password alone never enough, whether or not a server can be reached (the expansion
-//!   plan's step 20, Tahseen's 14b: a revoked computer that never connects again locks its data, and deletes nothing
+//!   for a full sign-in with the password alone never enough, whether or not a server can be reached (Tahseen's
+//!   14b: a revoked computer that never connects again locks its data, and deletes nothing
 //!   until it connects). The session is kept, so the next server to answer can say what became of it.
 //! - At launch, whenever a sign-in is kept, so quitting never skips the lock.
 //!
@@ -151,7 +151,7 @@ pub struct Lock {
     /// The 12-hour warning was dismissed, and isn't shown again for this sign-in.
     last_warning_dismissed: bool,
     /// How many times the window has locked, opened or changed what opens it: the page drops a view of the lock older
-    /// than one it has already shown (step 19a's final review).
+    /// than one it has already shown.
     generation: u64,
 }
 
@@ -710,7 +710,7 @@ mod tests {
         assert_eq!(ended.need(), Some(Need::SignedOut));
     }
 
-    /// Step 19a's final review: every lock, opening and change of what opens it moves the generation on, sign-ins and
+    /// Every lock, opening and change of what opens it moves the generation on, sign-ins and
     /// sign-outs included, so the page can tell a view computed before a lock from one after it.
     #[test]
     fn each_lock_and_opening_moves_the_generation_on() {

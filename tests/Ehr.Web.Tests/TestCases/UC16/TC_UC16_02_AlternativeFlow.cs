@@ -13,7 +13,8 @@ namespace Ehr.Web.Tests.TestCases.UC16;
 // Use case: UC 16, Schedule an appointment
 // Preconditions: Two clinicians; the first is signed in on the on-site app with the patient on their panel.
 // Inputs and system conditions: POST /patients/{id}/appointments/new; POST /appointments/{id} with the handlers
-//   Reschedule, Cancel and NoShow; GET /schedule?clinician=...&day=...; on the on-site app.
+//   Reschedule, Cancel and NoShow; GET /schedule?clinician=...&day=...; on the on-site app. Before step 4 the app's
+//   clock is moved to 14:05 UTC on the appointments' day, since a no-show can be marked only after the start.
 // Test data: Clinicians "Dr. Schedule Two" and "Dr. Schedule Colleague". Three appointments on a day 32 days ahead:
 //   10:00 with the first clinician, 11:00 with the colleague, 14:00 with the first. Cancellation reason "Synthetic:
 //   patient asked to cancel".
@@ -21,7 +22,8 @@ namespace Ehr.Web.Tests.TestCases.UC16;
 //   1. Book the three appointments.
 //   2. Reschedule the first to 10:30, 30 minutes, with a new reason.
 //   3. Cancel the second, with the reason.
-//   4. Mark the third as a no-show.
+//   4. Once the third's start has passed (the test's clock moved to five minutes after it, and the clinician signed in
+//      again), mark it as a no-show.
 //   5. Open the colleague's day, and the first clinician's.
 // Expected result: The first appointment is booked at 10:30 for 30 minutes with the new reason. The second is
 //   cancelled with its reason and still exists. The third is a no-show. The colleague's day lists the cancelled
@@ -49,6 +51,8 @@ public class TC_UC16_02_AlternativeFlow(WebApps apps) : IClassFixture<WebApps>
         var cancelledPage = await ReadAsync(cancelled);
         Assert.Contains("Appointment cancelled.", Words(cancelledPage));
         Assert.Contains("Synthetic: patient asked to cancel", cancelledPage);
+        SetClock(apps, At(Day(2), "14:05"));
+        session = await SignInAsync(apps.OnPrem, clinician);
         using var missed = await ChangeAsync(session.Client, ids[2], "NoShow");
         Assert.Contains("Marked as a no-show.", Words(await ReadAsync(missed)));
 

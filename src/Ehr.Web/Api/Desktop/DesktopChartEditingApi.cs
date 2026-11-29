@@ -11,6 +11,7 @@ using Ehr.Domain.Time;
 using Ehr.Web.Areas.Clinical.Pages.Patients;
 using Ehr.Web.Areas.Clinical.Pages.Patients.Lists;
 using Ehr.Web.Forwarding;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 
 namespace Ehr.Web.Api.Desktop;
 
@@ -69,7 +70,7 @@ static class DesktopChartEditingApi
     {
         var gate = await access.GateAsync(id, cancellationToken);
         return !gate.Open ? copy => DesktopPatientsApi.NotOpen(onPrem, copy)
-            : writing is not null && !gate.OnPanel ? _ => Results.Json(new Refusal(writing, ChartEditingRefusals.ReadOnly), statusCode: StatusCodes.Status403Forbidden)
+            : writing is not null && !gate.OnPanel ? _ => Refusing(StatusCodes.Status403Forbidden, writing, ChartEditingRefusals.ReadOnly)
             : null;
     }
 
@@ -91,7 +92,7 @@ static class DesktopChartEditingApi
     static Task<IResult> FlowsheetAsync(
         Guid id, bool? earlier, bool? showErrors, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.VitalsAsync(id, cancellationToken) is not { } read)
@@ -151,7 +152,7 @@ static class DesktopChartEditingApi
     static Task<IResult> SetAsync(
         Guid id, string? at, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (await RefusedAsync(id, access, onPrem, Vitals, cancellationToken) is { } refused)
             {
@@ -204,7 +205,7 @@ static class DesktopChartEditingApi
     static Task<IResult> ListsAsync(
         Guid id, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.ChartAsync(id, 0, AuditParts.Chart, cancellationToken, sensitive: sensitive == true, desktop: true, emergencyAccess: !gate.OnPanel) is not { } chart)
@@ -228,7 +229,7 @@ static class DesktopChartEditingApi
     static Task<IResult> EntryAsync(
         Guid id, string list, Guid? entryId, EhrDbContext db, PhiReader phi, ChartAccess access, ChartLists lists, AuditSource site, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (!ChartEntries.Lists.TryGetValue(list, out var about))
             {
@@ -307,7 +308,7 @@ static class DesktopChartEditingApi
             var saved = entryId ?? (request.NewEntryId is { } given && given != Guid.Empty ? given : Guid.CreateVersion7());
             return await entries.SaveAsync(list, id, saved, entryId is null, form, typed, check, cancellationToken) == ChartSave.Saved
                 ? Results.Ok(new ChartEntrySaved(saved, list, ChartModel.SavedState(about.Table)))
-                : Results.Json(new Refusal("The entry changed, or this isn't one of your patients."), statusCode: StatusCodes.Status409Conflict);
+                : Refusing(StatusCodes.Status409Conflict, "The entry changed, or this isn't one of your patients.");
         }, cancellationToken);
 
     // The chart's "Record no known allergies", for a patient on the clinician's panel. A second press finds it recorded:
@@ -324,8 +325,8 @@ static class DesktopChartEditingApi
             return await lists.RecordNoKnownAllergiesAsync(id, cancellationToken) switch
             {
                 ChartSave.Saved or ChartSave.AlreadyRecorded => Results.Ok(new NoKnownAllergiesSaved("No known allergies.")),
-                ChartSave.AllergyRecorded => Results.Json(new Refusal("An allergy is already recorded."), statusCode: StatusCodes.Status409Conflict),
-                _ => Results.Json(new Refusal(NoKnownAllergiesRefused), statusCode: StatusCodes.Status409Conflict),
+                ChartSave.AllergyRecorded => Refusing(StatusCodes.Status409Conflict, "An allergy is already recorded."),
+                _ => Refusing(StatusCodes.Status409Conflict, NoKnownAllergiesRefused),
             };
         }, cancellationToken);
 
@@ -333,7 +334,7 @@ static class DesktopChartEditingApi
     static Task<IResult> HistoryAsync(
         Guid id, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (await RefusedAsync(id, access, onPrem, writing: null, cancellationToken) is { } refused)
             {

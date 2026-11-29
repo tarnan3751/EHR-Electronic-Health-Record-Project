@@ -43,7 +43,7 @@
     <p class="sc-notice sc-notice--info" data-ambient-own-words><span class="sc-notice__state">Patient's own words.</span> Reword Subjective as your note before accepting it.</p>
     @if (Model.DecideAtTheClinic)
     {
-        <p class="sc-notice sc-notice--warning" data-ambient-at-the-clinic><span class="sc-notice__state">Read-only here.</span> @Ehr.Domain.Notes.NoteReviews.FinishAtTheClinic</p>
+        <p class="sc-notice sc-notice--warning" data-ambient-at-the-clinic><span class="sc-notice__state">Read-only.</span> @Ehr.Domain.Notes.NoteReviews.FinishAtTheClinic</p>
     }
 }
 @* Off-site, a visit's words are read only at the clinic: the script says so where it would quote them. *@

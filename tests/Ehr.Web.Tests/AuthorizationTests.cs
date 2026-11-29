@@ -1,6 +1,5 @@
 using System.Net;
 using Ehr.Data.Accounts;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Xunit;
 using static Ehr.Web.Tests.Browser;

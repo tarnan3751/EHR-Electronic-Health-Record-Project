@@ -5,7 +5,6 @@ using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Testing;
 using Ehr.Web.Api.Desktop;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
@@ -62,7 +61,7 @@ public class TC_UC8_10_MinimumDesktopVersion(WebApps apps) : IClassFixture<WebAp
                 Assert.Equal(HttpStatusCode.UpgradeRequired, refused.StatusCode);
                 Assert.Equal(["0.3.0"], refused.Headers.GetValues(DesktopVersionFilter.MinimumHeader));
                 var refusal = await refused.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel);
-                Assert.StartsWith("Update needed. The clinic's server syncs only with SwiftChart 0.3.0 or later.", refusal!.Problem);
+                Assert.Equal("Update needed. Install SwiftChart 0.3.0 or later.", refusal!.Problem);
             }
         }
 

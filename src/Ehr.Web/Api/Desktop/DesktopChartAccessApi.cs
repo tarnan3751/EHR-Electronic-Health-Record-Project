@@ -1,6 +1,4 @@
-using System.Globalization;
 using Ehr.Data;
-using Ehr.Data.Audit;
 using Ehr.Data.Proxies;
 using Ehr.Data.Scheduling;
 using Ehr.Domain.Accounts;
@@ -9,11 +7,11 @@ using Ehr.Domain.Forms;
 using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
 using Ehr.Domain.Proxies;
-using Ehr.Domain.Results;
 using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
 using Ehr.Web.Forwarding;
 using Microsoft.Extensions.Options;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 
 namespace Ehr.Web.Api.Desktop;
 
@@ -55,7 +53,7 @@ static class DesktopChartAccessApi
 
     const string ChangeNotOnPanel = "To give or remove access, add this patient to My patients.";
 
-    const string NotFound = "Not found. The form may have been removed, or isn't this patient's.";
+    const string NotFound = "Form not found.";
 
     public static void MapDesktopChartAccess(this RouteGroupBuilder patients)
     {
@@ -71,7 +69,7 @@ static class DesktopChartAccessApi
     static Task<IResult> FormsAsync(
         Guid id, bool? sensitive, EhrDbContext db, PhiReader phi, ChartAccess access, PreVisitForms forms, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.FormsAsync(id, sensitive == true, cancellationToken) is not { } read)
@@ -91,7 +89,7 @@ static class DesktopChartAccessApi
                 gate.OnPanel ? [.. read.Upcoming.Select(a => new DesktopUpcomingAppointment(a.Id, a.StartsAt, a.Clinician))] : [],
                 gate.OnPanel ? [.. questionnaires.Select(q => new DesktopQuestionnaire(q.Code, q.Title))] : [],
                 [.. read.Forms.Select(form => Form(form, now))],
-                [.. PreVisitForms.Trends(read.Forms).Select(trend => Drawn(trend, clinic))],
+                [.. PreVisitForms.Trends(read.Forms).Select(trend => DesktopOrdersApi.Shown(trend, clinic))],
                 clinic.Id, copy));
         }, cancellationToken);
 
@@ -108,7 +106,7 @@ static class DesktopChartAccessApi
 
             if (!gate.OnPanel)
             {
-                return Results.Json(new Refusal(AskNotOnPanel), statusCode: StatusCodes.Status403Forbidden);
+                return Refusing(StatusCodes.Status403Forbidden, AskNotOnPanel);
             }
 
             // The page reads the forms first, as a plain read, for its upcoming appointments; so does this.
@@ -127,14 +125,14 @@ static class DesktopChartAccessApi
                     ["appointmentId"] = [PreVisitForms.AskProblem(outcome)],
                     ["questionnaire"] = [PreVisitForms.AskProblem(outcome)],
                 }),
-                _ => Results.Json(new Refusal(PreVisitForms.AskProblem(outcome)), statusCode: StatusCodes.Status409Conflict),
+                _ => Refusing(StatusCodes.Status409Conflict, PreVisitForms.AskProblem(outcome)),
             };
         }, cancellationToken);
 
     static Task<IResult> AnswersAsync(
         Guid id, Guid responseId, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (!(await access.GateAsync(id, cancellationToken)).Open)
             {
@@ -144,7 +142,7 @@ static class DesktopChartAccessApi
             if (await phi.FormAnswersAsync(id, responseId, heldInInbox: false, cancellationToken) is not { } read)
             {
                 // Named by the copy that didn't find it, as the chart's refusal is, so a lagging copy's can be told apart.
-                return copy => Results.Json(new Refusal(NotFound, Copy: copy), statusCode: StatusCodes.Status404NotFound);
+                return copy => Refusing(StatusCodes.Status404NotFound, NotFound, copy: copy);
             }
 
             var form = read.Form;
@@ -166,7 +164,7 @@ static class DesktopChartAccessApi
     static Task<IResult> ProxiesAsync(
         Guid id, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.ProxyGrantsAsync(id, asPatient: false, cancellationToken) is not { } read)
@@ -232,7 +230,7 @@ static class DesktopChartAccessApi
 
         if (!gate.OnPanel)
         {
-            return (Results.Json(new Refusal(ChangeNotOnPanel), statusCode: StatusCodes.Status403Forbidden), []);
+            return (Refusing(StatusCodes.Status403Forbidden, ChangeNotOnPanel), []);
         }
 
         return await phi.ProxyGrantsAsync(id, asPatient: false, cancellationToken) is { } read ? (null, read.Grants) : (DesktopPatientsApi.NotOpen(onPrem), []);
@@ -252,24 +250,8 @@ static class DesktopChartAccessApi
 
             return PatientEnrollments.MayIssue(gate)
                 ? Results.Ok(new EnrollmentCode(await enrollments.IssueAsync(id, cancellationToken), EnrollmentDays))
-                : Results.Json(new Refusal(PatientEnrollments.NotOnPanel), statusCode: StatusCodes.Status403Forbidden);
+                : Refusing(StatusCodes.Status403Forbidden, PatientEnrollments.NotOnPanel);
         }, cancellationToken);
-
-    // A trend as _Trend.cshtml draws it: every coordinate, the sentence and the table's rows, on the clinic's clock.
-    static FormTrend Drawn(Trend trend, ClinicTime clinic) =>
-        new(trend.Code, trend.Title, Trend.Width, Trend.Height,
-            trend.HasRange ? new FormTrendBand(trend.Band.Y, trend.Band.Height) : null,
-            trend.Line,
-            [.. trend.Points.Select((point, i) => new FormTrendMark(Trend.Number(trend.X(i)), Trend.Number(trend.Y(point.Value)), point.IsOutside))],
-            clinic.IsUtc ? trend.Summary : trend.SummaryIn(clinic),
-            trend.HasRange
-                ? trend.IsScreening ? "Values at or above the shaded band need follow-up and are diamonds." : "Values outside the shaded reference range are diamonds."
-                : null,
-            clinic.ClockName,
-            [.. trend.Points.Reverse().Select(point => new FormTrendRow(
-                clinic.IsUtc ? point.At.UtcDateTime.ToString("MMM d, yyyy HH:mm", CultureInfo.InvariantCulture) : clinic.Format(point.At),
-                point.Value.ToString("0.####", CultureInfo.InvariantCulture)
-                    + (point.Flag is null ? "" : point.Flag == VitalFlag.FollowUp ? ", needs follow-up" : ", outside the range")))]);
 
     static DesktopForm Form(FormEntry form, DateTimeOffset now) =>
         new(form.Id, form.AppointmentId, form.AppointmentStartsAt, form.AppointmentClinician, AppointmentStatus.Names[form.AppointmentStatus],

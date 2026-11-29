@@ -1,16 +1,7 @@
-//! The notes screens' requests (frontend/js/notes/): one command per request of the server's notes API
-//! (src/Ehr.Web/Api/Desktop/DesktopNotesApi.cs, its JSON in DesktopNotesContract.cs, camelCase on the wire), each asked
-//! for by the clinician on a screen, never by the background round (sync.rs). The server decides what the clinician may
-//! do, with the web's rules, and records it; each command checks the lock and that the session is a clinician's before
-//! it asks, and again when the answer arrives (asking.rs), only so that the page gets a clean answer.
-//!
-//! Nothing of these screens is stored on this computer: not the list of notes, a signed note, its addenda or visit
-//! summaries, nor a draft as the server has it. A note is typed in the desktop's own draft editor, whose drafts reach
-//! the server through the draft sync (draft_sync.rs); these screens act on the drafts the server already has. With no
-//! server, a screen says it needs one.
-//!
-//! A write is sent at most once (Sync::post) and never again from here: when it isn't confirmed the screen reloads, so
-//! the clinician sees whether it was applied.
+//! The notes screens (frontend/js/notes/): one command per request of DesktopNotesApi.cs (its JSON in
+//! DesktopNotesContract.cs), each made as asking.rs says. Nothing of these is kept on this computer. A note is typed in
+//! the desktop's own draft editor, whose drafts reach the server through the draft sync (draft_sync.rs); these screens
+//! act on the drafts the server already has. With no server, a screen says it needs one.
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -18,24 +9,16 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
+use crate::api::CopyOf;
 use crate::asking::{self, Failed, Role, asked};
-use crate::sync::Sync;
+use crate::sync::request::NO_BODY;
+use crate::sync::{self, Sync};
 
 /// Where a patient's data is, under the desktop API.
 const PATIENTS: &str = "/api/desktop/patients";
 
 // The JSON, as DesktopNotesContract.cs defines it. Times are the server's, as strings: the page writes them in the
 // clinic's time zone, which each answer names.
-
-/// The copy that answered a read.
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct CopyOf {
-    pub site: String,
-    pub watermark: String,
-    #[serde(default)]
-    pub position: Option<String>,
-}
 
 /// A patient's notes, as the web chart's notes panel lists them.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -433,19 +416,8 @@ struct WithdrawSummary<'a> {
     reason: &'a str,
 }
 
-// The requests, on the sync client: each refused without a request for a session that isn't a clinician's, and
-// answered only to the session that asked (asking.rs).
-
 fn notes_path(patient: Uuid) -> String {
     format!("{PATIENTS}/{patient}/notes")
-}
-
-fn with_sensitive(path: String, sensitive: bool) -> String {
-    if sensitive {
-        format!("{path}?sensitive=true")
-    } else {
-        path
-    }
 }
 
 async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
@@ -457,13 +429,16 @@ async fn post<B: Serialize, T: DeserializeOwned>(
     sync: &Sync,
     doing: &str,
     path: &str,
-    body: &B,
+    body: Option<&B>,
 ) -> Result<T, Failed> {
-    asking::post(sync, Role::Clinician, doing, path, Some(body)).await
+    asking::post(sync, Role::Clinician, doing, path, body).await
 }
 
 async fn list(sync: &Sync, patient: Uuid, sensitive: bool) -> Result<NotesAnswer, Failed> {
-    let path = with_sensitive(notes_path(patient), sensitive);
+    let path = asking::with_query(
+        &notes_path(patient),
+        &[("sensitive", asking::flag(sensitive))],
+    );
     get(sync, "load the notes", &path).await
 }
 
@@ -473,7 +448,10 @@ async fn note(
     note: Uuid,
     sensitive: bool,
 ) -> Result<NoteAnswer, Failed> {
-    let path = with_sensitive(format!("{}/{note}", notes_path(patient)), sensitive);
+    let path = asking::with_query(
+        &format!("{}/{note}", notes_path(patient)),
+        &[("sensitive", asking::flag(sensitive))],
+    );
     get(sync, "load the note", &path).await
 }
 
@@ -496,7 +474,7 @@ async fn sign(
         confirmed,
         sensitive,
     };
-    post(sync, "sign the note", &path, &body).await
+    post(sync, "sign the note", &path, Some(&body)).await
 }
 
 async fn discard(
@@ -506,7 +484,13 @@ async fn discard(
     version: i64,
 ) -> Result<NoteChanged, Failed> {
     let path = format!("{}/drafts/{draft}/discard", notes_path(patient));
-    post(sync, "discard the draft", &path, &DiscardDraft { version }).await
+    post(
+        sync,
+        "discard the draft",
+        &path,
+        Some(&DiscardDraft { version }),
+    )
+    .await
 }
 
 async fn add_addendum(
@@ -518,7 +502,7 @@ async fn add_addendum(
 ) -> Result<NoteChanged, Failed> {
     let path = format!("{}/{note}/addenda", notes_path(patient));
     let body = NewAddendum { text, sensitive };
-    post(sync, "sign the addendum", &path, &body).await
+    post(sync, "sign the addendum", &path, Some(&body)).await
 }
 
 async fn change_sensitivity(
@@ -537,7 +521,7 @@ async fn change_sensitivity(
         addendum,
         summary,
     };
-    post(sync, "change the sensitivity", &path, &body).await
+    post(sync, "change the sensitivity", &path, Some(&body)).await
 }
 
 async fn release_summary(
@@ -555,7 +539,7 @@ async fn release_summary(
         next_steps,
         sensitive,
     };
-    post(sync, "release the visit summary", &path, &body).await
+    post(sync, "release the visit summary", &path, Some(&body)).await
 }
 
 async fn withdraw_summary(
@@ -570,19 +554,12 @@ async fn withdraw_summary(
         notes_path(patient)
     );
     let body = WithdrawSummary { reason };
-    post(sync, "withdraw the visit summary", &path, &body).await
+    post(sync, "withdraw the visit summary", &path, Some(&body)).await
 }
 
 async fn start(sync: &Sync, patient: Uuid) -> Result<DraftStarted, Failed> {
     let path = format!("{}/drafts", notes_path(patient));
-    asking::post(
-        sync,
-        Role::Clinician,
-        "start the note",
-        &path,
-        crate::sync::request::NO_BODY,
-    )
-    .await
+    post(sync, "start the note", &path, NO_BODY).await
 }
 
 async fn editor(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<EditorAnswer, Failed> {
@@ -604,7 +581,7 @@ async fn save(
         written,
         review,
     };
-    post(sync, "save the draft", &path, &body).await
+    post(sync, "save the draft", &path, Some(&body)).await
 }
 
 async fn vitals(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<VitalsOffer, Failed> {
@@ -638,7 +615,7 @@ async fn decide(
 ) -> Result<ReviewChanged, Failed> {
     let path = format!("{}/decide", review_path(patient, draft, review));
     let body = DecideBody { version, decision };
-    post(sync, "save the decision", &path, &body).await
+    post(sync, "save the decision", &path, Some(&body)).await
 }
 
 /// "reject-all" or "complete", with the version shown.
@@ -654,7 +631,7 @@ async fn finish(
         sync,
         "finish the review",
         &path,
-        &FinishBody { version, append },
+        Some(&FinishBody { version, append }),
     )
     .await
 }
@@ -664,14 +641,7 @@ async fn discard_review(
     (patient, draft, review): (Uuid, Uuid, Uuid),
 ) -> Result<ReviewChanged, Failed> {
     let path = format!("{}/discard", review_path(patient, draft, review));
-    asking::post(
-        sync,
-        Role::Clinician,
-        "discard the dictation",
-        &path,
-        crate::sync::request::NO_BODY,
-    )
-    .await
+    post(sync, "discard the dictation", &path, NO_BODY).await
 }
 
 async fn dismiss(
@@ -683,14 +653,7 @@ async fn dismiss(
         "{}/proposals/{proposal}/dismiss",
         review_path(patient, draft, review)
     );
-    asking::post(
-        sync,
-        Role::Clinician,
-        "dismiss the proposal",
-        &path,
-        crate::sync::request::NO_BODY,
-    )
-    .await
+    post(sync, "dismiss the proposal", &path, NO_BODY).await
 }
 
 // Dictating into a draft, through the dictation API's routes for the desktop (DictationApi.MapOfflineDictation, under
@@ -723,19 +686,8 @@ struct ForNote {
     spoken_language: &'static str,
 }
 
-/// The dictation bound to its review (DictationReviewApi's BoundSession).
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-struct Bound {
-    session_id: String,
-    max_chunk_bytes: usize,
-    review_id: Uuid,
-    #[serde(default)]
-    max_seconds: Option<u32>,
-}
-
-/// A dictation started on the server for a draft, before anything is recorded: its review, its session, the service's
-/// chunk size, and how long it may be. The recording then goes to `notes_dictate_send` with these.
+/// A dictation started on the server for a draft, before anything is recorded (DictationReviewApi's BoundSession): its
+/// review, its session, the service's chunk size, and how long it may be. The recording then goes to `notes_dictate_send` with these.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DictationStarted {
@@ -780,26 +732,25 @@ async fn start_dictation(
         version,
         spoken_language: "en",
     };
-    let bound: Bound = post(
+    let bound: DictationStarted = post(
         sync,
         "start the dictation",
         &dictation_path("for-note", patient, None),
-        &start,
+        Some(&start),
     )
     .await?;
     if bound.review_id != review_id || !session_ok(&bound.session_id) || bound.max_chunk_bytes == 0
     {
+        sync::detail("start the dictation", "the answer wasn't understood");
         return Err(Failed::Problem {
-            words: "The dictation's answer wasn't understood.".to_owned(),
+            words: sync::TRY_AGAIN.to_owned(),
         });
     }
-    Ok(DictationStarted {
-        review_id,
-        session_id: bound.session_id,
-        max_chunk_bytes: bound.max_chunk_bytes,
-        max_seconds: bound.max_seconds,
-    })
+    Ok(bound)
 }
+
+/// Said of a recording that is empty or isn't audio.
+const NOTHING_RECORDED: &str = "Nothing recorded. Check the microphone, then dictate again.";
 
 /// The recording made on this computer for a dictation `start_dictation` began, in the web view's own format
 /// (`media_type`, never a fixed one: the server normalizes it): sent in the service's chunk size, stopped, and staged as
@@ -816,11 +767,15 @@ async fn send_dictation(
 ) -> Result<Dictated, Failed> {
     let sent = if audio.is_empty() || !media_type.starts_with("audio/") {
         Err(Failed::Problem {
-            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
+            words: NOTHING_RECORDED.to_owned(),
         })
     } else if !session_ok(session) || max_chunk_bytes == 0 {
+        sync::detail(
+            "send the dictation",
+            "the dictation session wasn't understood",
+        );
         Err(Failed::Problem {
-            words: "The dictation's answer wasn't understood.".to_owned(),
+            words: sync::TRY_AGAIN.to_owned(),
         })
     } else {
         send_and_stage(
@@ -853,7 +808,7 @@ async fn dictate(
 ) -> Result<Dictated, Failed> {
     if audio.is_empty() || !media_type.starts_with("audio/") {
         return Err(Failed::Problem {
-            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
+            words: NOTHING_RECORDED.to_owned(),
         });
     }
     let started = start_dictation(sync, (patient, draft), version).await?;
@@ -892,18 +847,22 @@ async fn send_and_stage(
         )
         .await?;
     }
-    let _: serde_json::Value = asking::post(
+    let _: serde_json::Value = post(
         sync,
-        Role::Clinician,
         "finish the dictation",
         &dictation_path(&format!("{session}/stop"), patient, None),
-        crate::sync::request::NO_BODY,
+        NO_BODY,
     )
     .await?;
     let stage = dictation_path(&format!("review/{review_id}/stage"), patient, None);
     for ask in 1..=STAGE_ASKS {
-        match post::<_, serde_json::Value>(sync, "prepare the review", &stage, &Stage { version })
-            .await
+        match post::<_, serde_json::Value>(
+            sync,
+            "prepare the review",
+            &stage,
+            Some(&Stage { version }),
+        )
+        .await
         {
             Ok(_) => return Ok(Dictated { review_id }),
             Err(Failed::Refused { words, .. })
@@ -913,9 +872,6 @@ async fn send_and_stage(
     }
     unreachable!("the last ask returns")
 }
-
-// The commands, one per request, each through `asked!` (asking.rs): the lock checked before and after, the answer only
-// for the session that asked.
 
 #[tauri::command]
 pub async fn notes_list(
@@ -1218,43 +1174,16 @@ pub async fn notes_dictate_send(
 mod tests {
     use std::collections::BTreeMap;
 
-    use keyring_core::api::CredentialStoreApi;
-    use keyring_core::mock;
     use serde_json::{Value, json};
 
     use super::*;
     use crate::asking::NOT_CLINICIAN;
-    use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
+    use crate::test_support::{ACCOUNT, FakeServer, HANG_UP, clinician, signed_in};
 
-    const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
     const PATIENT: &str = "018f0000-0000-7000-8000-0000000000d1";
     const NOTE: &str = "018f0000-0000-7000-8000-0000000000e1";
     const DRAFT: &str = "018f0000-0000-7000-8000-0000000000f1";
     const OTHER: &str = "018f0000-0000-7000-8000-0000000000c1";
-
-    /// A sync client for `servers`, signed in with `roles`, or signed out.
-    fn signed_in(servers: &[&str], roles: Option<&[&str]>) -> Sync {
-        let credentials = mock::Store::new().unwrap();
-        let entry = credentials
-            .build(crate::key::SERVICE, "server-session", None)
-            .unwrap();
-        if let Some(roles) = roles {
-            let session = json!({ "token": "the-token", "displayName": "Dr. Example",
-                "expiresAt": "2099-01-01T00:00:00Z", "roles": roles,
-                "offlineAccess": { "clinicianId": ACCOUNT, "expiresUnixSeconds": 4_102_444_800u64 } });
-            entry.set_password(&session.to_string()).unwrap();
-        }
-        Sync::new(
-            servers.iter().map(|server| (*server).to_owned()).collect(),
-            entry,
-            "0.2.0",
-        )
-        .unwrap()
-    }
-
-    fn clinician(servers: &[&str]) -> Sync {
-        signed_in(servers, Some(&["Clinician"]))
-    }
 
     fn uuid(text: &str) -> Uuid {
         text.parse().unwrap()
@@ -1831,13 +1760,12 @@ mod tests {
         );
     }
 
-    /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in
-    /// takes over: nothing reaches the network.
+    /// This screen's requests go through asking.rs as Role::Clinician: an administrator's session is refused, with
+    /// nothing sent.
     #[tokio::test]
     async fn only_a_clinicians_session_is_sent() {
         let server = FakeServer::start(the_api);
         let admin = signed_in(&[&server.url], Some(&["Admin"]));
-        let signed_out = signed_in(&[&server.url], None);
         let refused = Failed::Refused {
             words: NOT_CLINICIAN.to_owned(),
             fields: BTreeMap::new(),
@@ -1853,166 +1781,6 @@ mod tests {
                 .unwrap_err(),
             refused
         );
-        assert_eq!(
-            note(&signed_out, uuid(PATIENT), uuid(NOTE), false)
-                .await
-                .unwrap_err(),
-            Failed::Stopped {
-                words: "Sign in to load the note.".to_owned()
-            }
-        );
         assert!(server.requests().is_empty(), "nothing sent");
-    }
-
-    /// Each failure kind reaches the page as its own kind: no server, an unconfirmed write (a 5xx or a hang-up, never
-    /// sent again), the chart's refusal and a refusal in the page's words, a form's field messages by field, the
-    /// sign-in's end, and anything else.
-    #[tokio::test]
-    async fn each_failure_reaches_the_page_as_its_kind() {
-        let (patient, note_id, draft_id) = (uuid(PATIENT), uuid(NOTE), uuid(DRAFT));
-        let address = nothing_there();
-        let Failed::Unreachable { words } = list(&clinician(&[&address]), patient, false)
-            .await
-            .unwrap_err()
-        else {
-            panic!("reached");
-        };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
-
-        let not_saved = FakeServer::start(|_| {
-            (
-                503,
-                json!({ "problem": "Not saved. The clinic's server can't be reached." })
-                    .to_string(),
-            )
-        });
-        assert_eq!(
-            sign(
-                &clinician(&[&not_saved.url]),
-                patient,
-                draft_id,
-                2,
-                true,
-                false
-            )
-            .await
-            .unwrap_err(),
-            Failed::Unknown {
-                words: "Not saved. The clinic's server can't be reached.".to_owned()
-            }
-        );
-        assert_eq!(not_saved.requests().len(), 1, "sent once");
-        let hangs_up = FakeServer::start(|_| (HANG_UP, String::new()));
-        let Failed::Unknown { .. } = discard(&clinician(&[&hangs_up.url]), patient, draft_id, 2)
-            .await
-            .unwrap_err()
-        else {
-            panic!("confirmed");
-        };
-        assert_eq!(hangs_up.requests().len(), 1, "sent once");
-
-        let refuses = FakeServer::start(|request| {
-            if request.0.ends_with("/addenda") {
-                (
-                    400,
-                    json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "text": ["Addendum is required."] } })
-                    .to_string(),
-                )
-            } else if request.0.ends_with("/sensitivity") {
-                (
-                    409,
-                    json!({ "problem": "Already marked sensitive." }).to_string(),
-                )
-            } else if request.0.ends_with("/summaries") {
-                (
-                    403,
-                    json!({ "problem": "To write a visit summary, add this patient to My patients." })
-                        .to_string(),
-                )
-            } else if request.0.contains("/drafts/") {
-                (
-                    404,
-                    json!({ "problem": "This draft isn't available. Check that the patient is in My patients and the draft is yours." })
-                        .to_string(),
-                )
-            } else if request.0.starts_with("GET") && request.0.contains(&format!("/notes/{NOTE}"))
-            {
-                (429, "{}".to_owned())
-            } else {
-                (
-                    403,
-                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
-                        .to_string(),
-                )
-            }
-        });
-        let sync = clinician(&[&refuses.url]);
-        let refused = |words: &str| Failed::Refused {
-            words: words.to_owned(),
-            fields: BTreeMap::new(),
-        };
-        assert_eq!(
-            add_addendum(&sync, patient, note_id, " ", false)
-                .await
-                .unwrap_err(),
-            Failed::Refused {
-                words: "Addendum is required.".to_owned(),
-                fields: BTreeMap::from([(
-                    "text".to_owned(),
-                    vec!["Addendum is required.".to_owned()]
-                )]),
-            }
-        );
-        assert_eq!(
-            change_sensitivity(&sync, patient, note_id, true, "Why.", None, None)
-                .await
-                .unwrap_err(),
-            refused("Already marked sensitive.")
-        );
-        assert_eq!(
-            release_summary(&sync, patient, note_id, ("a", "b", "c"), false)
-                .await
-                .unwrap_err(),
-            refused("To write a visit summary, add this patient to My patients.")
-        );
-        assert_eq!(
-            draft(&sync, patient, draft_id).await.unwrap_err(),
-            refused(
-                "This draft isn't available. Check that the patient is in My patients and the draft is yours."
-            )
-        );
-        assert_eq!(
-            list(&sync, patient, false).await.unwrap_err(),
-            refused("Not one of your patients.")
-        );
-        assert_eq!(
-            withdraw_summary(&sync, patient, note_id, uuid(OTHER), "Why.")
-                .await
-                .unwrap_err(),
-            refused("Not one of your patients.")
-        );
-        assert_eq!(
-            note(&sync, patient, note_id, false).await.unwrap_err(),
-            Failed::Problem {
-                words: "Couldn't load the note. The server answered 429 Too Many Requests."
-                    .to_owned()
-            }
-        );
-
-        let revoked = FakeServer::start(|_| (REVOKED_STATUS, "{}".to_owned()));
-        let sync = clinician(&[&revoked.url]);
-        assert!(matches!(
-            list(&sync, patient, false).await.unwrap_err(),
-            Failed::Stopped { .. }
-        ));
-        assert_eq!(
-            sync.take_ending(),
-            Some(crate::sync::Ending::Revoked),
-            "handed on"
-        );
     }
 }

@@ -13,45 +13,21 @@ using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
 using Ehr.Web.Forwarding;
 using Microsoft.Extensions.Options;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 
 namespace Ehr.Web.Api.Desktop;
 
 // The desktop app's orders, results and refill requests: what the web's order pages offer a clinician
-// (Areas/Clinical/Pages/Patients/Orders/New, Discontinue, Discontinued and Results, and Refills/Review), for the desktop to
-// draw as its own screens. The JSON is in DesktopOrdersContract.cs. Every rule is a domain service's, the one the pages
-// call: who may open the chart (ChartAccess), what "Sign order" holds an order to (ClinicalOrders.CheckAsync and
-// OrderSigning), the reason for discontinuing (ClinicalOrders.DiscontinueReasonProblem), the results typed
-// (LabResults.CheckEntry) and their acknowledgment (OrderResults.Acknowledgeable), and a refill's decline
-// (RefillRequests). Every read goes through the PHI reader and records what the page's read records; every write
-// records what the page's post records, as the same clinician, the token's: no route takes a clinician from the request.
+// (Areas/Clinical/Pages/Patients/Orders/New, Discontinue, Discontinued and Results, and Refills/Review), by the rules
+// DesktopApi says every route shares. The JSON is in DesktopOrdersContract.cs. The lists and the results are open to
+// whoever the chart is open to, under emergency access too, as their pages are; the order form, every write and the
+// refill request need the patient on the panel, and answer a chart open only under emergency access a 403
+// (OrderRefusalCodes.NotOnPanel), reading nothing.
 //
-// Each route calls the chart's gate first (ChartAccess.GateAsync), and answers the chart's 403 (DesktopPatientsApi.NotOpen)
-// when the chart isn't open to the clinician, before anything about the patient is read or recorded. The lists and the
-// results are open to whoever the chart is open to, under emergency access too, as their pages are; the order form,
-// every write and the refill request need the patient on the clinician's panel, as those pages do, and answer a 403
-// Refusal (OrderRefusalCodes.NotOnPanel) to a chart open only under emergency access, reading nothing.
-//
-//   GET  /patients/{id}/orders                               active orders and results (the chart's Orders and Results)
-//   GET  /patients/{id}/orders/discontinued                  the discontinued orders
-//   GET  /patients/{id}/orders/form?type=&item=&replaces=&refill=&proposal=   the order form; with an item, its
-//                                                            duplicates and warnings; with a proposal, the dictation's words
-//   GET  /patients/{id}/orders/catalog?type=&q=              the items matching what was typed
-//   POST /patients/{id}/orders                               "Sign order": a new order, a change, or a refill's approval
-//   POST /patients/{id}/orders/{orderId}/discontinue         "Discontinue order", with the reason
-//   GET  /patients/{id}/orders/{orderId}/results             an order's results
-//   POST /patients/{id}/orders/{orderId}/results             "File results"
-//   POST /patients/{id}/orders/{orderId}/results/acknowledge "Acknowledge results"
-//   GET  /patients/{id}/refills/{requestId}                  a refill request
-//   POST /patients/{id}/refills/{requestId}/decline          "Decline request", with the message
-//
-// Signing answers 400 with a ValidationProblem by field ("item", a detail's name, "duplicateReason", "safetyReason",
-// "changeReason") in the form's words, nothing saved; the desktop then asks for the form with the item, which carries
-// the duplicates and warnings to show, as the page shows them with its errors. Warnings that don't stop the order and
-// haven't been shown are a 409 Refusal (OrderRefusalCodes.Notes), nothing saved, as the page shows them once first.
-// Reads are GETs in one repeatable-read snapshot naming the copy (DesktopPatientsApi.InSnapshotAsync); writes are POSTs
-// in one transaction, which the cloud app forwards to the clinic's server or refuses with a 503 while it can't reach it
-// (Forwarding/, which covers /api/desktop/patients). Nothing is cached. Under the desktop's data group (DesktopApi): the
-// Desktop policy, DesktopClinician and the minimum version.
+// Signing's problems are a 400 by field ("item", a detail's name, "duplicateReason", "safetyReason", "changeReason");
+// the desktop then asks for the form with the item, which carries the duplicates and warnings to show, as the page shows
+// them with its errors. Warnings that don't stop the order and haven't been shown are a 409 (OrderRefusalCodes.Notes),
+// nothing saved, as the page shows them once first.
 static class DesktopOrdersApi
 {
     // As the chart's Results panel lists them.
@@ -84,11 +60,11 @@ static class DesktopOrdersApi
         return !gate.Open
             ? DesktopPatientsApi.NotOpen(onPrem)
             : panel && !gate.OnPanel
-            ? Results.Json(new Refusal(NeedsPanel, OrderRefusalCodes.NotOnPanel), statusCode: StatusCodes.Status403Forbidden)
+            ? Refusing(StatusCodes.Status403Forbidden, NeedsPanel, OrderRefusalCodes.NotOnPanel)
             : null;
     }
 
-    static IResult Conflict(string problem, string code) => Results.Json(new Refusal(problem, code), statusCode: StatusCodes.Status409Conflict);
+    static IResult Conflict(string problem, string code) => Refusing(StatusCodes.Status409Conflict, problem, code);
 
     static IResult Problems(Dictionary<string, string> errors) =>
         Results.ValidationProblem(errors.ToDictionary(error => Field(error.Key), error => new[] { error.Value }));
@@ -105,7 +81,7 @@ static class DesktopOrdersApi
     static Task<IResult> OrdersAsync(
         Guid id, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.OrdersAsync(id, Resulted, cancellationToken) is not { } orders)
@@ -123,7 +99,7 @@ static class DesktopOrdersApi
     static Task<IResult> DiscontinuedAsync(
         Guid id, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             const int limit = Areas.Clinical.Pages.Patients.Orders.DiscontinuedModel.Limit;
             if (await GateAsync(id, panel: false, access, onPrem, cancellationToken) is { } refused)
@@ -148,7 +124,7 @@ static class DesktopOrdersApi
         Guid id, string? type, string? item, Guid? replaces, Guid? refill, Guid? proposal, EhrDbContext db, PhiReader phi, ChartAccess access,
         ClinicalOrders orders,
         AuditSource site, ClinicTime clinic, OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (await GateAsync(id, panel: true, access, onPrem, cancellationToken) is { } refused)
             {
@@ -169,18 +145,10 @@ static class DesktopOrdersApi
             // The item, under the type asked for; for a change, whose type is the replaced order's whatever the address
             // says, under each type in turn, the type asked for first, so its duplicates and warnings are read with the
             // form (the one read) whichever type the address names. Checked against the replaced order's type below.
-            OrderCatalogItem? found = null;
-            if (!string.IsNullOrWhiteSpace(item))
-            {
-                string[] types = known is null ? [] : [known];
-                foreach (var each in replaces is null ? types : [.. types, .. OrderType.All.Where(t => t != known)])
-                {
-                    if ((found = (await orders.CheckAsync(each, item, new Dictionary<string, string?>(), cancellationToken)).Item) is not null)
-                    {
-                        break;
-                    }
-                }
-            }
+            string[] types = known is null ? [] : [known];
+            var found = string.IsNullOrWhiteSpace(item)
+                ? null
+                : await orders.FindAsync(replaces is null ? types : [.. types, .. OrderType.All.Where(t => t != known)], item, cancellationToken);
 
             if (await phi.OrderFormAsync(id, found?.Code, replaces, cancellationToken, refill, proposal) is not { } form)
             {
@@ -230,18 +198,20 @@ static class DesktopOrdersApi
         }, cancellationToken);
 
     static Task<IResult> CatalogAsync(
-        Guid id, string? type, string? q, EhrDbContext db, ChartAccess access, ClinicalOrders orders, AuditSource site, OnPremStatus onPrem,
+        Guid id, string? type, string? q, EhrDbContext db, ChartAccess access, ClinicalOrders orders, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        // An answer that names no copy, so one plain transaction, as the codes' search (DesktopChartEditingApi): it is
+        // asked as the clinician types.
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
             if (await GateAsync(id, panel: true, access, onPrem, cancellationToken) is { } refused)
             {
-                return _ => refused;
+                return refused;
             }
 
             // Reference data, not PHI: nothing about the patient is read, so nothing is recorded.
             var found = type is null ? [] : await orders.SearchAsync(type, q, cancellationToken);
-            return _ => Results.Ok(new CatalogMatches([.. found.Select(i => i.Display)]));
+            return Results.Ok(new CatalogMatches([.. found.Select(i => i.Display)]));
         }, cancellationToken);
 
     // The order form's post (New.cshtml.cs OnPostAsync), its rules OrderSigning's.
@@ -258,7 +228,7 @@ static class DesktopOrdersApi
             var type = request.Refill is not null && request.Type is null ? OrderType.Medication : request.Type;
             if (type is null || !OrderForms.Fields.ContainsKey(type))
             {
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = ["Select an order type."] });
+                return FieldProblem("type", "Select an order type.");
             }
 
             if (request.Refill is not null && (request.Replaces is not null || type != OrderType.Medication))
@@ -358,7 +328,7 @@ static class DesktopOrdersApi
 
             if (ClinicalOrders.DiscontinueReasonProblem(request.Reason) is { } problem)
             {
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = [problem] });
+                return FieldProblem("reason", problem);
             }
 
             return await orders.DiscontinueAsync(orderId, id, order.Type, request.Reason!.Trim(), cancellationToken)
@@ -369,7 +339,7 @@ static class DesktopOrdersApi
     static Task<IResult> ResultsAsync(
         Guid id, Guid orderId, EhrDbContext db, PhiReader phi, ChartAccess access, LabResults results, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open)
@@ -379,7 +349,7 @@ static class DesktopOrdersApi
 
             if (await phi.OrderResultsAsync(id, orderId, cancellationToken) is not { } order)
             {
-                return _ => Results.NotFound(new Refusal("No such order for this patient."));
+                return _ => Results.NotFound(new Refusal("Order not found."));
             }
 
             var connected = order.OpenToResults && await results.LabConnectedAsync(cancellationToken);
@@ -400,7 +370,7 @@ static class DesktopOrdersApi
 
             if (await phi.OrderResultsAsync(id, orderId, cancellationToken) is not { } order)
             {
-                return Results.NotFound(new Refusal("No such order for this patient."));
+                return Results.NotFound(new Refusal("Order not found."));
             }
 
             var errors = LabResults.CheckEntry(order, request.Values ?? [], request.CollectedAt, clinic, out var values, out var collected);
@@ -432,7 +402,7 @@ static class DesktopOrdersApi
 
             if (await phi.OrderResultsAsync(id, orderId, cancellationToken) is not { } order)
             {
-                return Results.NotFound(new Refusal("No such order for this patient."));
+                return Results.NotFound(new Refusal("Order not found."));
             }
 
             if (order.Acknowledgeable(request.Seen) && await results.AcknowledgeAsync(id, orderId, cancellationToken))
@@ -452,7 +422,7 @@ static class DesktopOrdersApi
     static Task<IResult> RefillAsync(
         Guid id, Guid requestId, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             if (await GateAsync(id, panel: true, access, onPrem, cancellationToken) is { } refused)
             {
@@ -461,7 +431,7 @@ static class DesktopOrdersApi
 
             var refill = await phi.RefillRequestAsync(id, requestId, cancellationToken);
             return copy => refill is null
-                ? Results.NotFound(new Refusal("No such refill request for this patient."))
+                ? Results.NotFound(new Refusal("Refill request not found."))
                 : Results.Ok(Shown(refill, onPrem.IsReachable, copy, clinic.Id));
         }, cancellationToken);
 
@@ -478,7 +448,7 @@ static class DesktopOrdersApi
 
             if (await phi.RefillRequestAsync(id, requestId, cancellationToken) is null)
             {
-                return Results.NotFound(new Refusal("No such refill request for this patient."));
+                return Results.NotFound(new Refusal("Refill request not found."));
             }
 
             switch (await refills.DeclineAsync(id, requestId, request.Message, cancellationToken))
@@ -491,16 +461,16 @@ static class DesktopOrdersApi
                     await phi.RefillRequestAsync(id, requestId, cancellationToken);
                     return Conflict("Not saved. Someone answered this request first.", OrderRefusalCodes.RefillClosed);
                 case RefillDeclined.NotAllowed:
-                    return Results.Json(new Refusal(NeedsPanel, OrderRefusalCodes.NotOnPanel), statusCode: StatusCodes.Status403Forbidden);
+                    return Refusing(StatusCodes.Status403Forbidden, NeedsPanel, OrderRefusalCodes.NotOnPanel);
                 case var outcome:
-                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["message"] = [RefillRequests.DeclineProblem(outcome)!] });
+                    return FieldProblem("message", RefillRequests.DeclineProblem(outcome)!);
             }
         }, cancellationToken);
 
     // A refill request the form can't approve: not this patient's, or answered or no longer renewable.
     static IResult? RefillClosed(OrderForm form) =>
         form.Refill is not { } refill
-            ? Results.NotFound(new Refusal("No such refill request for this patient."))
+            ? Results.NotFound(new Refusal("Refill request not found."))
             : !refill.Renewable
             ? Conflict($"Not saved. {RefillWords(refill.Waiting ? SignRefusal.NotRenewable : SignRefusal.Answered)}", OrderRefusalCodes.RefillClosed)
             : null;
@@ -511,7 +481,7 @@ static class DesktopOrdersApi
     // or decided already, as the page finds them.
     static IResult? ProposalClosed(OrderForm form) =>
         form.Proposal is null || Areas.Clinical.Pages.Patients.Notes.ProposedFromDictation.From(form.Proposal) is not { } proposed
-            ? Results.NotFound(new Refusal("No such proposal for this patient."))
+            ? Results.NotFound(new Refusal("Proposal not found."))
             : !proposed.Waiting
             ? Conflict(ProposalDecidedWords, OrderRefusalCodes.ProposalDecided)
             : null;
@@ -536,7 +506,7 @@ static class DesktopOrdersApi
         new(item.Display,
             [.. form.Duplicates.Select(d => new DuplicateShown(d.Display, d.SignedAt))],
             [.. OrderSafetyText.Ordered(form.Warnings).Select(w => new WarningShown(
-                w.Kind, w.Source, OrderSafetyText.Heading(w), OrderSafetyText.SeverityName(w.Severity), OrderSafetyText.Advice(w), w.Detail,
+                w.Kind, OrderSafetyText.Heading(w), OrderSafetyText.SeverityName(w.Severity), OrderSafetyText.Advice(w), w.Detail,
                 $"Source: {OrderSafetyText.SourceName(w.Source)}{(w.Citation is null ? "." : $". {w.Citation}")}", OrderSafetyText.NeedsReason(w),
                 w.Source == Ehr.Data.Reference.DrugInteractionSource.DdInter ? OrderSafetyText.DdInterChecker : null))],
             OrderSigning.Stops(form));
@@ -551,7 +521,7 @@ static class DesktopOrdersApi
                 $"{test.Value!.Value.ToString("0.####", CultureInfo.InvariantCulture)} {Units.Shown(test.Unit)}".TrimEnd(), test.Flag,
                 test.Range.Length > 0 ? $"{test.Range} {Units.Shown(test.Unit)}".TrimEnd() : "", test.CollectedAt!.Value))],
             [.. waiting.Select(test => new WaitingTest(test.Code, TestNames.Short(test.Code, test.Display), TestNames.Full(test.Code, test.Display),
-                $"({(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))}{(test.Range.Length > 0 ? $"; reference {test.Range}" : null)})"))],
+                $"({(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))}{(test.Range.Length > 0 ? $"; reference range {test.Range}" : null)})"))],
             filed.Count(test => test.Flag is not null), order.AcknowledgedBy, order.AcknowledgedAt, order.Seen, onPanel,
             writable && order.HasResults && order.AcknowledgedAt is null,
             order.OpenToResults, writable && order.OpenToResults, labConnected, clinic.ClockName,
@@ -559,7 +529,8 @@ static class DesktopOrdersApi
     }
 
     // A trend as _Trend.cshtml draws it, with its words and numbers.
-    static TrendShown Shown(Trend trend, ClinicTime clinic) =>
+    // Also the forms' "Scores over time" (DesktopChartAccessApi), drawn as _Trend.cshtml draws both.
+    internal static TrendShown Shown(Trend trend, ClinicTime clinic) =>
         new(trend.Code, trend.Title, trend.Unit, Trend.Width, Trend.Height,
             trend.HasRange ? new TrendBand(trend.Band.Y, trend.Band.Height) : null, trend.Line,
             [.. trend.Points.Select((point, i) => new TrendMark(Trend.Number(trend.X(i)), Trend.Number(trend.Y(point.Value)), point.IsOutside))],

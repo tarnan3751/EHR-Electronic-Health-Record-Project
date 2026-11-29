@@ -37,7 +37,7 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
     {
         if (!authority.IsPrimaryHost)
         {
-            return new(503, ["Releasing a summary needs the clinic's server. Your text is still here."]);
+            return new(503, ["Releasing a summary needs the clinic's server."]);
         }
 
         string[] parts = [.. new[] { talkedAbout, found, nextSteps }.Select(part => part?.ReplaceLineEndings("\n").Trim() ?? "")];
@@ -47,12 +47,12 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
         {
             if (parts[i].Length == 0)
             {
-                errors.Add($"“{Parts[i]}” is required.");
+                errors.Add($"{Parts[i]} is required.");
                 errorParts.Add(i);
             }
             else if (parts[i].Length > MaxLength)
             {
-                errors.Add($"“{Parts[i]}” can be up to {MaxLength:N0} characters. It has {parts[i].Length:N0}.");
+                errors.Add($"{Parts[i]} can be up to {MaxLength:N0} characters. It has {parts[i].Length:N0}.");
                 errorParts.Add(i);
             }
         }
@@ -163,7 +163,7 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
     {
         if (!authority.IsPrimaryHost)
         {
-            return new(503, ["Withdrawing a summary needs the clinic's server. Your reason is still here."]);
+            return new(503, ["Withdrawing a summary needs the clinic's server."]);
         }
 
         reason = reason?.Trim();

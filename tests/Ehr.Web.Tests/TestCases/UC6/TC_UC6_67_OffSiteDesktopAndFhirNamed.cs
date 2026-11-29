@@ -53,7 +53,7 @@ public class TC_UC6_67_OffSiteDesktopAndFhirNamed(WebApps apps) : IClassFixture<
 
         // Step 2.
         Assert.Equal(System.Net.HttpStatusCode.OK, (await session.Client.GetAsync($"/fhir/Patient/{patient.Patient}", Cancel)).StatusCode);
-        using (var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token))
+        using (var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token))
         {
             Assert.Equal(System.Net.HttpStatusCode.OK, offline.StatusCode);
         }

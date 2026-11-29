@@ -138,7 +138,7 @@ else
                 var id = $"result-{test.Code}";
                 var error = Model.Errors.GetValueOrDefault(test.Code);
                 <div class="sc-field">
-                    <label for="@id" title="@TestNames.Full(test.Code, test.Display)">@TestNames.Short(test.Code, test.Display) <span>(@(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))@(test.Range.Length > 0 ? $"; reference {test.Range}" : null))</span></label>
+                    <label for="@id" title="@TestNames.Full(test.Code, test.Display)">@TestNames.Short(test.Code, test.Display) <span>(@(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))@(test.Range.Length > 0 ? $"; reference range {test.Range}" : null))</span></label>
                     <input id="@id" class="sc-field__input" name="Values[@test.Code]" value="@Model.Values.GetValueOrDefault(test.Code)" inputmode="decimal" autocomplete="off" autofocus="@(first && filed.Count == 0 && !answered)"
                            aria-invalid="@(error is null ? null : "true")" aria-describedby="@(error is null ? null : id + "-error")">
                     @if (error is not null)

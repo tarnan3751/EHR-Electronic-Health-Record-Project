@@ -25,6 +25,10 @@
 {
     <p class="sc-notice sc-notice--danger" role="alert"><span class="sc-notice__state">Not saved.</span> This appointment changed while the page was open.</p>
 }
+else if (Model.NotNow is { } notNow)
+{
+    <p class="sc-notice sc-notice--danger" role="alert"><span class="sc-notice__state">@AppointmentDesk.NotSaved</span> @notNow</p>
+}
 else if (saved is not null && Model.Errors.Count == 0)
 {
     <p class="sc-notice sc-notice--success" role="status"><span class="sc-notice__state">@saved</span></p>
@@ -45,14 +49,24 @@ else if (saved is not null && Model.Errors.Count == 0)
 </section>
 @if (Model.CanChange && OnPrem.IsReachable)
 {
-    <section class="sc-panel sc-sheet" aria-labelledby="appointment-arrival">
-        <h2 class="sc-panel__title" id="appointment-arrival">Arrival</h2>
-        <div class="sc-actions">
-            <form method="post" asp-page-handler="CheckIn"><input type="hidden" name="Version" value="@Model.Version"><button class="sc-btn sc-btn--primary" aria-describedby="appointment-arrival-note">Check in</button></form>
-            <form method="post" asp-page-handler="NoShow"><input type="hidden" name="Version" value="@Model.Version"><button class="sc-btn" aria-describedby="appointment-arrival-note">Mark as a no-show</button></form>
-        </div>
-        <p class="sc-muted" id="appointment-arrival-note">This can't be undone.</p>
-    </section>
+    @* Check in on the appointment's day; a no-show once its start has passed (AppointmentDesk). Neither yet, or any more: no panel. *@
+    @if (Model.CanCheckIn || Model.CanNoShow)
+    {
+        <section class="sc-panel sc-sheet" aria-labelledby="appointment-arrival">
+            <h2 class="sc-panel__title" id="appointment-arrival">Arrival</h2>
+            <div class="sc-actions">
+                @if (Model.CanCheckIn)
+                {
+                    <form method="post" asp-page-handler="CheckIn"><input type="hidden" name="Version" value="@Model.Version"><button class="sc-btn sc-btn--primary" aria-describedby="appointment-arrival-note">Check in</button></form>
+                }
+                @if (Model.CanNoShow)
+                {
+                    <form method="post" asp-page-handler="NoShow"><input type="hidden" name="Version" value="@Model.Version"><button class="sc-btn" aria-describedby="appointment-arrival-note">Mark as a no-show</button></form>
+                }
+            </div>
+            <p class="sc-muted" id="appointment-arrival-note">This can't be undone.</p>
+        </section>
+    }
     <section class="sc-panel sc-sheet" aria-labelledby="appointment-reschedule">
         <h2 class="sc-panel__title" id="appointment-reschedule">Reschedule</h2>
         <form method="post" asp-page-handler="Reschedule" class="sc-form">

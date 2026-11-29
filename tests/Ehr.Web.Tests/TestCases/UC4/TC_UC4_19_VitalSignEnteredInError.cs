@@ -29,7 +29,7 @@ namespace Ehr.Web.Tests.TestCases.UC4;
 //   it); yesterday's column no longer has 180/92, 81 or the body mass index; there is no blood pressure trend (one of
 //   each value stands). The four values are in the database as entered-in-error with the reason, the clinician and
 //   the time. Step 2: 180/92, 81 and 25 are shown struck through, with the reason in words. Step 3: 108/92 is saved,
-//   a new reading; yesterday's column shows 108/92 and the systolic trend returns, "Latest 126 mmHg, up from 108";
+//   a new reading; yesterday's column shows 108/92 and the systolic trend returns, "Latest 126 mmHg. First 108 mmHg";
 //   108/95 is refused, a blood pressure already standing for that time. Step 4: the chart's latest blood pressure is
 //   126/80 "High" with no up or down mark, its numbers having moved opposite ways from 108/92; nothing anywhere
 //   shows 180; the portal charts systolic from 108 to 126.
@@ -78,7 +78,7 @@ public class TC_UC4_19_VitalSignEnteredInError(WebApps apps) : IClassFixture<Web
         using var corrected = await RecordAtAsync(session.Client, patient, yesterday, (Systolic, "108"), (Diastolic, "92"));
         page = await ReadAsync(corrected);
         Assert.Contains("Saved.", page);
-        Assert.Contains("Latest 126 mmHg, up from 108.", Words(page));
+        Assert.Contains("Latest 126 mmHg. First 108 mmHg.", Words(page));
         Assert.Equal(1, (await StatesAsync(apps, patient)).Count(state => state == $"{Diastolic} 92 final"));
         Assert.Contains($"{Systolic} 108 final", await StatesAsync(apps, patient));
         // A different diastolic for a moment that has a blood pressure is refused: mark the standing one in error first.
@@ -95,9 +95,9 @@ public class TC_UC4_19_VitalSignEnteredInError(WebApps apps) : IClassFixture<Web
         Assert.Matches("(?s)<strong>Blood pressure</strong>\\s*126/80 mmHg\\s*<span class=\"sc-tag sc-tag--warning\">High</span>\\s*<span class=\"sc-muted\">", chart);
         Assert.Matches("(?s)<strong>Weight</strong>\\s*79 kg", chart);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var results = await portal.Client.GetStringAsync("/portal/results", Cancel);
-        Assert.Contains("Latest 126 mmHg, up from 108.", Words(results));
+        Assert.Contains("Latest 126 mmHg. First 108 mmHg.", Words(results));
         foreach (var view in new[] { chart, await offline.Content.ReadAsStringAsync(Cancel), results, await session.Client.GetStringAsync(Path(patient), Cancel) })
         {
             Assert.DoesNotContain("180 mmHg", Words(view));

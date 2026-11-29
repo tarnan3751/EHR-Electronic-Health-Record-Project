@@ -1,30 +1,20 @@
-// What the orders screens share (frontend/js/orders/): the way between them inside the chart's screen, headings, the
-// form's text fields, and times on the clinic's clock. Every request goes through the Rust side (src-tauri/src/
-// orders.rs), which asks the server each time a screen is shown: nothing of an order, a result or a refill request is
-// kept on this computer, so with no server a screen says it needs one. The words on screen are the web pages' and the
-// server's; nothing here works out a warning, a flag or a rule. Imports only modules after it (main.js).
+// What the orders screens share. Every screen is asked of the server each time it is shown (orders.rs): nothing of an
+// order, a result or a refill request is kept here, and nothing here works out a warning, a flag or a rule.
 
-import { el } from '../dom.js';
-import { clinicTime } from '../patients/parts.js';
-import { announced, ask, failureNotice } from '../admin/common.js';
+import { answerNotice, asAnswer, backLink, el, failureNotice, field, focusAnswer, pageHead, refuseFields, showFields } from '../dom.js';
+import { clinicDay, clinicTime } from '../time.js';
+import { ask } from '../tauri.js';
 
-export { announced, ask, busy, failureNotice, link, loading, showFields } from '../admin/common.js';
-
-// The clinic's time zone, as the server's last answer named it, to write its times in.
-let zone = 'UTC';
-
-function setZone(given) {
-  if (given) zone = given;
-}
+// The clinic's time zone, as the last answer read() took named it.
+let zone = null;
 
 export const when = (at) => clinicTime(at, zone);
-export const day = (at) => clinicTime(at, zone, false);
+export const day = (at) => clinicDay(at, zone);
 
-// The screens of one chart action, inside the chart's screen (patients/actions.js): `open(draw)` draws a screen over the
-// one shown, `back(notice)` draws the one before again (asked of the server again, with a notice of what was just
-// done), and `backLink()` is the way back for a screen's head, "Back to chart" from the first. Each draw is
-// `draw(place, nav, notice)`; an answer that arrives once the person has gone elsewhere is dropped (`current`).
-export function navigator(patient, screen) {
+// The screens of one chart action: `open(draw)` over the one shown, `back(notice)` to the one before, asked again, and
+// `pageHead(...actions)`, "Back to chart" from the first (and "Back to inbox" with `inbox`). Each draw is `draw(place,
+// nav, notice, mine)`; a late answer is dropped (`current(mine)`).
+export function navigator(patient, screen, { inbox = null } = {}) {
   const stack = [];
   let move = 0;
   const nav = {
@@ -51,15 +41,10 @@ export function navigator(patient, screen) {
     reload(notice) {
       return show(stack.at(-1), notice);
     },
-    backLink() {
-      if (stack.length <= 1) return screen.backLink('Back to chart');
-      const words = stack.at(-2).backWords ?? 'Back';
-      const link = el('a', { className: 'sc-back', href: '#', textContent: words });
-      link.addEventListener('click', (event) => {
-        event.preventDefault();
-        nav.back();
-      });
-      return el('div', { className: 'sc-pagehead' }, el('p', {}, link));
+    pageHead(...actions) {
+      if (stack.length > 1) return pageHead(backLink(stack.at(-2).backWords ?? 'Back', () => nav.back()), ...actions);
+      const chart = backLink('Back to chart', () => screen.close());
+      return pageHead(inbox ? [chart, backLink('Back to inbox', inbox)] : chart, ...actions);
     },
   };
 
@@ -73,30 +58,32 @@ export function navigator(patient, screen) {
   return nav;
 }
 
-// A screen's heading, which takes the focus when the screen opens (patients/actions.js: an h2, under the banner's h1).
-export function heading(words) {
-  return el('h2', { tabIndex: -1, textContent: words });
-}
+// The orders' kinds, as the web's order pages name them.
+export const typeNames = { lab: 'Lab', imaging: 'Imaging', medication: 'Medication', referral: 'Referral' };
 
-// A success notice of what was just done, or a failure's, announced, to put at the top of a screen. `notice` is
-// { state, words, tone } or a failure from ask().
+// What was just done, or why not, at the top of a screen, as the answer. `notice`: { state, words, tone } or a failure.
 function topNotice(notice) {
   if (!notice) return null;
-  if (notice.kind) return failureNotice(notice, 'Not saved.');
-  const element = el('p', { className: `sc-notice sc-notice--${notice.tone ?? 'success'}`, tabIndex: -1 },
-    el('span', { className: 'sc-notice__state', textContent: notice.state }), notice.words ? ` ${notice.words}` : '');
-  return announced(element, notice.tone ?? 'success');
+  if (notice.kind) return asAnswer(failureNotice(notice, 'Not saved.'));
+  return answerNotice(notice.state, notice.words ?? '', notice.tone ?? 'success');
 }
 
 // Draws `notice` first, then focuses it, or the heading when there is none.
-export function focusFirst(place, head, notice) {
+export function focusFirst(head, notice) {
   const shown = topNotice(notice);
-  if (shown) {
-    head.after(shown);
-    (shown.matches('[tabindex]') ? shown : head).focus();
-  } else {
-    head.focus();
-  }
+  if (shown) head.after(shown);
+  if (!focusAnswer(shown)) head.focus();
+}
+
+// A form's answer to a failure, in `place`: field messages (refuseFields, `fix` as its words), else the failure's own
+// notice, focused. Returns whether it drew anything.
+export function refusal(form, place, failed, fix) {
+  if (refuseFields(form, place, failed.kind === 'refused' ? failed.fields : null, { fix, orAnswer: true })) return true;
+  showFields(form, {});
+  const words = asAnswer(failureNotice(failed, 'Not saved.'));
+  place.replaceChildren(...(words ? [words] : []));
+  focusAnswer(words);
+  return Boolean(words);
 }
 
 // Reads a screen's answer: `{ value }`, or draws why there's none in `body` and returns null. "Try again" asks again.
@@ -108,33 +95,18 @@ export async function read(nav, mine, body, command, args, retry) {
     body.replaceChildren(...(shown ? [shown] : []));
     return null;
   }
-  setZone(value.clinicTimeZone);
+  if (value.clinicTimeZone) zone = value.clinicTimeZone;
   return value;
 }
 
-// A labeled text field with its place for an error (dom.js's field, with "(required)" as the page marks it).
+// A labeled text field with its place for an error and "(required)" where it is (dom.js field).
 let fields = 0;
 
-export function textField(label, name, { required = false, value = '', multiline = false, maxLength, readOnly = false, type = 'text', list } = {}) {
-  const id = `orders-field-${++fields}`;
+export function textField(label, name, { required = false, value = '', multiline = false, maxLength, readOnly = false, type = 'text', list, hint = '' } = {}) {
   const control = multiline ? el('textarea', { rows: 2 }) : el('input', { type, autocomplete: 'off' });
-  control.id = id;
-  control.name = name;
-  control.className = 'sc-field__input';
   control.value = value ?? '';
-  control.required = required;
   control.readOnly = readOnly;
   if (maxLength) control.maxLength = maxLength;
   if (list) control.setAttribute('list', list);
-  control.setAttribute('aria-describedby', `${id}-error`);
-  const error = el('p', { className: 'sc-field__error', id: `${id}-error` });
-  error.dataset.for = name;
-  const labelElement = el('label', { htmlFor: id, textContent: label });
-  if (required) labelElement.append(' ', el('span', { textContent: '(required)' }));
-  return el('div', { className: 'sc-field' }, labelElement, control, error);
-}
-
-// The first field marked invalid, to take the focus after a refusal.
-export function firstInvalid(form) {
-  return form.querySelector('[aria-invalid="true"]');
+  return field(label, name, control, { required, hint, id: `orders-field-${++fields}` });
 }

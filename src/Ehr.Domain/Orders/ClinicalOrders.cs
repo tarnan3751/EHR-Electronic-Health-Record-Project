@@ -60,6 +60,20 @@ public sealed partial class ClinicalOrders(EhrDbContext db)
     [System.Text.RegularExpressions.GeneratedRegex("[a-z0-9]+")]
     private static partial System.Text.RegularExpressions.Regex Word();
 
+    // The catalog's item by its name under the first of `types` that has it, as CheckAsync finds it under each type in
+    // turn, in one query; null when none has it.
+    public async Task<OrderCatalogItem?> FindAsync(IReadOnlyList<string> types, string item, CancellationToken cancellationToken)
+    {
+        var display = item.Trim().ToLowerInvariant();
+        if (types.Count == 0 || display.Length == 0)
+        {
+            return null;
+        }
+
+        var found = await db.OrderCatalogItems.AsNoTracking().Where(i => types.Contains(i.Type) && i.DisplayKey == display).ToListAsync(cancellationToken);
+        return types.Select(type => found.SingleOrDefault(i => i.Type == type)).FirstOrDefault(i => i is not null);
+    }
+
     // What is wrong with an order before it goes to the database, by field: "Item", or a detail's name. The item is the
     // catalog's, as the clinician picked or typed it, in any case.
     public async Task<(OrderCatalogItem? Item, Dictionary<string, string> Errors)> CheckAsync(

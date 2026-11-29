@@ -16,8 +16,9 @@ namespace Ehr.Web.Tests.TestCases.UC4;
 // Use case: UC 4, View patient chart
 // Preconditions: The clinician is signed in on the on-site app with four patients on their panel, each with an
 //   appointment booked with the clinician.
-// Inputs and system conditions: POST /patients/{id}/vitals; POST /appointments/{id}?handler=CheckIn; POST
-//   /patients/{id}/vitals/error?at=...
+// Inputs and system conditions: POST /patients/{id}/vitals; POST /appointments/{id}?handler=CheckIn, with the app's
+//   clock set to the appointment's start (check-in is only on the appointment's day; the database's clock, which
+//   starts the visit and judges the times, is not moved); POST /patients/{id}/vitals/error?at=...
 // Test data: 120/80 taken ten minutes ago (two patients) or twenty minutes ago (two patients); reason "Synthetic:
 //   diastolic misread."; then 120/78; heart rate 70 taken just after the check-in.
 // Steps:
@@ -37,6 +38,13 @@ public class TC_UC4_25_ReadingAcrossCheckIn(WebApps apps) : IClassFixture<WebApp
     async Task<Guid> CorrectAsync(bool typedFirst, int minutesBefore, string at)
     {
         var (clinician, patient, session) = await OnPanelAsync(apps);
+        // Signed in again on the appointment's day, below.
+        async Task ArriveAsync()
+        {
+            AppointmentTests.SetClock(apps, AppointmentTests.At(AppointmentTests.Day(0), at));
+            session = await SignInAsync(apps.OnPrem, clinician);
+        }
+
         // By the database's clock, which judges the time and starts the visit.
         var taken = (await apps.Database.NowAsync()).AddMinutes(-minutesBefore).ToString("yyyy-MM-ddTHH:mm");
         async Task RecordFirstAsync()
@@ -51,6 +59,7 @@ public class TC_UC4_25_ReadingAcrossCheckIn(WebApps apps) : IClassFixture<WebApp
         }
 
         using var booked = await AppointmentTests.BookAsync(session.Client, patient, clinician.Id, AppointmentTests.Day(0), at, "Synthetic: blood pressure check");
+        await ArriveAsync();
         using var checkedIn = await AppointmentTests.ChangeAsync(session.Client, await AppointmentTests.IdAsync(apps, patient), "CheckIn");
         Assert.Contains("Checked in.", Words(await ReadAsync(checkedIn)));
         if (!typedFirst)

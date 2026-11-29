@@ -1,30 +1,40 @@
-// The Patients view, for the registry (views.js): a clinician's panel and search (list.js) and, an inner screen of it,
-// one chart (chart.js), with the way back. The Rust side keeps what the server answers and shows it when none answers
-// (src-tauri/src/patients.rs). The server is asked only when the view opens, a chart opens, a search runs or Refresh is
+// The Patients view: the panel and search (list.js) and, an inner screen, one chart (chart.js). Rust keeps what the
+// server answers (patients.rs). The server is asked only when the view or a chart opens, a search runs or Refresh is
 // pressed: never from a redraw, since the server records each read per patient.
 //
-// The inner screen: both screens are in the view's section, one shown. Opening a chart hides the list, as it was, and
-// moves the focus to the chart's heading; Back shows the list again, as it was, with the focus on its heading, as
-// views.js focuses a view's; leaving the view, or signing out, goes back to the list. The lock covers it as it is, so
-// unlocking finds the same chart.
+// Opening a chart hides the list as it was; Back shows it again, the focus in the Name field, as the web's autofocus.
 
 import { byId } from '../dom.js';
+import { showView } from '../state.js';
 import { mayCloseChartAction } from './actions.js';
 import { clearChart, closeChart, drawChart, openChart, setPanelRefresh } from './chart.js';
 import { clearList, drawPanel, isSearching, refreshPanel } from './list.js';
-import { setScreens, setSigningOut, signingOut } from './parts.js';
+import { setChartScreen, setSigningOut, signingOut } from './parts.js';
 
 let onChart = false;
+// The way back to the view the chart was opened from ({ words, go }: the inbox, an appointment), or null for a chart
+// opened from the list. While there is one, the app bar keeps that view current (showView's `current`).
+let cameFrom = null;
+
+const nameField = () => byId('search-name');
 
 function showList(focus = true) {
   closeChart();
   onChart = false;
+  setCameFrom(null);
   byId('patient-screen').hidden = true;
   byId('patients-list').hidden = false;
-  if (focus) byId('patients-list').querySelector('h1').focus();
+  if (focus) nameField().focus();
 }
 
-function showChart(patient) {
+function setCameFrom(back) {
+  cameFrom = back;
+  byId('patient-from').textContent = back?.words ?? '';
+  byId('patient-from-line').hidden = !back;
+}
+
+function showChart(patient, { back = null } = {}) {
+  setCameFrom(back);
   onChart = true;
   byId('patient-back').textContent = isSearching() ? 'Back to search' : 'Back to patients';
   byId('patients-list').hidden = true;
@@ -32,13 +42,46 @@ function showChart(patient) {
   openChart(patient);
 }
 
-setScreens({ list: showList, chart: showChart });
+setChartScreen(showChart);
 // After "Add to my patients" or "Remove from my patients", My patients is asked of the server again.
 setPanelRefresh(refreshPanel);
-byId('patient-back').addEventListener('click', async (event) => {
-  event.preventDefault();
+// Back to the list. From a chart opened from another view, the Patients view is chosen as in the app bar.
+async function toList(focus) {
   // A screen over the chart may keep it (patients/actions.js), as the notes editor does while its text isn't saved.
-  if (await mayCloseChartAction()) showList();
+  if (!(await mayCloseChartAction())) return false;
+  if (cameFrom) {
+    setCameFrom(null);
+    if (!(await showView('patients-view'))) return false;
+  }
+  showList(focus);
+  return true;
+}
+
+byId('patient-back').addEventListener('click', (event) => {
+  event.preventDefault();
+  toList(true);
+});
+byId('patient-from').addEventListener('click', async (event) => {
+  event.preventDefault();
+  const back = cameFrom;
+  if (back && (await mayCloseChartAction())) back.go();
+});
+
+// The view's title takes the focus when the view is chosen or a sign-in lands on it (views.js): the focus starts in the
+// first field instead (docs/brand: "focus starts in the first field").
+byId('patients-list').querySelector('h1').addEventListener('focus', () => nameField().focus());
+
+// "/" (aria-keyshortcuts): to the Name field from anywhere in the view, outside a field, a dialog or the lock; from a
+// chart as "Back to patients" does, a screen that may keep it asked first.
+document.addEventListener('keydown', async (event) => {
+  if (event.key !== '/' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (byId('patients-view').hidden || document.body.classList.contains('desktop-locked') || document.querySelector('dialog[open]')) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
+  event.preventDefault();
+  if (onChart && !(await toList(false))) return;
+  nameField().focus();
+  nameField().select();
 });
 
 let signedInBefore = false;
@@ -58,9 +101,8 @@ export function setPatientsSigningOut(value) {
 
 export const patientsView = {
   id: 'patients-view',
-  // An administrator's sign-in has no patients: neither the view nor its link. A clinician's opens here.
+  // An administrator's sign-in has no patients: neither the view nor its link.
   for: 'clinician',
-  start: true,
   async open() {
     showList(false);
     await drawPanel(true);

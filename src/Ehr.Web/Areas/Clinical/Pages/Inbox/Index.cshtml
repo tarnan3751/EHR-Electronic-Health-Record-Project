@@ -22,7 +22,7 @@
 </nav>
 @if (Model.AlreadyDone)
 {
-    <p class="sc-notice sc-notice--info" role="status"><span class="sc-notice__state">Nothing to mark.</span> That item may already be done.</p>
+    <p class="sc-notice sc-notice--info" role="status"><span class="sc-notice__state">Nothing to mark.</span></p>
 }
 @if (!Model.Done && !OnPrem.IsReachable)
 {

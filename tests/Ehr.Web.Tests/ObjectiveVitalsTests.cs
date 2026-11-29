@@ -55,7 +55,7 @@ public class ObjectiveVitalsTests
             Sign(VitalSign.OxygenSaturation, 98, "%", "2026-11-20T16:05:00Z"),
         ], Chicago);
 
-        Assert.Equal("Vital signs, Nov 20, 2026 10:05 CST: blood pressure 126/80 mmHg, oxygen saturation 98 %.", offer.Text);
+        Assert.Equal("Vital signs, Nov 20, 2026 10:05 CST: blood pressure 126/80 mmHg, oxygen saturation 98%.", offer.Text);
         Assert.False(offer.Today);
         Assert.Equal(new ObjectiveVitals(null, false, ""), ObjectiveVitals.Of([], Chicago));
     }

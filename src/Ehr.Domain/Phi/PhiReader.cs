@@ -125,7 +125,8 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
             .Where(c => c.PatientId == id && ConditionClinicalStatus.Current.Contains(c.ClinicalStatus))
             .OrderBy(c => c.OnsetDate == null).ThenByDescending(c => c.OnsetDate).ThenBy(c => c.Display).ThenBy(c => c.Id)
             .ToListAsync(cancellationToken);
-        var encounters = await db.Encounters.AsNoTracking()
+        // No visits asked for (the desktop's lists, which show neither): no visits and no vital signs read.
+        List<Encounter> encounters = visits == 0 ? [] : await db.Encounters.AsNoTracking()
             .Where(e => e.PatientId == id && !EncounterStatus.NotHeld.Contains(e.Status))
             .OrderByDescending(e => e.PeriodStart).ThenBy(e => e.Id)
             .Take(visits)
@@ -135,7 +136,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         // values is thirteen full sets, or forty visits' three signs. One statement, because off-site each statement
         // costs the chart far more than on-site (measured: about 3 ms at the median for this one, however it was
         // written; two cost more).
-        var newestVitals = (await db.Observations.AsNoTracking()
+        var newestVitals = (visits == 0 ? [] : await db.Observations.AsNoTracking()
                 .Where(o => o.PatientId == id && o.Category == ObservationCategory.VitalSigns && o.Value != null)
                 .OrderByDescending(o => o.EffectiveAt).ThenBy(o => o.Code).Take(120).ToListAsync(cancellationToken))
                 .Where(o => ObservationStatus.Released.Contains(o.Status))
@@ -184,13 +185,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         // standing visit summary (step 13a) is asked in the same statement, by the index on the standing summaries.
         IReadOnlyList<SignedNoteEntry> signed = desktop || !found.Notes
             ? []
-            : await db.ClinicalNotes.AsNoTracking().Where(n => n.PatientId == id && (sensitive || !n.Sensitive))
-                .OrderByDescending(n => n.SignedAt).ThenBy(n => n.Id)
-                .Select(n => new SignedNoteEntry(n.Id, n.SignedAt, n.Sensitive)
-                {
-                    SummaryReleased = db.VisitSummaries.Any(s => s.NoteId == n.Id && s.PatientId == id && s.WithdrawnAt == null),
-                })
-                .ToListAsync(cancellationToken);
+            : await SignedNoteEntries(id, db.ClinicalNotes.Where(n => n.PatientId == id && (sensitive || !n.Sensitive))).ToListAsync(cancellationToken);
         // One event for one view: a read, or a read that showed sensitive items. Then each note listed, as before, with the
         // chart's part: the portal shows them as part of opening the chart, not as notes opened.
         audit.Record(sensitive ? AuditActions.ReadSensitive : AuditActions.Read, patient.Id, PatientsTable, patient.Id, part: part);
@@ -276,6 +271,21 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         audit.Record(AuditActions.Read, patient.Id, PatientsTable, patient.Id, part: part);
         await db.SaveChangesAsync(cancellationToken);
         return new PatientHeader(patient, allergies);
+    }
+
+    // Whether the patient is there to read, for a caller that draws no banner (the desktop app's notes and messages):
+    // HeaderAsync's recorded read of the patient, the same event, without reading their allergies. False, recording
+    // nothing, when there is no patient to read.
+    public async Task<bool> HeaderReadAsync(Guid id, string part, CancellationToken cancellationToken)
+    {
+        if (!await db.Patients.AnyAsync(p => p.Id == id, cancellationToken))
+        {
+            return false;
+        }
+
+        audit.Record(AuditActions.Read, id, PatientsTable, id, part: part);
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     // The form for one entry of a chart list: the patient, their allergies for the banner and, when changing an entry,
@@ -569,16 +579,20 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
             .Take(limit)
             .ToListAsync(cancellationToken);
 
-        var charts = new List<PatientChart>(ids.Count);
-        foreach (var id in ids)
+        // Every chart's reads written together, in one statement, not one a chart (TogetherAsync).
+        return await audit.TogetherAsync<IReadOnlyList<PatientChart>>(async () =>
         {
-            if (await DesktopChartAsync(id, visits, emergencyAccess: false, cancellationToken) is { } chart)
+            var charts = new List<PatientChart>(ids.Count);
+            foreach (var id in ids)
             {
-                charts.Add(chart);
+                if (await DesktopChartAsync(id, visits, emergencyAccess: false, cancellationToken) is { } chart)
+                {
+                    charts.Add(chart);
+                }
             }
-        }
 
-        return charts;
+            return charts;
+        }, cancellationToken);
     }
 
     // One chart as the desktop app is handed it: by the offline copy above, and by the desktop's chart (Ehr.Web's
@@ -665,7 +679,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         var proxyNames = asPatient || proxyPatients.Count == 0
             ? []
             : await db.Patients.AsNoTracking().Where(p => proxyPatients.Contains(p.Id))
-                .ToDictionaryAsync(p => p.Id, p => $"{p.GivenName} {p.FamilyName}", cancellationToken);
+                .ToDictionaryAsync(p => p.Id, p => $"{p.FamilyName}, {p.GivenName}", cancellationToken);
         string FromPatientSide(Guid sender)
         {
             var byPatient = !accounts.TryGetValue(sender, out var account) || account.PatientId == patientId;
@@ -674,9 +688,10 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
                 return sender == user.UserId ? "You" : byPatient ? patient.GivenName : "A proxy";
             }
 
+            // Charted "Family, Given", as clinician views name patients.
             if (byPatient)
             {
-                return $"{patient.GivenName} {patient.FamilyName}";
+                return $"{patient.FamilyName}, {patient.GivenName}";
             }
 
             var name = account.PatientId is { } own ? proxyNames.GetValueOrDefault(own) : account.DisplayName;
@@ -1135,13 +1150,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     // open to the reader (ChartAccess).
     public async Task<(IReadOnlyList<SignedNoteEntry> Notes, int SensitiveHidden)> SignedNotesAsync(Guid patient, bool sensitive, CancellationToken cancel)
     {
-        var all = await db.ClinicalNotes.AsNoTracking().Where(n => n.PatientId == patient)
-            .OrderByDescending(n => n.SignedAt).ThenBy(n => n.Id)
-            .Select(n => new SignedNoteEntry(n.Id, n.SignedAt, n.Sensitive)
-            {
-                SummaryReleased = db.VisitSummaries.Any(s => s.NoteId == n.Id && s.PatientId == patient && s.WithdrawnAt == null),
-            })
-            .ToListAsync(cancel);
+        var all = await SignedNoteEntries(patient, db.ClinicalNotes.Where(n => n.PatientId == patient)).ToListAsync(cancel);
         IReadOnlyList<SignedNoteEntry> shown = sensitive ? all : [.. all.Where(n => !n.Sensitive)];
         audit.Record(sensitive ? AuditActions.ReadSensitive : AuditActions.Read, patient, PatientsTable, patient, part: AuditParts.Chart);
         if (shown.Count > 0)
@@ -1152,6 +1161,15 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         await db.SaveChangesAsync(cancel);
         return (shown, all.Count - shown.Count);
     }
+
+    // A patient's signed notes as the chart lists them, newest first: when and whether sensitive, and whether a visit
+    // summary stands, by the index on the standing summaries, in the same statement.
+    IQueryable<SignedNoteEntry> SignedNoteEntries(Guid patient, IQueryable<ClinicalNote> notes) =>
+        notes.AsNoTracking().OrderByDescending(n => n.SignedAt).ThenBy(n => n.Id)
+            .Select(n => new SignedNoteEntry(n.Id, n.SignedAt, n.Sensitive)
+            {
+                SummaryReleased = db.VisitSummaries.Any(s => s.NoteId == n.Id && s.PatientId == patient && s.WithdrawnAt == null),
+            });
 
     // Whether a draft is signed, and its note: the check the draft pages and the sync make before anything else. It
     // shows nobody the note, so for a sensitive note it records the read of the row and not a view of sensitive items.
@@ -1268,25 +1286,29 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
             return [];
         }
 
+        // Every addendum of these notes in one query: a sensitive one's text and author never leave the database, only that
+        // it is there, so the desktop can say how many each note has that aren't in the copy.
         var ids = notes.Select(n => n.Note.Id).ToList();
-        var addenda = await db.NoteAddenda.AsNoTracking().Where(a => ids.Contains(a.NoteId) && a.PatientId == patient && !a.Sensitive)
+        var addenda = await db.NoteAddenda.AsNoTracking().Where(a => ids.Contains(a.NoteId) && a.PatientId == patient)
             .OrderBy(a => a.SignedAt).ThenBy(a => a.Id)
             .Select(a => new
             {
                 a.NoteId,
-                Entry = new AddendumEntry(a.Id, a.Text, a.SignedAt, a.Sensitive, a.AuthorId,
-                db.StaffUsers.Where(u => u.Id == a.AuthorId).Select(u => u.DisplayName).FirstOrDefault() ?? "")
+                a.Id,
+                a.Sensitive,
+                Text = a.Sensitive ? null : a.Text,
+                a.SignedAt,
+                a.AuthorId,
+                Author = a.Sensitive ? null : db.StaffUsers.Where(u => u.Id == a.AuthorId).Select(u => u.DisplayName).FirstOrDefault(),
             })
             .ToListAsync(cancel);
         await audit.RecordReadsAsync("clinical_notes", part, notes.Select(n => (n.Note.PatientId, n.Note.Id)), cancel);
         await db.SaveChangesAsync(cancel);
-        // How many sensitive addenda each note has that aren't in the copy, so the desktop can say so.
-        var withheld = await db.NoteAddenda.AsNoTracking().Where(a => ids.Contains(a.NoteId) && a.PatientId == patient && a.Sensitive)
-            .GroupBy(a => a.NoteId).Select(group => new { NoteId = group.Key, Count = group.Count() }).ToDictionaryAsync(g => g.NoteId, g => g.Count, cancel);
         return [.. notes.Select(n => new OfflineNote(n.Note, n.Signer ?? "",
-            [.. addenda.Where(a => a.NoteId == n.Note.Id).Select(a => a.Entry with { ByNoteAuthor = a.Entry.AuthorId == n.Note.SignerId })])
+            [.. addenda.Where(a => a.NoteId == n.Note.Id && !a.Sensitive)
+                .Select(a => new AddendumEntry(a.Id, a.Text!, a.SignedAt, a.Sensitive, a.AuthorId, a.Author ?? "") { ByNoteAuthor = a.AuthorId == n.Note.SignerId })])
         {
-            SensitiveAddendaNotKept = withheld.GetValueOrDefault(n.Note.Id),
+            SensitiveAddendaNotKept = addenda.Count(a => a.NoteId == n.Note.Id && a.Sensitive),
         })];
     }
 
@@ -1424,6 +1446,10 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     // records no read.
     public Task<bool> AmbientTranscriptKeptAsync(Guid review, CancellationToken cancel) =>
         db.AmbientTranscripts.Where(t => t.Id == review).Select(t => t.Id).AnyAsync(cancel);
+
+    // Whether any of these reviews' conversations is still kept, in one query, as above.
+    public Task<bool> AnyAmbientTranscriptKeptAsync(IReadOnlyCollection<Guid> reviews, CancellationToken cancel) =>
+        db.AmbientTranscripts.Where(t => reviews.Contains(t.Id)).Select(t => t.Id).AnyAsync(cancel);
 
     // A review and, when it is a visit's whose transcript is still kept, that transcript, in one query: the review page at
     // the clinic (step 16), one round trip fewer than reading them apart. Each a recorded read of the note being written,
@@ -1836,12 +1862,13 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
             return null;
         }
 
-        var askedBy = $"{patient.GivenName} {patient.FamilyName}";
+        // Charted "Family, Given", as clinician views name patients.
+        var askedBy = $"{patient.FamilyName}, {patient.GivenName}";
         if (row.AskerPatient != patient.Id)
         {
             // A proxy who is a patient here is named by their own record; a proxy-only account by the name it gave.
             var name = row.AskerPatient is { } own
-                ? await db.Patients.AsNoTracking().Where(p => p.Id == own).Select(p => p.GivenName + " " + p.FamilyName).SingleOrDefaultAsync(cancellationToken)
+                ? await db.Patients.AsNoTracking().Where(p => p.Id == own).Select(p => p.FamilyName + ", " + p.GivenName).SingleOrDefaultAsync(cancellationToken)
                 : row.AskerName;
             askedBy = $"{(string.IsNullOrWhiteSpace(name) ? "Someone" : name)} (proxy)";
         }
