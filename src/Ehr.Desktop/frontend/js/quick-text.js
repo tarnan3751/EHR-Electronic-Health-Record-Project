@@ -1,7 +1,7 @@
 // The Quick text view: the clinic's phrases, the form that adds one, editing one, and the changes the server refused.
 // Also what turns a shortcut typed in a draft into its phrase (expandTyped, used by charts/drafts.js and notes/editor.js).
 
-import { actions, button, byId, el, field, notice, version } from './dom.js';
+import { actions, button, byId, el, field, link, notice, version } from './dom.js';
 import { refresh } from './state.js';
 import { call } from './tauri.js';
 
@@ -78,11 +78,13 @@ function renderPhrases(phrases, signedIn) {
 
   const list = byId('quick-texts');
   const editing = new Map(
-    signedIn ? [...list.querySelectorAll(':scope > li.editing')].map((li) => [li.dataset.id, li]) : [],
+    signedIn ? [...list.querySelectorAll(':scope > li[data-editing]')].map((li) => [li.dataset.id, li]) : [],
   );
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
   list.replaceChildren(...phrases.map((phrase) => editing.get(phrase.id) ?? phraseItem(phrase, signedIn)));
-  if (!phrases.length) list.append(el('li', { className: 'sc-muted', textContent: 'No phrases.' }));
+  // An empty list is one muted line under the form, inside the panel (as a chart panel says it), not an item of it.
+  list.hidden = !phrases.length;
+  byId('no-phrases').hidden = phrases.length > 0;
   focused?.focus();
 }
 
@@ -134,12 +136,13 @@ function phraseItem(phrase, signedIn) {
   li.dataset.id = phrase.id;
   if (phrase.pending) li.append(el('span', { className: 'sc-tag sc-tag--warning sc-quicktext__pending', textContent: 'Not sent' }));
   if (signedIn) {
-    li.append(
-      button('Edit', () => {
-        li.classList.add('editing');
-        showEditForm(li, phrase.id, phrase.version, phrase);
-      }, 'sc-btn sc-btn--compact'),
-    );
+    // Read with the phrase it edits, "Edit .nad", as the web's is.
+    const edit = button('Edit', () => {
+      li.dataset.editing = '';
+      showEditForm(li, phrase.id, phrase.version, phrase);
+    }, 'sc-btn sc-btn--compact');
+    edit.setAttribute('aria-label', `Edit ${phrase.shortcut}`);
+    li.append(edit);
   }
   return li;
 }
@@ -172,7 +175,7 @@ function showProblems(form, problems) {
 // `version` is the phrase as the person saw it when they began; the save is refused if it has changed since.
 function showEditForm(li, id, version, values) {
   const form = phraseForm(values, 'Save phrase');
-  form.lastElementChild.append(button('Cancel', () => closeEdit(li), 'sc-btn sc-btn--quiet'));
+  form.lastElementChild.append(link('Cancel', () => closeEdit(li)));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     saveEdit(li, id, version, formValues(form));
@@ -207,7 +210,7 @@ async function saveEdit(li, id, version, mine) {
 }
 
 function closeEdit(li) {
-  li.classList.remove('editing');
+  delete li.dataset.editing;
   shownPhrases = '';
   refresh();
 }

@@ -1,317 +1,303 @@
 /* What the desktop screen has that the web pages don't. Everything else is the web apps' shared tokens and
    components (css/tokens.css, css/ehr.css), copied here by tools/brand/sync.cs; like them, this uses the token
-   variables only. */
+   variables only, and type in a token style's sizes (tokens.css: body 16/24, body-sm 14/20, label 14/20 semibold).
 
-/* In the app bar: the signed-in name and "Sign out", beside the connection status and "Sync now". */
-.desktop-account {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
+   All of it is in ehr.css's last layer, pages, where its pages' own rules are: so it is placed after the shared
+   components, as a page's rules are, but within the cascade's layers, so ehr.css's print rules and its rules for a
+   narrow window still apply to it. Unlayered, it would beat all of them. */
 
-/* A form on its own, as the web's sign-in is: a card at the form's width (sc-card's padding outside it). */
-.desktop-card {
-  max-width: calc(var(--width-form) + 2 * var(--space-8));
-}
+@layer pages {
 
-/* The sign-in stands alone on its screen, in the middle as the lock's card is. */
-#sign-in {
-  margin: max(var(--space-4), 6vh) auto 0;
-}
+  /* In the app bar: the signed-in name and "Sign out", beside the connection status and "Sync now". */
+  .desktop-account {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+  }
 
-#sign-in > .sc-btn {
-  align-self: stretch;
-}
+  /* A form on its own, as the web's sign-in is: a card at the form's width (sc-card's padding outside it). */
+  .desktop-card {
+    max-width: calc(var(--width-form) + 2 * var(--space-8));
+  }
 
-/* A view's title takes the focus when its link is chosen, and a screen's heading when the screen opens, so a screen
-   reader says where it is; neither shows a ring. */
-.sc-page h1[tabindex="-1"]:focus,
-.sc-page h2[tabindex="-1"]:focus {
-  outline: none;
-}
+  /* The sign-in stands alone on its screen, in the middle as the lock's card is. */
+  #sign-in {
+    margin: var(--space-8) auto 0;
+  }
 
-/* A notice with its buttons under it (an update, a sign-in needed), apart from what follows. */
-#update,
-#sign-in-needed {
-  margin: 0 0 var(--space-6);
-}
+  #sign-in > .sc-btn {
+    align-self: stretch;
+  }
 
-#update > .sc-notice,
-#sign-in-needed > .sc-notice {
-  margin-bottom: var(--space-3);
-}
+  /* A view's title takes the focus when its link is chosen, and a screen's heading when the screen opens, so a screen
+     reader says where it is; neither shows a ring. */
+  .sc-page h1[tabindex="-1"]:focus,
+  .sc-page h2[tabindex="-1"]:focus {
+    outline: none;
+  }
 
-/* The foot of every screen: what's waiting, when a server was last asked, and the version. */
-.desktop-status {
-  margin: var(--space-8) 0 0;
-}
+  /* A notice with its buttons under it (an update, a sign-in needed), apart from what follows. */
+  #update,
+  #sign-in-needed {
+    margin: 0 0 var(--space-6);
+  }
 
-/* The Patients view's chart: the banner and the notices apart from what follows; a signed note, a card set in on its
-   panel, its parts under small captions. */
-#patient-banner,
-#patient-emergency,
-#patient-actions,
-#patients-notice,
-#patient-notice,
-#patient-sensitive {
-  margin: 0 0 var(--space-4);
-}
+  #update > .sc-notice,
+  #sign-in-needed > .sc-notice {
+    margin-bottom: var(--space-3);
+  }
 
-.desktop-note {
-  margin: 0 0 var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-}
+  /* The foot of every screen: what's waiting, when a server was last asked, and the version. */
+  .desktop-status {
+    margin: var(--space-8) 0 0;
+  }
 
-.desktop-note > summary {
-  padding: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
+  /* The Patients view's chart and an offline chart: the banner and the notices apart from what follows. */
+  #chart-banner > .sc-banner,
+  #patient-banner,
+  #patient-emergency,
+  #patient-actions,
+  #patients-notice,
+  #patient-notice,
+  #patient-sensitive {
+    margin: 0 0 var(--space-4);
+  }
 
-.desktop-note h4 {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
+  /* A signed note, in the Patients chart and in an offline chart alike: a card set in on its panel (sc-panel .sc-result,
+     surface-subtle), its summary line in the label style, its parts under captions in the label style, muted, as a
+     panel's sub-heads are (sc-panel > h3), and its text in the body style. */
+  .desktop-note {
+    margin: 0 0 var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+  }
 
-.desktop-note p {
-  margin: 0;
-}
+  .desktop-note > summary {
+    padding: 0;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+  }
 
-/* The downloaded charts: one button per patient, in a column, framed. */
-.desktop-panel {
-  max-width: var(--width-reading);
-  padding: var(--space-1) var(--space-4);
-  background: var(--surface-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
+  .desktop-note :is(h4, .desktop-note__label) {
+    margin: var(--space-3) 0 var(--space-1);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
 
-.desktop-panel > li {
-  padding: var(--space-1) 0;
-}
+  .desktop-note p {
+    margin: 0;
+  }
 
-.desktop-panel > li > .sc-btn--quiet {
-  padding-inline: 0;
-}
+  /* The downloaded charts: one button per patient, in a column, framed; with none, the empty line in its place. */
+  .desktop-panel {
+    max-width: var(--width-reading);
+    padding: var(--space-1) var(--space-4);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+  }
 
-/* The open chart's patient: the banner's name and details, at the top of its panel. */
-.desktop-patient {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-6);
-  margin: 0 0 var(--space-4);
-  padding: 0 0 var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
+  .desktop-panel > li {
+    padding: var(--space-1) 0;
+  }
 
-.desktop-patient > * {
-  margin: 0;
-}
+  .desktop-panel > li > .sc-btn--quiet {
+    padding-inline: 0;
+  }
 
-#offline-chart {
-  margin: var(--space-4) 0 var(--space-8);
-}
+  #no-charts {
+    max-width: var(--width-reading);
+  }
 
-/* The open chart's record: allergies, medications and diagnoses side by side, then the visits and signed notes
-   across the panel, each under a caption. */
-.desktop-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-5) var(--space-6);
-  align-items: start;
-  margin: 0 0 var(--space-6);
-}
+  #offline-chart {
+    margin: var(--space-4) 0 var(--space-8);
+  }
 
-.desktop-summary > :nth-child(n + 4) {
-  grid-column: 1 / -1;
-}
+  /* The open chart's record: allergies, medications and diagnoses side by side, then the visits and signed notes
+     across the panel, each under a caption: its h3 in the label style, muted, as a panel's sub-heads are. */
+  .desktop-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5) var(--space-6);
+    align-items: start;
+    margin: 0 0 var(--space-6);
+  }
 
-.desktop-summary h4 {
-  margin: 0 0 var(--space-1);
-  color: var(--ink-muted);
-}
+  .desktop-summary > :nth-child(n + 4) {
+    grid-column: 1 / -1;
+  }
 
-.desktop-summary .sc-list {
-  margin: 0;
-}
+  .desktop-summary h3,
+  .desktop-work h3 {
+    margin: 0 0 var(--space-1);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+  }
 
-.desktop-summary p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-}
+  .desktop-summary h3 {
+    color: var(--ink-muted);
+  }
 
-/* A signed note: a recessed card, its parts under small captions. */
-.desktop-summary details {
-  margin: 0 0 var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface-subtle);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
+  .desktop-summary .sc-list {
+    margin: 0;
+  }
 
-.desktop-summary summary {
-  padding: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
+  .desktop-summary > p,
+  .desktop-summary > section > p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 20px;
+  }
 
-.desktop-summary h5 {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
+  /* What the clinician adds to the open chart, under a hairline: the new draft and dictation, then what's saved. */
+  .desktop-work {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-8);
+    align-items: start;
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
+  }
 
-.desktop-summary .sc-note__text {
-  font-size: 16px;
-  line-height: 24px;
-}
+  .desktop-work .sc-form {
+    max-width: none;
+    margin: 0;
+  }
 
-/* What the clinician adds to the open chart, under a hairline: the new draft and dictation, then what's saved. */
-.desktop-work {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-8);
-  align-items: start;
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
-}
+  .desktop-work h3 {
+    margin: var(--space-6) 0 var(--space-2);
+  }
 
-.desktop-work .sc-form {
-  max-width: none;
-  margin: 0;
-}
+  .desktop-work > div > h3:first-child {
+    margin-top: 0;
+  }
 
-.desktop-work h4 {
-  margin: var(--space-6) 0 var(--space-2);
-}
+  .desktop-work .sc-actions + .sc-muted {
+    margin: var(--space-2) 0 0;
+    font-size: 14px;
+    line-height: 20px;
+  }
 
-.desktop-work > div > h4:first-child {
-  margin-top: 0;
-}
+  .desktop-work .sc-list,
+  #no-drafts {
+    margin: 0;
+  }
 
-.desktop-work .sc-actions + .sc-muted {
-  margin: var(--space-2) 0 0;
-  font-size: 14px;
-  line-height: 20px;
-}
+  /* The phrases' panel: the form, then the list, with no rule above its first line. */
+  .desktop-phrases {
+    max-width: var(--width-content);
+  }
 
-.desktop-work .sc-list {
-  margin: 0;
-}
+  .desktop-phrases > .sc-quicktexts {
+    margin: 0;
+    border-top: 0;
+  }
 
-/* The phrases' panel: the form, then the list, with no rule above its first line. */
-.desktop-phrases {
-  max-width: var(--width-content);
-}
+  .desktop-phrases > .sc-quicktext-form:not([hidden]) + .sc-quicktexts {
+    border-top: 1px solid var(--line);
+  }
 
-.desktop-phrases > .sc-quicktexts {
-  margin: 0;
-  border-top: 0;
-}
+  .desktop-phrases > .sc-quicktexts > li:last-child {
+    border-bottom: 0;
+  }
 
-.desktop-phrases > .sc-quicktext-form:not([hidden]) + .sc-quicktexts {
-  border-top: 1px solid var(--line);
-}
+  /* No phrases: the empty line under the form, apart from it. */
+  .desktop-phrases > #no-phrases {
+    margin: var(--space-4) 0 0;
+  }
 
-.desktop-phrases > .sc-quicktexts > li:last-child {
-  border-bottom: 0;
-}
+  /* A saved draft: its state, its text as typed, and what can be done with it. */
+  .desktop-draft__state {
+    margin: 0 0 var(--space-1);
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--ink-muted);
+  }
 
-/* A saved draft: its state, its text as typed, and what can be done with it. */
-.desktop-draft__state {
-  margin: 0 0 var(--space-1);
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--ink-muted);
-}
+  .desktop-draft__body {
+    margin: 0 0 var(--space-2);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 24px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 
-.desktop-draft__body {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 24px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+  /* The lock (the expansion plan's step 19a): while it's up, the app bar and the page are out of sight, kept as they
+     were (they're inert too, js/lock.js), and the lock fills the window on the page's own ground. */
+  body.desktop-locked {
+    overflow: hidden;
+  }
 
-/* The lock (the expansion plan's step 19a): while it's up, the app bar and the page are out of sight, kept as they
-   were (they're inert too, js/lock.js), and the lock fills the window on the page's own ground. */
-body.desktop-locked {
-  overflow: hidden;
-}
+  .desktop-locked > .sc-appbar,
+  .desktop-locked > .sc-page {
+    visibility: hidden;
+  }
 
-.desktop-locked > .sc-appbar,
-.desktop-locked > .sc-page {
-  visibility: hidden;
-}
+  .desktop-lock {
+    position: fixed;
+    inset: 0;
+    overflow-y: auto;
+    padding: var(--space-16) var(--space-4) var(--space-8);
+    background: var(--surface-page);
+  }
 
-.desktop-lock {
-  position: fixed;
-  inset: 0;
-  overflow-y: auto;
-  padding: max(var(--space-12), 10vh) var(--space-4) var(--space-8);
-  background: var(--surface-page);
-}
+  .desktop-lock[hidden] {
+    display: none;
+  }
 
-.desktop-lock[hidden] {
-  display: none;
-}
+  .desktop-lock__form {
+    margin: 0 auto;
+  }
 
-.desktop-lock__form {
-  margin: 0 auto;
-}
+  .desktop-lock__form > * {
+    margin: 0;
+  }
 
-.desktop-lock__form > * {
-  margin: 0;
-}
+  /* Its one way in takes the card's width, as the sign-in's does; who is signed in, and the way out, sit under a
+     hairline. */
+  .desktop-lock__form > .sc-actions {
+    align-self: stretch;
+  }
 
-/* Its one way in takes the card's width, as the sign-in's does; who is signed in, and the way out, sit under a
-   hairline. */
-.desktop-lock__form > .sc-actions {
-  align-self: stretch;
-}
+  #lock-submit,
+  #quit {
+    flex: 1 1 auto;
+  }
 
-#lock-submit,
-#quit {
-  flex: 1 1 auto;
-}
+  #lock-sign-out {
+    padding-inline: 0;
+  }
 
-#lock-sign-out {
-  padding-inline: 0;
-}
+  .desktop-lock__form > p.sc-muted {
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
+  }
 
-.desktop-lock__form > p.sc-muted {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
-}
+  /* The administrator's screens (js/admin/): a notice above what it's about, apart from it; "Try again" under the notice
+     that needs a server; the audit log's ways to older and newer events on one line; the staff list apart from the form
+     under it. */
+  .desktop-notices > *,
+  .desktop-notice {
+    margin: 0 0 var(--space-6);
+  }
 
-/* The administrator's screens (js/admin/): a notice above what it's about, apart from it; "Try again" under the notice
-   that needs a server; the audit log's ways to older and newer events on one line; the staff list apart from the form
-   under it. */
-.desktop-notices > *,
-.desktop-notice {
-  margin: 0 0 var(--space-6);
-}
+  .desktop-notice > .sc-notice {
+    margin-bottom: var(--space-3);
+  }
 
-.desktop-notice > .sc-notice {
-  margin-bottom: var(--space-3);
-}
+  .desktop-paging {
+    display: flex;
+    gap: var(--space-6);
+  }
 
-.desktop-paging {
-  display: flex;
-  gap: var(--space-6);
-}
-
-#staff-list {
-  margin: 0 0 var(--space-8);
+  #staff-list {
+    margin: 0 0 var(--space-8);
+  }
 }

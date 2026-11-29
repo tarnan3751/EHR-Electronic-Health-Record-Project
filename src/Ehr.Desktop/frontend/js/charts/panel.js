@@ -1,11 +1,11 @@
 // The clinician's panel of offline charts: whether they can be opened, the list, Download my charts, and how old the
 // copy is.
 
-import { button, byId, el } from '../dom.js';
+import { button, byId, el, setText } from '../dom.js';
 import { locked } from '../state.js';
 import { call } from '../tauri.js';
+import { clinicTime } from '../time.js';
 import { clearChart, openChart } from './chart.js';
-import { clinicStamp } from './clock.js';
 import { offlineAvailable, selectedPatient, setOfflineAvailable } from './state.js';
 
 const downloadPanel = byId('download-panel');
@@ -35,6 +35,8 @@ export function renderOfflineAccess(available, signedIn) {
     panelRequest++;
     panelSize = 0;
     byId('offline-panel').replaceChildren();
+    byId('offline-panel').hidden = true;
+    byId('no-charts').hidden = true;
     byId('offline-message').textContent = '';
     clearChart();
   }
@@ -48,19 +50,21 @@ async function loadPanel() {
   panelSize = panel.length;
   renderChartsUpdated();
   const list = byId('offline-panel');
+  // A redraw keeps the focus where it was: on the patient's button, or on Download my charts.
+  const focused = list.contains(document.activeElement) ? document.activeElement.textContent : null;
   list.replaceChildren(...panel.map((patient) =>
     el('li', {}, button(`${patient.name} · MRN ${patient.mrn}`, () => openChart(patient.id), 'sc-btn sc-btn--quiet')),
   ));
-  if (panel.length === 0) {
-    list.append(el('li', { className: 'sc-muted', textContent: 'No charts downloaded.' }));
-  }
+  list.hidden = panel.length === 0;
+  byId('no-charts').hidden = panel.length > 0;
+  if (focused != null) [...list.querySelectorAll('button')].find((each) => each.textContent === focused)?.focus();
   if (selectedPatient && !panel.some((patient) => patient.id === selectedPatient)) clearChart();
 }
 
 // "Offline charts updated …", on the clinic's clock when the charts named it. Only Download my charts refreshes
 // them, so this says how old the copy is; charts downloaded by a build that didn't record it say so.
 export function chartsUpdatedText(updated) {
-  if (updated) return `Offline charts updated ${clinicStamp(new Date(updated.at).toISOString(), updated.clinicTimeZone)}.`;
+  if (updated) return `Offline charts updated ${clinicTime(updated.at, updated.clinicTimeZone)}.`;
   return panelSize ? 'Offline charts updated: date unknown.' : '';
 }
 
@@ -70,9 +74,11 @@ export function setChartsUpdated(updated) {
 }
 
 function renderChartsUpdated() {
-  byId('charts-updated').textContent = chartsUpdatedText(chartsUpdated);
+  setText(byId('charts-updated'), chartsUpdatedText(chartsUpdated));
 }
 
+// The button is disabled while the charts download, which drops the focus from it: it is given back once the button
+// can take it again, unless the person has moved it meanwhile. "Downloaded." is said by the status line beside it.
 downloadPanel.addEventListener('click', async () => {
   downloadPanel.disabled = true;
   byId('offline-message').textContent = 'Downloading charts…';
@@ -83,5 +89,6 @@ downloadPanel.addEventListener('click', async () => {
     if (answer !== undefined) await loadPanel();
   } finally {
     downloadPanel.disabled = false;
+    if (document.activeElement === document.body && !downloadPanel.closest('[hidden]')) downloadPanel.focus();
   }
 });

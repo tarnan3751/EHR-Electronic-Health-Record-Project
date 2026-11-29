@@ -1,6 +1,6 @@
 // Signing in, with both factors, and signing out, from the app bar or the lock.
 
-import { byId, show } from './dom.js';
+import { byId, fillNotice, focusAnswer, show } from './dom.js';
 import { renderOfflineAccess, setOfflineSigningOut } from './charts/panel.js';
 import { applyLock } from './lock.js';
 import { setPatientsSigningOut } from './patients/view.js';
@@ -22,17 +22,21 @@ signInForm.addEventListener('submit', async (event) => {
   // One at a time: sending the same code again would count as another attempt.
   const submit = signInForm.querySelector('button');
   submit.disabled = true;
+  let failed = false;
   try {
     await invoke('sign_in', { email: email.value, password: password.value, code: code.value });
     setSignedOut(false);
     signInForm.reset();
-    show(byId('sign-in-problem'), null);
+    fillNotice(byId('sign-in-problem'), '', null);
   } catch (problem) {
-    show(byId('sign-in-problem'), String(problem));
+    // The answer to the person's sign-in: it takes the focus (docs/brand: Notice), and isn't a live region.
+    fillNotice(byId('sign-in-problem'), 'Not signed in.', String(problem), 'danger');
+    failed = true;
   } finally {
     submit.disabled = false;
   }
   await refresh();
+  if (failed) focusAnswer(byId('sign-in-problem'));
 });
 
 // Signing out closes the offline charts, and anything typed on them goes. The lock offers it too. Every view is cleared

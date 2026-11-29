@@ -1,7 +1,8 @@
 // The app bar's connection status and account, the foot of the page, and the update notices.
 
-import { byId, el, show } from './dom.js';
+import { byId, el, fillNotice, replaceChanged, setText } from './dom.js';
 import { refresh } from './state.js';
+import { clinicClock, clinicZone } from './time.js';
 import { call } from './tauri.js';
 import { openViews } from './views.js';
 
@@ -13,7 +14,9 @@ export function host(url) {
   }
 }
 
-export function renderStatus(status, waiting) {
+// `zone` is the clinic's, as the offline charts name it, or as the latest answer did (time.js): the time a server was
+// last asked is on the clinic's clock, labeled.
+export function renderStatus(status, waiting, zone) {
   const signedIn = status.account != null;
   const checked = status.checkedAt != null;
   const online = status.server != null;
@@ -24,13 +27,18 @@ export function renderStatus(status, waiting) {
   connection.classList.toggle('sc-conn--offline', signedIn && checked && !online);
   const words = !signedIn ? ['Signed out'] : !checked ? ['Connecting…'] : !online ? ['Offline']
     : ['Online: ', el('span', { className: 'sc-conn__server', textContent: host(status.server) })];
-  connection.replaceChildren(el('span', { className: 'sc-conn__dot' }), el('span', {}, ...words));
+  // A live region: written only when its words change, so it isn't announced again after every sync round.
+  replaceChanged(connection, JSON.stringify([signedIn, checked, online, status.server]),
+    el('span', { className: 'sc-conn__dot' }), el('span', {}, ...words));
 
-  byId('waiting').textContent =
-    waiting === 0 ? 'All changes sent.' : `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`;
-  byId('checked').textContent = checked ? `Checked at ${new Date(status.checkedAt).toLocaleTimeString()}.` : '';
-  show(byId('sync-problem'), status.problem);
+  setText(byId('waiting'),
+    waiting === 0 ? 'All changes sent.' : `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`);
+  setText(byId('checked'), checked ? `Checked at ${clinicClock(status.checkedAt, zone ?? clinicZone())}.` : '');
+  fillNotice(byId('sync-problem'), 'Not synced.', status.problem, 'warning');
   byId('open-browser').hidden = !online;
+  // Signed out, the screen is the sign-in card alone (docs/brand: Desktop app): no foot, and nothing to sync.
+  byId('foot').hidden = !signedIn;
+  byId('sync-now').hidden = !signedIn;
 }
 
 export function renderVersion(version) {

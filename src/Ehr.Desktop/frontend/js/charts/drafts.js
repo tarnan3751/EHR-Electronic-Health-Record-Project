@@ -8,10 +8,13 @@ import { offlineAvailable, reopenChart, selectedPatient } from './state.js';
 const draftForm = byId('clinical-draft');
 let editingDraft = null;
 
+// The box's label, "New draft" or "Edit draft", with its "(required)".
+const labelDraft = (words) => byId('draft-label').replaceChildren(`${words} `, el('span', { textContent: '(required)' }));
+
 export function resetDraftEditor() {
   editingDraft = null;
   draftForm.reset();
-  byId('draft-label').textContent = 'New draft';
+  labelDraft('New draft');
   byId('cancel-draft-edit').hidden = true;
 }
 
@@ -28,8 +31,8 @@ byId('draft-body').addEventListener('input', expandTyped);
 export function renderDraft(patient, draft) {
   const labels = {
     synced: 'Synced',
-    pending: 'Pending sync',
-    conflict: 'Not saved · Changed on the server',
+    pending: 'Not sent',
+    conflict: 'Not saved · Changed elsewhere',
     invalid: draft.problem ?? 'Not saved',
     // Signed as a sensitive note: its text was removed from this device, and it can't be edited here.
     withheld: 'Signed · Sensitive',
@@ -41,7 +44,7 @@ export function renderDraft(patient, draft) {
     row.append(button('Edit draft', () => {
       editingDraft = { id: draft.id, version: draft.version };
       draftForm.elements.body.value = draft.body;
-      byId('draft-label').textContent = 'Edit draft';
+      labelDraft('Edit draft');
       byId('cancel-draft-edit').hidden = false;
       draftForm.elements.body.focus();
     }, 'sc-btn sc-btn--compact'));
@@ -78,5 +81,8 @@ draftForm.addEventListener('submit', async (event) => {
     await reopenChart(patient);
   } finally {
     submit.disabled = false;
+    // Disabled while it saved, the button lost the focus: the box takes it, for the next draft, unless the person
+    // moved it meanwhile. "Draft saved." is said by the status line.
+    if (document.activeElement === document.body && !draftForm.closest('[hidden]')) draftForm.elements.body.focus();
   }
 });
