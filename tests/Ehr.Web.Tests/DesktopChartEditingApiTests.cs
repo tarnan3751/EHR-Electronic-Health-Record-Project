@@ -53,7 +53,8 @@ public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
         using (var recorded = await SendAsync(HttpMethod.Post, $"{Base(desktop)}/vitals", token,
             new { values = values.ToDictionary(v => v.Item1, v => v.Item2), takenAt }))
         {
-            Assert.Equal(HttpStatusCode.NoContent, recorded.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, recorded.StatusCode);
+            Assert.Equal("Saved.", (await recorded.Content.ReadFromJsonAsync<VitalsRecorded>(JsonSerializerOptions.Web, Cancel))!.Notice);
         }
 
         Assert.Equal(webEvents, await EventsSinceAsync(clinician.Id, desktop, since));
