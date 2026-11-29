@@ -62,15 +62,13 @@ public class SummaryModel(PhiReader phi, PatientAssignments assignments, BreakGl
             return refused;
         }
 
-        var result = Standing is not null
-            ? new SummaryResult(StatusCodes.Status409Conflict, ["A summary is already released. Withdraw it first to write another."])
-            : await summaries.ReleaseAsync(patientId, noteId, TalkedAbout, Found, NextSteps, Sensitive, HttpContext.RequestAborted);
+        // Refused while one stands; once released, at most one notice a day: none when another summary was released for
+        // the patient earlier in the clinic's day. The link is the configured portal's, never built from this request
+        // (step 6c). The domain's rules (VisitSummaries), which the desktop's notes API follows too.
+        var result = await summaries.ReleaseAndNotifyAsync(
+            Note, TalkedAbout, Found, NextSteps, Sensitive, Links.Build(addresses.Value.PortalBaseUrl, "/portal/summaries"), HttpContext.RequestAborted);
         if (result.Status == StatusCodes.Status200OK)
         {
-            // At most one notice a day: none when another summary was released for the patient earlier in the clinic's
-            // day. The link is the configured portal's, never built from this request (step 6c).
-            await summaries.NotifyReleasedAsync(patientId, Links.Build(addresses.Value.PortalBaseUrl, "/portal/summaries"), HttpContext.RequestAborted);
-
             // A sensitive one of an ordinary note is shown to the person who has just released it.
             return RedirectToPage("View", null, new { patientId, noteId, done = "summary", sensitive = Sensitive && !SourcesSensitive ? true : (bool?)null }, "summary");
         }

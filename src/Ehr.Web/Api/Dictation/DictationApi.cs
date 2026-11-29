@@ -151,6 +151,13 @@ public static partial class DictationApi
         sessions.MapPost("/{id}/audio", SendAudioAsync).WithMetadata(new RequestSizeLimitAttribute(MaxChunkBytes));
         sessions.MapPost("/{id}/stop", StopAsync);
         sessions.MapPost("/{id}/result", ResultAsync);
+        // A dictation into a note's draft, as the web's Dictate page starts, stages and discards one (DictationReviewApi.cs),
+        // for the desktop's notes screens: the same handlers, with the desktop's token. Only where the dictation service
+        // is (the clinic's server); the cloud app forwards these posts there, as it forwards the web's.
+        if (((IEndpointRouteBuilder)desktop).ServiceProvider.GetService<IServiceProviderIsService>()?.IsService(typeof(DictationSidecar)) == true)
+        {
+            MapNoteReview(sessions);
+        }
     }
 
     static async ValueTask<object?> RequireAssignedPatientAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)

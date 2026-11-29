@@ -1127,6 +1127,32 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         return drafts;
     }
 
+    // The chart's list of signed notes (ChartAsync's, step 10c) alone, for the desktop's notes screen (Ehr.Web's
+    // Api/Desktop), which is the chart's notes panel: when each was signed, whether it is sensitive and whether a visit
+    // summary of it stands, newest first, not their text. Sensitive ones only when asked for, as on the chart; otherwise
+    // counted. Recorded as the chart records that panel: one event for the patient, a read or a read that showed
+    // sensitive items, and a read of each note listed, all with the chart's part. The caller has checked the chart is
+    // open to the reader (ChartAccess).
+    public async Task<(IReadOnlyList<SignedNoteEntry> Notes, int SensitiveHidden)> SignedNotesAsync(Guid patient, bool sensitive, CancellationToken cancel)
+    {
+        var all = await db.ClinicalNotes.AsNoTracking().Where(n => n.PatientId == patient)
+            .OrderByDescending(n => n.SignedAt).ThenBy(n => n.Id)
+            .Select(n => new SignedNoteEntry(n.Id, n.SignedAt, n.Sensitive)
+            {
+                SummaryReleased = db.VisitSummaries.Any(s => s.NoteId == n.Id && s.PatientId == patient && s.WithdrawnAt == null),
+            })
+            .ToListAsync(cancel);
+        IReadOnlyList<SignedNoteEntry> shown = sensitive ? all : [.. all.Where(n => !n.Sensitive)];
+        audit.Record(sensitive ? AuditActions.ReadSensitive : AuditActions.Read, patient, PatientsTable, patient, part: AuditParts.Chart);
+        if (shown.Count > 0)
+        {
+            await audit.RecordReadsAsync("clinical_notes", AuditParts.Chart, shown.Select(n => (patient, n.Id)), cancel);
+        }
+
+        await db.SaveChangesAsync(cancel);
+        return (shown, all.Count - shown.Count);
+    }
+
     // Whether a draft is signed, and its note: the check the draft pages and the sync make before anything else. It
     // shows nobody the note, so for a sensitive note it records the read of the row and not a view of sensitive items.
     public Task<ClinicalNote?> SignedDraftAsync(Guid draft, Guid patient, CancellationToken cancel) =>

@@ -9,6 +9,7 @@
 // unlocking finds the same chart.
 
 import { byId } from '../dom.js';
+import { mayCloseChartAction } from './actions.js';
 import { clearChart, closeChart, drawChart, openChart, setPanelRefresh } from './chart.js';
 import { clearList, drawPanel, isSearching, refreshPanel } from './list.js';
 import { setScreens, setSigningOut, signingOut } from './parts.js';
@@ -34,9 +35,10 @@ function showChart(patient) {
 setScreens({ list: showList, chart: showChart });
 // After "Add to my patients" or "Remove from my patients", My patients is asked of the server again.
 setPanelRefresh(refreshPanel);
-byId('patient-back').addEventListener('click', (event) => {
+byId('patient-back').addEventListener('click', async (event) => {
   event.preventDefault();
-  showList();
+  // A screen over the chart may keep it (patients/actions.js), as the notes editor does while its text isn't saved.
+  if (await mayCloseChartAction()) showList();
 });
 
 let signedInBefore = false;
@@ -63,6 +65,10 @@ export const patientsView = {
     showList(false);
     await drawPanel(true);
     await refreshPanel();
+  },
+  // Asked before another view is shown (views.js): a screen over the chart may keep the view (patients/actions.js).
+  mayLeave() {
+    return onChart ? mayCloseChartAction() : true;
   },
   leave() {
     if (onChart) showList(false);

@@ -23,6 +23,8 @@
 //                      the server again, as after a write that changed what it shows
 //     isOpen()         false once this screen has closed or been replaced: an answer that arrives then is dropped,
 //                      never drawn
+//     beforeClose(ask) `ask()` is awaited before the screen closes by the chart's Back, another view or another
+//                      action (mayCloseChartAction); a false keeps the screen. A sign-out doesn't ask
 
 import { button, byId, el } from '../dom.js';
 
@@ -57,10 +59,22 @@ export function openChartAction(id, params) {
   return true;
 }
 
-function open(action, params) {
+// What the screen shown asks before it closes (screen.beforeClose): false keeps it, as the notes editor does while what
+// is typed can't be saved. Asked by mayCloseChartAction.
+let beforeClose = null;
+
+// Whether the action's screen shown, if any, may close now: the chart's Back (view.js), another view (views.js) and
+// another action ask first. A sign-out doesn't: everything goes then.
+export async function mayCloseChartAction() {
+  return beforeClose ? (await beforeClose()) !== false : true;
+}
+
+async function open(action, params) {
+  if (!(await mayCloseChartAction())) return;
   const patient = host.patient();
   if (!patient) return;
   const mine = ++shown;
+  beforeClose = null;
   const element = byId('patient-feature');
   element.replaceChildren();
   byId('patient-main').hidden = true;
@@ -76,8 +90,12 @@ function open(action, params) {
       });
       return el('div', { className: 'sc-pagehead' }, el('p', {}, link));
     },
+    // `ask` is awaited before this screen closes, by the ways out above; false keeps it.
+    beforeClose(ask) {
+      if (mine === shown) beforeClose = ask;
+    },
     async close({ refresh = false } = {}) {
-      if (mine !== shown) return;
+      if (mine !== shown || !(await mayCloseChartAction()) || mine !== shown) return;
       closeChartAction();
       byId('patient-name').focus();
       if (refresh) await host.refresh();
@@ -90,6 +108,7 @@ function open(action, params) {
 // closes or another opens).
 export function closeChartAction() {
   shown++;
+  beforeClose = null;
   const element = byId('patient-feature');
   element.replaceChildren();
   element.hidden = true;

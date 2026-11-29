@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Ehr.Data.Audit;
 using Ehr.Data.Patients;
 using Ehr.Domain.Notes;
@@ -52,7 +51,9 @@ public class SensitivityModel(PhiReader phi, PatientAssignments assignments, Bre
     public bool MayUnmark { get; private set; }
 
     // An addendum can't be unmarked while its note is sensitive, nor a summary while the note or an addendum is.
-    public bool HeldByNote => (Entry is not null && Note.Sensitive) || (SummaryEntry is not null && SourcesSensitive);
+    public bool HeldByNote => target.HeldByNote;
+
+    SensitivityTarget target = null!;
 
     public bool IsSigner { get; private set; }
 
@@ -72,9 +73,7 @@ public class SensitivityModel(PhiReader phi, PatientAssignments assignments, Bre
             return BadRequest();
         }
 
-        var result = mark == Sensitive
-            ? new SensitivityResult(StatusCodes.Status409Conflict, [mark ? "Already marked sensitive." : "Already unmarked."])
-            : await notes.SetSensitivityAsync(patientId, noteId, Addendum, mark, Reason, HttpContext.RequestAborted, Summary);
+        var result = await notes.ChangeSensitivityAsync(target, mark, Reason, HttpContext.RequestAborted);
         if (result.Status == StatusCodes.Status200OK)
         {
             // What was just marked is shown to the person who marked it, as a recorded view.
@@ -106,34 +105,16 @@ public class SensitivityModel(PhiReader phi, PatientAssignments assignments, Bre
         }
 
         Note = note;
-        var me = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : Guid.Empty;
-        if (Addendum is { } addendum)
+        // What it is, whether it is sensitive and who may unmark it: the domain's rule (ClinicalNotes), which the
+        // desktop's notes API asks too.
+        if (await notes.SensitivityTargetAsync(note, Addendum, Summary, HttpContext.RequestAborted) is not { } found)
         {
-            if (await Phi.AddendumAsync(note, addendum, HttpContext.RequestAborted) is not { } entry)
-            {
-                return NotFound();
-            }
-
-            Entry = entry;
-            (Sensitive, MayUnmark) = (entry.Sensitive, me == (entry.SensitiveMarkedBy ?? entry.AuthorId) || me == note.SignerId);
-        }
-        else if (Summary is { } summary)
-        {
-            if (await Phi.NoteSummaryAsync(note, summary, HttpContext.RequestAborted) is not { } entry)
-            {
-                return NotFound();
-            }
-
-            SummaryEntry = entry;
-            SourcesSensitive = await Phi.NoteSourcesSensitiveAsync(note, HttpContext.RequestAborted);
-            (Sensitive, MayUnmark) = (entry.Sensitive, me == (entry.SensitiveMarkedBy ?? entry.ReleasedById) || me == note.SignerId);
-        }
-        else
-        {
-            (Sensitive, MayUnmark) = (note.Sensitive, me == note.SensitiveMarkedBy || me == note.SignerId);
-            IsSigner = me == note.SignerId;
+            return NotFound();
         }
 
+        target = found;
+        (Entry, SummaryEntry, Sensitive, MayUnmark, IsSigner) = (found.Addendum, found.Summary, found.Sensitive, found.MayUnmark, found.IsSigner);
+        SourcesSensitive = found.Summary is not null && found.SourcesSensitive;
         return null;
     }
 }
