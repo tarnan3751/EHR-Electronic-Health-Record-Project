@@ -94,5 +94,8 @@ public sealed record DesktopDuration(int Days, string Label);
 // "Give access": the person's portal email, what they can see (a Scopes value) and for how many days (a Durations value).
 public sealed record GiveProxyAccessRequest(string? Email, string? Scope, int? Days);
 
+// A change made, and the page's notice for it, its state words: "Form asked for.", "Access given.", "Access removed.".
+public sealed record ChartAccessDone(string Message);
+
 // A portal enrollment code, shown only once: single use, valid for ValidDays days.
 public sealed record EnrollmentCode(string Code, int ValidDays);

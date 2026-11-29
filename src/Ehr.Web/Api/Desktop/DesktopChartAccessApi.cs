@@ -33,7 +33,7 @@ namespace Ehr.Web.Api.Desktop;
 // isn't open to them; this route keeps the chart's gate, so the desktop never reads past it.
 //
 //   GET  /{id}/forms?sensitive=true|false        the forms page
-//   POST /{id}/forms                             "Ask for form": {appointmentId, questionnaire}
+//   POST /{id}/forms                             "Ask for form": {appointmentId, questionnaire}; answers the page's notice
 //   GET  /{id}/forms/{responseId}                one form's answers
 //   GET  /{id}/proxies                           "People who can see this record"
 //   POST /{id}/proxies                           "Give access": {email, scope, days}
@@ -116,7 +116,7 @@ static class DesktopChartAccessApi
             var outcome = await forms.AskCheckedAsync(id, read.Upcoming, request.AppointmentId ?? Guid.Empty, request.Questionnaire, cancellationToken);
             return outcome switch
             {
-                AskOutcome.Asked => Results.NoContent(),
+                AskOutcome.Asked => Results.Ok(new ChartAccessDone("Form asked for.")),
                 // The page's one notice for the form, said of both fields.
                 AskOutcome.Missing => Results.ValidationProblem(new Dictionary<string, string[]>
                 {
@@ -195,7 +195,7 @@ static class DesktopChartAccessApi
                 path => Links.Build(addresses.Value.PortalBaseUrl, path), cancellationToken);
             // The page's fields' words, by field: email, scope, days.
             return errors.Count == 0
-                ? Results.NoContent()
+                ? Results.Ok(new ChartAccessDone("Access given."))
                 : Results.ValidationProblem(errors.ToDictionary(e => e.Key.ToLowerInvariant(), e => new[] { e.Value }));
         }, cancellationToken);
 
@@ -211,7 +211,7 @@ static class DesktopChartAccessApi
             }
 
             // As the page's: a grant that isn't this patient's and in force is not found.
-            return await proxies.RevokeAsync(grants, grantId, cancellationToken) ? Results.NoContent() : Results.NotFound();
+            return await proxies.RevokeAsync(grants, grantId, cancellationToken) ? Results.Ok(new ChartAccessDone("Access removed.")) : Results.NotFound();
         }, cancellationToken);
 
     // The chart's gate, and the panel, as the proxies page's posts ask them; then its list, read as the page reads it

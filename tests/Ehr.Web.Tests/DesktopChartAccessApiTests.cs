@@ -89,7 +89,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         var since = await apps.Database.NowAsync();
         using (var asked = await PostAsync(apps.OnPrem, Forms(visit.Patient), token, new { appointmentId = visit.Appointment, questionnaire = Phq9 }))
         {
-            Assert.Equal(HttpStatusCode.NoContent, asked.StatusCode);
+            Assert.Equal("Form asked for.", (await AnswerAsync<ChartAccessDone>(asked)).Message);
         }
 
         var api = await WritesSinceAsync(visit.Clinician.Id, visit.Patient, since);
@@ -273,7 +273,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         var since = await apps.Database.NowAsync();
         using (var given = await PostAsync(apps.OnPrem, Proxies(patient), token, new { email = "Desk.Proxy@example.com", scope = "record-and-messages", days = 30 }))
         {
-            Assert.Equal(HttpStatusCode.NoContent, given.StatusCode);
+            Assert.Equal("Access given.", (await AnswerAsync<ChartAccessDone>(given)).Message);
         }
 
         var api = await WritesSinceAsync(clinician.Id, patient, since);
@@ -296,7 +296,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         // Given again: the earlier grant is replaced, as on the page.
         using (var again = await PostAsync(apps.OnPrem, Proxies(patient), token, new { email = "desk.proxy@example.com", scope = "record", days = 90 }))
         {
-            Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
+            Assert.Equal("Access given.", (await AnswerAsync<ChartAccessDone>(again)).Message);
         }
 
         var replaced = await ReadAsync<DesktopProxies>(apps.OnPrem, Proxies(patient), token);
@@ -306,7 +306,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
         since = await apps.Database.NowAsync();
         using (var removed = await PostAsync(apps.OnPrem, Revoke(patient, current), token, null))
         {
-            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+            Assert.Equal("Access removed.", (await AnswerAsync<ChartAccessDone>(removed)).Message);
         }
 
         var revokedApi = await WritesSinceAsync(clinician.Id, patient, since);
