@@ -1044,13 +1044,9 @@ pub struct Emergency {
     held: Option<Held>,
 }
 
-fn emergency(sync: &Sync) -> std::sync::MutexGuard<'_, Emergency> {
-    sync.emergency()
-}
-
 /// Drops the chart held, and any answer on its way: the chart closed, the window locked, or the clinician signed out.
 pub fn forget_held(sync: &Sync) {
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     emergency.wanted = None;
     emergency.held = None;
 }
@@ -1058,7 +1054,7 @@ pub fn forget_held(sync: &Sync) {
 /// Whether a chart is held, for the tests.
 #[cfg(test)]
 pub fn holds_a_chart(sync: &Sync) -> bool {
-    emergency(sync).held.is_some()
+    sync.emergency().held.is_some()
 }
 
 /// Each second (main.rs's lock loop): drops everything unless the window is open to use, and the chart held once its
@@ -1068,7 +1064,7 @@ pub fn forget_held_unless(sync: &Sync, open: bool) {
         forget_held(sync);
         return;
     }
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     if emergency
         .held
         .as_ref()
@@ -1097,7 +1093,7 @@ fn emergency_view(
 /// The chart held for `patient`, for a redraw: only for the session that asked, while its access lasts by this
 /// computer's clock; otherwise it is dropped, and the page empties the chart.
 pub fn held_chart(sync: &Sync, patient: Uuid) -> Option<EmergencyChart> {
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     let keep = emergency.held.as_ref().is_some_and(|h| {
         h.patient == patient
             && sync.still_signed_in_with(&h.token)
@@ -1132,22 +1128,6 @@ pub async fn start_emergency_access(
     .await
 }
 
-/// Only a clinician's session is sent, as asking.rs's requests: signed out, the sign-in takes over.
-fn clinician(sync: &Sync) -> Result<(), Failed> {
-    if sync.account().is_none() {
-        return Err(Failed::Stopped {
-            words: "Sign in to open this chart.".to_owned(),
-        });
-    }
-    if !sync.is_clinician() {
-        return Err(Failed::Refused {
-            words: asking::NOT_CLINICIAN.to_owned(),
-            fields: Default::default(),
-        });
-    }
-    Ok(())
-}
-
 /// Asks the server for `patient`'s chart under emergency access, for the page's open `open`, and holds it in place of
 /// whatever was held: never the store. Held only while that open is still the one wanted, and only while its access
 /// lasts by this computer's clock. Refused (no access in force) as the chart is, with its words.
@@ -1156,11 +1136,11 @@ pub async fn emergency_chart(
     patient: Uuid,
     open: u64,
 ) -> Result<EmergencyChart, Failed> {
-    clinician(sync)?;
+    asking::has(sync, Role::Clinician, "open this chart")?;
     {
         // Asked again for the chart held (Refresh), the copy shown stays until this answer replaces it; any other
         // chart's goes now.
-        let mut emergency = emergency(sync);
+        let mut emergency = sync.emergency();
         emergency.wanted = Some((patient, open));
         if emergency
             .held
@@ -1210,7 +1190,7 @@ pub async fn emergency_chart(
             words: TRY_REFRESH.to_owned(),
         });
     }
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     if emergency.wanted != Some((patient, open)) {
         // Closed, or another chart opened, while it was on its way: nothing is held.
         return Err(closed());

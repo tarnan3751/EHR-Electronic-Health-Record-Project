@@ -71,8 +71,6 @@ impl From<Failure> for Failed {
 /// Whose screens a request is for: the session must have that role to be sent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
-    // Allowed, not expected, to be unused: each clinician screen's module uses it as it arrives.
-    #[allow(dead_code)]
     Clinician,
     Admin,
     /// Either: a request about the account's own work, such as the inbox's count.
@@ -80,7 +78,7 @@ pub enum Role {
 }
 
 /// Only a session with the role is sent: signed out, the sign-in takes over; anyone else is refused here.
-fn has(sync: &Sync, role: Role, doing: &str) -> Result<(), Failed> {
+pub(crate) fn has(sync: &Sync, role: Role, doing: &str) -> Result<(), Failed> {
     if sync.account().is_none() {
         return Err(Failed::Stopped {
             words: format!("Sign in to {doing}."),

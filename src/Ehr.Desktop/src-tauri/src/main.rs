@@ -87,13 +87,15 @@ const LOCKED: &str = "Locked.";
 
 impl App {
     fn store(&self) -> Result<MutexGuard<'_, Store>, String> {
+        self.store_mutex().map(store::lock)
+    }
+
+    /// The store, not yet locked; or that everything here was deleted, or that it couldn't be opened.
+    fn store_mutex(&self) -> Result<&Mutex<Store>, String> {
         if self.deleted().is_some() {
             return Err(DELETED.to_owned());
         }
-        self.store
-            .as_ref()
-            .map(store::lock)
-            .map_err(|problem| no_data(problem))
+        self.store.as_ref().map_err(|problem| no_data(problem))
     }
 
     fn sync(&self) -> Result<&sync::Sync, String> {
@@ -368,10 +370,7 @@ async fn download_panel(app: State<'_, App>, handle: AppHandle) -> Result<(), St
     app.unlocked()?;
     let sync = app.sync()?;
     let downloaded = sync.download_panel().await;
-    app.take_ending(&handle);
-    if sync.take_update_required() {
-        app.updates.check_now();
-    }
+    app.after_request(&handle);
     let downloaded = downloaded?;
     let mut store = app.store()?;
     patients::keep_download(sync, &mut store, &downloaded)?;
@@ -426,11 +425,10 @@ impl App {
             return Err(PATIENTS_ARE_FOR_CLINICIANS.to_owned());
         }
         sync.with_clinician(None, |_| Ok(()))?;
-        let store = self.store.as_ref().map_err(|problem| no_data(problem))?;
-        Ok((sync, store))
+        Ok((sync, self.store_mutex()?))
     }
 
-    /// After a request a person asked for: the sign-in's end goes to the lock, and a too-old build to the update check.
+    /// After a request or a sync round: the sign-in's end goes to the lock, and a too-old build to the update check.
     fn after_request(&self, handle: &AppHandle) {
         self.take_ending(handle);
         if self.sync().is_ok_and(sync::Sync::take_update_required) {
@@ -1270,10 +1268,7 @@ async fn sync_in_background(handle: AppHandle) {
     loop {
         let report = client.round(store).await;
         // Before the page hears of the round: a session the server ended locks the window, rather than clear it.
-        app.take_ending(&handle);
-        if client.take_update_required() {
-            app.updates.check_now();
-        }
+        app.after_request(&handle);
         if app.deleted().is_some() {
             // Wiped: nothing more is sent, or kept.
             return;
