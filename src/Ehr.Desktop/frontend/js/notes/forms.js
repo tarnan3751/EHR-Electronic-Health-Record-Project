@@ -5,7 +5,7 @@
 // a write that wasn't confirmed goes back to the note with the warning, so the clinician sees whether it was applied.
 // Imports only what is after it in main.js's list.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { clinicTime } from '../time.js';
 import { actions, asAnswer, busy, el, failureNotice, field, focusAnswer, link, muted, notice, showFields, title } from '../dom.js';
 

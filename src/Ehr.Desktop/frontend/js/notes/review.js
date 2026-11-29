@@ -5,7 +5,7 @@
 // change not confirmed reloads the review. Nothing of it is kept on this computer. Retrieving a dictation still being
 // processed is the web app's. Imports only what is after it in main.js's list.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { openChartAction } from '../patients/actions.js';
 import { clinicTime } from '../time.js';
 import { actions, answerNotice, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, muted, notice, tag, title } from '../dom.js';

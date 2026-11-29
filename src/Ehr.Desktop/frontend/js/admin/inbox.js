@@ -7,7 +7,7 @@ import { byId, cell, dash, el, empty, failureNotice, link, loading, muted, table
 import { screens } from '../screens.js';
 import { clinicTime, clinicZone } from '../time.js';
 import { openReview } from './access.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const section = byId('inbox');
 const list = byId('inbox-list');

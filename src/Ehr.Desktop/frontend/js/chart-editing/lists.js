@@ -6,7 +6,7 @@
 
 import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, showFields, table, tag, title } from '../dom.js';
 import { clinicDay, clinicTime, plainDate } from '../time.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
 import { Flow, action, missing, writeFailed } from './flow.js';
 

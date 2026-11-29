@@ -10,7 +10,7 @@
 // is drawn again, or in the form's place when what was typed stays to be sent again.
 
 import { actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, patientBanner, showFields } from '../dom.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { bannerPatient, formPrefix, labeled, openPatientChart, statusTag, whenFields, whenValues } from './parts.js';
 
 // The appointment open, or being opened: each open has a number of its own, and an answer for any but the current one

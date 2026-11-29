@@ -8,7 +8,8 @@
 // after which the next "Sign order" signs. Nothing is worked out here.
 
 import { answerNotice, busy, el, focusAnswer, link, loading } from '../dom.js';
-import { ask, focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { ask } from '../tauri.js';
 
 // The form for { kind, replaces, refill }, as a screen to open (common.js, navigator).
 export function orderForm(options) {

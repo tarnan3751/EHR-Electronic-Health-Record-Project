@@ -11,7 +11,7 @@
 //   notes/notes.js, notes/editor.js, notes/review.js, notes/transcript.js, notes/forms.js,
 //   patients/view.js, patients/list.js, patients/chart.js, patients/emergency.js, chart-editing/vitals.js,
 //   chart-editing/lists.js, chart-editing/flow.js, patients/actions.js, patients/parts.js,
-//   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
+//   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
 //   charts/state.js, state.js, tauri.js, time.js, dom.js
 // The screens build their elements with dom.js (notices, page heads, fields, tags, tables, the banner and the trend
@@ -33,7 +33,7 @@ import './chart-access/index.js';
 // The chart's orders, results and refill requests, registered as its actions when this loads.
 import './orders/view.js';
 import { locked, setRefresh } from './state.js';
-import { call, invoke, listen } from './tauri.js';
+import { call, invoke, listen, setOnStopped } from './tauri.js';
 // The chart's vital signs and lists screens, which register their chart actions as they load.
 import './chart-editing/vitals.js';
 import './chart-editing/lists.js';
@@ -71,6 +71,7 @@ async function refresh() {
 }
 
 setRefresh(refresh);
+setOnStopped(refresh);
 listen('lock', ({ payload }) => applyLockAndRedraw(payload));
 listen('changed', refresh);
 // A page loaded again holds no recording.

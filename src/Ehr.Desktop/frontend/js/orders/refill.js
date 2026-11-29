@@ -5,7 +5,8 @@
 // beside the chart's (common.js, navigator).
 
 import { busy, el, loading, muted, notice as standing } from '../dom.js';
-import { ask, focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { ask } from '../tauri.js';
 import { orderForm } from './form.js';
 
 export function refillRequest(requestId) {

@@ -13,7 +13,7 @@
 // sign screen back to the editor.
 // Imports only what is after it in main.js's list.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
 import { account, locked } from '../state.js';
 import { clinicTime } from '../time.js';

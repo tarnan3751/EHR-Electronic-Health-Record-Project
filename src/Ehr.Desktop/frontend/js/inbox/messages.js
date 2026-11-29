@@ -17,7 +17,7 @@
 
 import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, pageHead, showFields, title } from '../dom.js';
 import { clinicTime } from '../time.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
 
 // The pages' limits (SecureMessages.MaximumSubject and MaximumBody).

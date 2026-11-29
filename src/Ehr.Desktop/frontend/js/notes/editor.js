@@ -17,7 +17,7 @@
 // `{ unsaved }`, sent each time that changes, and `unsaved: false` on every way the editor ends (saved, left without
 // saving, discarded, closed, signed out). Imports only what is after it in main.js's list.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { actions, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, link, notice, setText, tag, title, version as versionOf } from '../dom.js';
 import { holdLock } from '../charts/recording.js';
 import { signingOut } from '../patients/parts.js';

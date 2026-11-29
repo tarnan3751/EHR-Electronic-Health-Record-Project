@@ -2,7 +2,7 @@
 // that name shows them (Areas/Clinical/Pages/Patients/Proxies/Index.cshtml), giving access and removing it. Asked of the
 // server each time it's shown; nothing is kept.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, loading, muted, showFields, table, tag } from '../dom.js';
 import { clinicDay } from '../time.js';
 import { chartChanged } from '../chart-editing/flow.js';

@@ -6,9 +6,7 @@
 
 import { answerNotice, asAnswer, backLink, el, failureNotice, field, focusAnswer, pageHead, showFields, title } from '../dom.js';
 import { clinicDay, clinicTime } from '../time.js';
-import { ask } from '../admin/common.js';
-
-export { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 
 // The clinic's time zone, as the server's last answer named it (each answer's clinicTimeZone, taken by read()), to
 // write its times in, on its clock and labeled (time.js).

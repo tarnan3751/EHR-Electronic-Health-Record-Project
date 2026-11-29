@@ -3,7 +3,7 @@
 // a chart open under it, and "Add to my patients" / "Remove from my patients". The rules and the words of a refusal are
 // the server's (src-tauri/src/patients.rs). Imports only what comes after it: admin/common.js, dom.js.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { asAnswer, busy, button, byId, el, failureNotice, field, focusAnswer, notice, showFields, title } from '../dom.js';
 
 // How long an access lasts, as the Reason page says it (BreakGlass.Duration).

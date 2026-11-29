@@ -14,7 +14,7 @@ import {
   title,
 } from '../dom.js';
 import { screens } from '../screens.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const section = byId('staff');
 const notices = byId('staff-notices');

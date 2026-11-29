@@ -5,7 +5,8 @@
 
 import { busy, el, empty, loading, muted, notice as standing, table, trendFigure } from '../dom.js';
 import { clockInput } from '../schedule/parts.js';
-import { ask, focusFirst, heading, read, refusal, sheet, textField, when } from './common.js';
+import { focusFirst, heading, read, refusal, sheet, textField, when } from './common.js';
+import { ask } from '../tauri.js';
 
 export function results(orderId) {
   const draw = (place, nav, notice, mine) => drawResults(place, nav, notice, mine, orderId);

@@ -15,7 +15,7 @@
 
 import { asAnswer, busy, button, byId, cell, dash, el, empty, failureNotice, focusAnswer, link, loading, muted, notice, stated, table } from '../dom.js';
 import { clinicTime } from '../time.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { inboxView as administratorsInbox } from '../admin/inbox.js';
 import { openChartAction } from '../patients/actions.js';
 import { showChart } from '../patients/parts.js';

@@ -7,7 +7,7 @@
 
 import { actions, answerNotice, asAnswer, busy, el, failureNotice, focusAnswer, link, loading, showFields, title as heading } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { confirmed, formPrefix, isUnconfirmed, labeled, markUnconfirmed, whenFields, whenValues } from './parts.js';
 import { openScheduleDay } from './view.js';
 

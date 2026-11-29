@@ -2,9 +2,8 @@
 // "Enrollment code": a code for the patient to register in the portal. The code is shown once, here, and never kept: closing the screen
 // empties it (patients/actions.js).
 
-import { ask } from '../admin/common.js';
 import { asAnswer, busy, button, el, failureNotice, focusAnswer, muted } from '../dom.js';
-import { listen } from '../tauri.js';
+import { ask, listen } from '../tauri.js';
 import { chartChanged } from '../chart-editing/flow.js';
 import { draw, head } from './common.js';
 

@@ -7,7 +7,7 @@ import { byId, cell, dash, el, empty, failureNotice, link, loading, notice, show
 import { screens } from '../screens.js';
 import { utcTime } from '../time.js';
 import { openReview, partName } from './access.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const section = byId('audit');
 const filters = byId('audit-filters');

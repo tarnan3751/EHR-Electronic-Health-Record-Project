@@ -7,7 +7,7 @@
 
 import { busy, byId, cell, el, empty, failureNotice, focusAnswer, link, loading, table } from '../dom.js';
 import { screens } from '../screens.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { showView } from '../state.js';
 import { forgetAppointment, openAppointment, setReturnToAppointment } from './appointment.js';
 import { forgetUnconfirmed, statusTag } from './parts.js';

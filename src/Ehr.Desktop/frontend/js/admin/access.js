@@ -9,7 +9,7 @@ import {
   table, tag, title,
 } from '../dom.js';
 import { utcTime } from '../time.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const outcomes = [['appropriate', 'Appropriate'], ['not-appropriate', 'Not appropriate']];
 

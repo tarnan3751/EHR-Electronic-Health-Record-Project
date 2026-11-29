@@ -5,13 +5,12 @@
 // opens, Refresh is pressed, or another screen wrote to it ('swiftchart:chart-changed'), never from a redraw. The words
 // are the Rust side's (patients.rs); times are written here, on the clinic's clock.
 
-import { ask } from '../admin/common.js';
 import {
   actions, answerNotice, asAnswer, byId, cell, el, failureNotice, focusAnswer, liveNotice, link, muted, notice as standing,
   patientBanner, table, tag,
 } from '../dom.js';
 import { locked } from '../state.js';
-import { call, listen } from '../tauri.js';
+import { ask, call, listen } from '../tauri.js';
 import { clinicDay, clinicTime } from '../time.js';
 import { chartActions, closeChartAction, setChartHost } from './actions.js';
 import { drawReason, panelButton, showEmergencyBanner } from './emergency.js';

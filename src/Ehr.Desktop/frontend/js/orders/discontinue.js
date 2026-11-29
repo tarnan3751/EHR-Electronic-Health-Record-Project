@@ -3,7 +3,8 @@
 // (ClinicalOrders.DiscontinueReasonProblem) and says when the order is no longer active.
 
 import { busy, el, empty, link, loading, muted, table } from '../dom.js';
-import { ask, focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { ask } from '../tauri.js';
 
 const typeNames = { lab: 'Lab', imaging: 'Imaging', medication: 'Medication', referral: 'Referral' };
 

@@ -3,7 +3,7 @@
 // answers (Forms/Response.cshtml). Every form is a sensitive item: the screen shows only how many there are until the
 // clinician asks, and the server records the asking. Asked of the server each time it's shown; nothing is kept.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, pageHead, showFields, tag, title, trendFigure } from '../dom.js';
 import { clinicTime } from '../time.js';
 import { chartChanged } from '../chart-editing/flow.js';
