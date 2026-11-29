@@ -244,16 +244,43 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
     public async Task<bool> HasOpenDictationAsync(Guid draft, CancellationToken cancel) =>
         (await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel)).Any(r => r.State is AiReviewStates.Recording or AiReviewStates.Pending);
 
+    // UC 23, "Decided at the clinic": while a recorded visit's transcript is kept, its review is decided, finished or has
+    // everything rejected only at the clinic, where each proposal can be checked against what was said; and its draft is
+    // discarded only there, since that finishes the review and deletes the transcript. `atTheClinic` is the web app's
+    // answer (Forwarding/ClinicNetwork.AtTheClinic): what the cloud app forwards never is. The review page and the
+    // discard page both ask this, and say the same words.
+    public const string FinishAtTheClinic = "Finish this review at the clinic.";
+
+    public static bool WaitsForTheClinic(AiNoteReview review, bool transcriptKept, bool atTheClinic) =>
+        review.Mode == AiReviewModes.Ambient && transcriptKept && !atTheClinic;
+
+    // Whether one of the draft's reviews waits for the clinic so (above): a recorded visit's whose transcript is kept.
+    public async Task<bool> DraftWaitsForTheClinicAsync(Guid draft, bool atTheClinic, CancellationToken cancel)
+    {
+        if (atTheClinic) return false;
+        foreach (var review in await phi.AiReviewsAsync(draft, AuditParts.NoteDraft, cancel))
+        {
+            if (review.Mode == AiReviewModes.Ambient
+                && WaitsForTheClinic(review, await phi.AmbientTranscriptKeptAsync(review.Id, cancel), atTheClinic)) return true;
+        }
+
+        return false;
+    }
+
     // Discards the author's own unsigned draft with whatever dictation it still has open ("Discard draft"). A dictation
     // still being recorded is cancelled; one waiting for review has every field still waiting rejected and is finished,
     // so nothing of it goes into any note, and a recorded visit's transcript goes with its review. Then the draft is
-    // discarded (ClinicalNotes.DiscardAsync). All under the draft's row lock, as every review change is.
-    public async Task<NoteResult> DiscardDraftAsync(Guid patient, Guid draftId, CancellationToken cancel)
+    // discarded (ClinicalNotes.DiscardAsync). All under the draft's row lock, as every review change is. `version` is the
+    // draft's as the page showed it: text saved since then, in another tab or pushed by the desktop, is never discarded
+    // unseen. Off-site, never while a recorded visit's transcript is kept (FinishAtTheClinic).
+    public async Task<NoteResult> DiscardDraftAsync(Guid patient, Guid draftId, long version, bool atTheClinic, CancellationToken cancel)
     {
         if (!authority.IsPrimaryHost) return new(503, ["Discarding a draft needs the clinic's server."]);
         var draft = await phi.LockDraftAsync(draftId, patient, cancel);
         if (draft is null) return NoteResult.Missing;
         if (await phi.SignedDraftAsync(draftId, patient, cancel) is not null) return new(409, ["This note is signed."]);
+        if (draft.Version != version) return NoteResult.DiscardConflict;
+        if (await DraftWaitsForTheClinicAsync(draftId, atTheClinic, cancel)) return new(422, [FinishAtTheClinic]);
         if (await DraftDiscardProblemsAsync(draftId, cancel) is { Count: > 0 } problems) return new(422, problems);
         foreach (var open in await phi.AiReviewsAsync(draftId, AuditParts.NoteDraft, cancel))
         {
@@ -270,7 +297,8 @@ public sealed class NoteReviews(EhrDbContext db, PhiReader phi, ClinicalNotes no
             }
         }
 
-        return await notes.DiscardAsync(patient, draftId, cancel);
+        // At the version closing the dictation left it at, under the same lock.
+        return await notes.DiscardAsync(patient, draftId, draft.Version, cancel);
     }
 
     // What a visit's review says once its transcript has gone while it was open: after the days the clinic keeps one.
