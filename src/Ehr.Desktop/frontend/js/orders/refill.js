@@ -4,7 +4,7 @@
 // whether it can be approved, and why not, in the page's words. Opened from the inbox, its way back to the inbox sits
 // beside the chart's (common.js, navigator).
 
-import { busy, el, loading, muted, notice } from '../dom.js';
+import { busy, el, loading, muted, notice as standing } from '../dom.js';
 import { ask, focusFirst, heading, read, refusal, textField, when } from './common.js';
 import { orderForm } from './form.js';
 
@@ -20,7 +20,7 @@ async function drawRefill(place, nav, notice, mine, requestId) {
   place.replaceChildren(nav.pageHead(), head, body);
   focusFirst(place, head, notice);
   if (!requestId) {
-    body.replaceChildren(notice('Not shown.', 'Refill request not found.', 'danger'));
+    body.replaceChildren(standing('Not shown.', 'Refill request not found.', 'danger'));
     return;
   }
   const refill = await read(nav, mine, body, 'orders_refill', { patient: nav.patient.id, request: requestId }, () => nav.reload());
@@ -56,7 +56,7 @@ async function drawRefill(place, nav, notice, mine, requestId) {
     approve.addEventListener('click', () => nav.open(orderForm({ kind: 'medication', refill: refill.id })));
     answer.append(el('p', {}, approve));
   } else {
-    answer.append(notice("Can't be approved.", refill.notRenewable, 'warning'));
+    answer.append(standing("Can't be approved.", refill.notRenewable, 'warning'));
   }
 
   const form = el('form', { className: 'sc-form', noValidate: true });
