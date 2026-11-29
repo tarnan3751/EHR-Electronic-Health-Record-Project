@@ -64,9 +64,9 @@ function renderViews() {
     link.hidden = !offered(view);
     if (current) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
-    byId(view.id).hidden = !viewsOpen || !current;
+    byId(view.id).hidden = !viewsOpen || !current || signingOut;
   }
-  const showing = viewsOpen ? currentView : null;
+  const showing = viewsOpen && !signingOut ? currentView : null;
   if (showing !== shownView) {
     shownView = showing;
     if (showing) byViewId(showing).open?.();
@@ -84,6 +84,18 @@ export function openViews(signedIn, accountRoles) {
   roles = { clinician: accountRoles.clinician, admin: accountRoles.admin };
   if (signedIn && !(currentView && offered(byViewId(currentView)))) currentView = startView();
   viewsOpen = signedIn;
+  renderViews();
+}
+
+// While a sign-out is under way (sign-in.js): every view is emptied and hidden before the server is asked, which can
+// take a while, and so before the lock is taken away, when it was asked for from the lock: nothing of the person who
+// was signed in is on the page for whoever is at the computer. If the sign-out doesn't happen, the view shown opens
+// again, and asks the server again.
+let signingOut = false;
+
+export function setViewsSigningOut(value) {
+  signingOut = value;
+  if (value) for (const view of views) view.close?.();
   renderViews();
 }
 
