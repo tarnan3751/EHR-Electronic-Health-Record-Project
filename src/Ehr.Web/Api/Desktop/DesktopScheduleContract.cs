@@ -52,8 +52,8 @@ public sealed record AppointmentShown(
 public sealed record AppointmentPatient(
     Guid Id, string FamilyName, string GivenName, string Mrn, DateOnly BirthDate, IReadOnlyList<string> Allergies, string AllergyStatus);
 
-// The day, time, length and reason fields the forms share: the lengths offered, in minutes; the time's label ("Time,
-// clinic time"); the longest reason, and the longest reason for cancelling.
+// The day, time, length and reason fields the forms share: the lengths offered, in minutes; the time's label ("Time
+// (clinic time)"); the longest reason, and the longest reason for cancelling.
 public sealed record WhenForm(IReadOnlyList<int> Lengths, string TimeLabel, int ReasonMaxLength, int CancelReasonMaxLength);
 
 // The booking page's form: the clinicians one can book with, and what it opens with: the signed-in clinician, the

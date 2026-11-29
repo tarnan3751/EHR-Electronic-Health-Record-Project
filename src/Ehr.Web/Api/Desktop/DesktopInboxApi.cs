@@ -12,6 +12,7 @@ using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
 using Ehr.Web.Forwarding;
 using Microsoft.Extensions.Options;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 using InboxModel = Ehr.Web.Areas.Clinical.Pages.Inbox.IndexModel;
 
 namespace Ehr.Web.Api.Desktop;
@@ -57,7 +58,7 @@ public static class DesktopInboxApi
     // The inbox page's words.
     const string MarkingNeedsTheClinic = "Marking an item done needs the clinic's server.";
 
-    const string NothingToMark = "Nothing to mark. That item may already be done.";
+    const string NothingToMark = "Nothing to mark.";
 
     const string OpenFromTheChart = "Open from the patient's chart.";
 
@@ -66,7 +67,7 @@ public static class DesktopInboxApi
     // The conversation page's words.
     const string AddToReply = "To reply, add this patient to My patients.";
 
-    const string CantSendNow = "Messages can't be sent until the clinic's server is back.";
+    const string CantSendNow = "Sending messages needs the clinic's server.";
 
     // Under the desktop's data group (DesktopApi): the clinician's inbox.
     public static RouteGroupBuilder MapDesktopInbox(this RouteGroupBuilder data)
@@ -103,7 +104,7 @@ public static class DesktopInboxApi
     static Task<IResult> InboxAsync(
         bool? done, EhrDbContext db, PhiReader phi, PatientAssignments assignments, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var page = await phi.ClinicianInboxAsync(done ?? false, InboxModel.Limit, cancellationToken);
             // Step 13e: a done pre-visit form item opens nowhere; the page says the chart opens it for a patient on the panel.
@@ -137,14 +138,14 @@ public static class DesktopInboxApi
             await phi.OpenInboxItemAsync(id, cancellationToken) is { } item && !InboxItemKind.ForAdministrators.Contains(item.Kind)
             && InboxActions.MarkedHere(item) && await inbox.CompleteAsync(id, cancellationToken)
             ? Results.Ok(new InboxItemDone(id))
-            : Results.Json(new Refusal(NothingToMark), statusCode: StatusCodes.Status409Conflict), cancellationToken);
+            : Refusing(StatusCodes.Status409Conflict, NothingToMark), cancellationToken);
 
     // The chart's Messages section: read as one view of the patient's conversations (PhiReader.ThreadsAsync), a recorded
     // read of the patient with the conversations' part.
     static Task<IResult> ConversationsAsync(
         Guid id, EhrDbContext db, PhiReader phi, ClinicianMessages messages, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await messages.GateAsync(id, cancellationToken);
             if (!ClinicianMessages.Opens(gate, writing: false)
@@ -168,7 +169,7 @@ public static class DesktopInboxApi
         OnPremStatus onPrem, CancellationToken cancellationToken)
     {
         (ThreadDetail Detail, ChartGate Gate)? opened = null;
-        var answer = await DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        var answer = await DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var gate = await messages.GateAsync(id, cancellationToken);
             if (!ClinicianMessages.Opens(gate, writing: false))
@@ -200,7 +201,7 @@ public static class DesktopInboxApi
         return answer;
     }
 
-    // The New message page's post: the gate, its read of the patient for the banner (PhiReader.HeaderAsync), then sending.
+    // The New message page's post: the gate, its recorded read of the patient (PhiReader.HeaderReadAsync), then sending.
     static Task<IResult> StartAsync(
         Guid id, NewConversation request, EhrDbContext db, PhiReader phi, ClinicianMessages messages, OnPremStatus onPrem, IOptions<SiteAddresses> addresses,
         CancellationToken cancellationToken) =>
@@ -211,7 +212,7 @@ public static class DesktopInboxApi
                 return refused;
             }
 
-            if (await phi.HeaderAsync(id, AuditParts.Conversations, cancellationToken) is null)
+            if (!await phi.HeaderReadAsync(id, AuditParts.Conversations, cancellationToken))
             {
                 return Results.NotFound();
             }
@@ -251,7 +252,7 @@ public static class DesktopInboxApi
     {
         var gate = await messages.GateAsync(id, cancellationToken);
         return ClinicianMessages.Opens(gate, writing: true) ? null
-            : gate.Open ? Results.Json(new Refusal(AddToReply), statusCode: StatusCodes.Status403Forbidden)
+            : gate.Open ? Refusing(StatusCodes.Status403Forbidden, AddToReply)
             : DesktopPatientsApi.NotOpen(onPrem);
     }
 

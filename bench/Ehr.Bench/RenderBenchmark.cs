@@ -14,7 +14,6 @@ using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
 using Ehr.Data.Orders;
 using Ehr.Data.Patients;
-using Ehr.Domain.Audit;
 using Ehr.Domain.Patients;
 using Ehr.Seed;
 using Ehr.Testing;
@@ -105,7 +104,7 @@ internal static partial class RenderBenchmark
                 return 2;
             }
 
-            var times = new DatabaseTimes();
+            using var times = new DatabaseTimes();
             await using var app = new BenchApp(connectionString, times);
             var durability = await ReadDurabilityAsync(app);
             if (assert && !durability.IsOn)
@@ -296,6 +295,7 @@ internal static partial class RenderBenchmark
                     using (var desktop = DesktopClient(app, desktopToken))
                     {
                         results.AddRange(await MeasureDesktopAsync(desktop, times, "", panel, patients));
+                        results.AddRange(await MeasureDesktopScreensAsync(desktop, times, "", panel, noted, drafted, scheduleDay, onPrem: true));
                     }
 
                     // Reviewing emergency access (step 18): the clinician's year of emergency accesses (FillPanelHistoryAsync),
@@ -537,6 +537,49 @@ internal static partial class RenderBenchmark
         ];
     }
 
+    // The desktop app's other screens (Api/Desktop), report only: never gated (Result.ReportOnly), measured for their
+    // times and how many statements each sends. A patient's lists, notes, a signed note, a draft in the editor, orders,
+    // the catalog as the clinician types, the inbox and a day's schedule; on-prem, also the offline copy of the panel, a
+    // POST the cloud forwards, 25 charts a request, so 100 of them after 10 to warm up keep it within RowLimit. Generators of their own, so the rows around them make the requests they always did.
+    static async Task<List<Result>> MeasureDesktopScreensAsync(
+        HttpClient desktop, DatabaseTimes times, string prefix, List<Guid> panel, List<(Guid Patient, Guid Note)> noted,
+        List<(Guid Patient, Guid Draft)> drafted, string day, bool onPrem)
+    {
+        var random = new Random(20261201);
+        const string patients = "/api/desktop/patients";
+        List<Result> results =
+        [
+            await MeasureAsync(desktop, times, prefix + "Desktop lists, a patient on the panel", typing: false,
+                () => $"{patients}/{panel[random.Next(panel.Count)]}/lists", reportOnly: true),
+            await MeasureAsync(desktop, times, prefix + "Desktop notes, a patient with a signed note", typing: false,
+                () => $"{patients}/{noted[random.Next(noted.Count)].Patient}/notes", reportOnly: true),
+            await MeasureAsync(desktop, times, prefix + "Desktop signed note with addenda", typing: false, () =>
+            {
+                var (patient, note) = noted[random.Next(noted.Count)];
+                return $"{patients}/{patient}/notes/{note}";
+            }, reportOnly: true),
+            await MeasureAsync(desktop, times, prefix + "Desktop note editor, a draft", typing: false, () =>
+            {
+                var (patient, draft) = drafted[random.Next(drafted.Count)];
+                return $"{patients}/{patient}/notes/drafts/{draft}/edit";
+            }, reportOnly: true),
+            await MeasureAsync(desktop, times, prefix + "Desktop orders, a patient on the panel", typing: false,
+                () => $"{patients}/{panel[random.Next(panel.Count)]}/orders", reportOnly: true),
+            await MeasureAsync(desktop, times, prefix + "Desktop order catalog as you type", typing: false,
+                () => $"{patients}/{panel[random.Next(panel.Count)]}/orders/catalog?type=lab&q=li", reportOnly: true),
+            await MeasureAsync(desktop, times, prefix + "Desktop inbox", typing: false, () => "/api/desktop/inbox", reportOnly: true),
+            await MeasureAsync(desktop, times, prefix + $"Desktop schedule, a day of {DaySize} appointments", typing: false,
+                () => $"/api/desktop/schedule?day={day}", reportOnly: true),
+        ];
+        if (onPrem)
+        {
+            results.Add(await MeasureAsync(desktop, times, prefix + "Desktop offline copy, 25 charts", typing: false,
+                () => "/api/desktop/offline-panel", reportOnly: true, post: true, warmUp: 10, measured: 100));
+        }
+
+        return results;
+    }
+
     // Signs in as the desktop app does, password and authenticator code together, and returns the session token.
     static async Task<string> DesktopSignInAsync(BenchApp app, string email, string password, string key)
     {
@@ -591,7 +634,7 @@ internal static partial class RenderBenchmark
         var queue = Path.Combine(Path.GetTempPath(), $"ehr-bench-cloud-audit-{Guid.NewGuid():N}");
         try
         {
-            var times = new DatabaseTimes();
+            using var times = new DatabaseTimes();
             await using var cloud = new OffSiteApp(database.ConnectionStringFor("ehr_read", MigratedDatabase.ReadPassword), times, onPrem.Keys, queue);
             // The check the cloud app makes every couple of seconds, now, so every page measured says read-only.
             if (await cloud.Services.GetRequiredService<CloudAuditShipper>().ShipAsync(CancellationToken.None))
@@ -688,6 +731,7 @@ internal static partial class RenderBenchmark
             using (var desktop = DesktopClient(cloud, desktopToken))
             {
                 results.AddRange(await MeasureDesktopAsync(desktop, times, "Off-site, ", panel, patients));
+                results.AddRange(await MeasureDesktopScreensAsync(desktop, times, "Off-site, ", panel, noted, drafted, scheduleDay, onPrem: false));
             }
 
             // Last: the dictation reviews, staged now, after every row that reads those patients' drafts.
@@ -808,12 +852,16 @@ internal static partial class RenderBenchmark
 
     // Times one kind of request, after warming it up, and its audit events' insert and its commit within it. Every
     // answer must be the page itself, and all of them must come within RowLimit.
-    static async Task<Result> MeasureAsync(HttpClient client, DatabaseTimes times, string name, bool typing, Func<string> next)
+    static async Task<Result> MeasureAsync(
+        HttpClient client, DatabaseTimes times, string name, bool typing, Func<string> next, bool reportOnly = false, bool post = false,
+        int warmUp = WarmUp, int measured = Measured)
     {
-        var addresses = Enumerable.Range(0, WarmUp + Measured).Select(_ => next()).ToList();
-        var total = new double[Measured];
-        var audit = new double[Measured];
-        var commit = new double[Measured];
+        var addresses = Enumerable.Range(0, warmUp + measured).Select(_ => next()).ToList();
+        var total = new double[measured];
+        var audit = new double[measured];
+        var commit = new double[measured];
+        var statements = new double[measured];
+        var auditInserts = new double[measured];
         var row = Stopwatch.StartNew();
         for (var i = 0; i < addresses.Count; i++)
         {
@@ -823,7 +871,7 @@ internal static partial class RenderBenchmark
                     $"{name}: stopped after {i:N0} of {addresses.Count:N0} requests, which took over {RowLimit.TotalSeconds:0} seconds; at {BudgetMilliseconds} ms each, all of them take {addresses.Count * BudgetMilliseconds / 1000:0} seconds.");
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, addresses[i]);
+            using var request = new HttpRequestMessage(post ? HttpMethod.Post : HttpMethod.Get, addresses[i]);
             if (typing)
             {
                 request.Headers.Add("HX-Request", "true");
@@ -839,16 +887,18 @@ internal static partial class RenderBenchmark
                 throw new InvalidOperationException($"{name}: {addresses[i]} answered {(int)response.StatusCode} at {response.RequestMessage?.RequestUri?.AbsolutePath}.");
             }
 
-            if (i >= WarmUp)
+            if (i >= warmUp)
             {
-                total[i - WarmUp] = elapsed.TotalMilliseconds;
-                audit[i - WarmUp] = times.AuditMilliseconds;
-                commit[i - WarmUp] = times.CommitMilliseconds;
+                total[i - warmUp] = elapsed.TotalMilliseconds;
+                audit[i - warmUp] = times.AuditMilliseconds;
+                commit[i - warmUp] = times.CommitMilliseconds;
+                statements[i - warmUp] = times.Statements;
+                auditInserts[i - warmUp] = times.AuditInserts;
             }
         }
 
         Console.WriteLine($"  {name}: done");
-        return new Result(name, total, audit, commit);
+        return new Result(name, total, audit, commit) { Statements = statements, AuditInserts = auditInserts, ReportOnly = reportOnly };
     }
 
     // Download my record (step 13b), as the session's record: its page (when asked), the FHIR file and the printable page.
@@ -868,13 +918,21 @@ internal static partial class RenderBenchmark
     // One kind of request's times: the whole request, and within it the audit events' insert and the commit.
     internal sealed record Result(string Name, double[] Total, double[] Audit, double[] Commit)
     {
+        // How many statements each request sent, one round trip each, and how many of them inserted audit events.
+        public double[] Statements { get; init; } = [];
+
+        public double[] AuditInserts { get; init; } = [];
+
+        // A row reported in the table and never gated (Gate): measured to see where the time goes, not held to the budget.
+        public bool ReportOnly { get; init; }
+
         // Each request less its own commit, the audit events' insert still in it: what Gate checks.
         public double[] ExcludingCommit => [.. Total.Select((total, i) => total - Commit[i])];
 
         // The rest of each request: authentication, the handler's queries, and rendering.
         public double[] Rest => [.. Total.Select((total, i) => total - Audit[i] - Commit[i])];
 
-        public bool OverBudget => Percentile(ExcludingCommit, 0.99) >= BudgetMilliseconds;
+        public bool OverBudget => !ReportOnly && Percentile(ExcludingCommit, 0.99) >= BudgetMilliseconds;
 
         // The whole request's p99, the commit included, not under the budget: a warning (Warn), never a failure.
         public bool FullTimeOverBudget => Percentile(Total, 0.99) >= BudgetMilliseconds;
@@ -961,11 +1019,46 @@ internal static partial class RenderBenchmark
 
     // How long the page spent inserting audit events and committing its transaction, from EF Core's own timing of each
     // command and commit. The requests run one at a time, so what was timed since the last Reset is the current one's.
-    internal sealed class DatabaseTimes : IDbCommandInterceptor, IDbTransactionInterceptor
+    internal sealed class DatabaseTimes : IDbCommandInterceptor, IDbTransactionInterceptor, IDisposable
     {
         long auditTicks;
 
         long commitTicks;
+
+        int statements;
+
+        int auditInserts;
+
+        // Every statement sent, raw ones too (AuditEventBatch), which EF Core's interceptors never see: Npgsql's own
+        // activity for each command or batch, one round trip each, with its SQL.
+        readonly ActivityListener listener;
+
+        public DatabaseTimes()
+        {
+            listener = new()
+            {
+                ShouldListenTo = source => source.Name == "Npgsql",
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+                ActivityStopped = activity =>
+                {
+                    if (activity.GetTagItem("db.query.text") is string text)
+                    {
+                        Interlocked.Increment(ref statements);
+                        if (text.Contains("INSERT INTO ehr.audit_events", StringComparison.Ordinal))
+                        {
+                            Interlocked.Increment(ref auditInserts);
+                        }
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(listener);
+        }
+
+        public int Statements => Volatile.Read(ref statements);
+
+        public int AuditInserts => Volatile.Read(ref auditInserts);
+
+        public void Dispose() => listener.Dispose();
 
         public double AuditMilliseconds => TimeSpan.FromTicks(Interlocked.Read(ref auditTicks)).TotalMilliseconds;
 
@@ -975,6 +1068,8 @@ internal static partial class RenderBenchmark
         {
             Interlocked.Exchange(ref auditTicks, 0);
             Interlocked.Exchange(ref commitTicks, 0);
+            Interlocked.Exchange(ref statements, 0);
+            Interlocked.Exchange(ref auditInserts, 0);
         }
 
         // Off-site, the audit queue's append (TimedAuditQueue).
@@ -1097,6 +1192,8 @@ internal static partial class RenderBenchmark
         Console.WriteLine($"--assert gates on the p99 excluding the commit, which must be under {BudgetMilliseconds} ms. The same target for the whole request,");
         Console.WriteLine("the commit included, is checked on the clinic server, not on CI runners, whose shared disks make commit times unsteady.");
         Console.WriteLine("A row over it gets a warning, in the row and after the table, which never fails the run.");
+        Console.WriteLine("Statements: the statements a request sent, each a round trip, the usual count of the row's requests; audit inserts:");
+        Console.WriteLine("those of them that inserted audit events. Rows marked report only are measured and never gated.");
         if (results.Any(result => result.Name.StartsWith("Off-site", StringComparison.Ordinal)))
         {
             Console.WriteLine("Off-site: the cloud app reading as ehr_read, its link to the on-prem app down. It records reads in its audit queue, not");
@@ -1105,7 +1202,7 @@ internal static partial class RenderBenchmark
 
         Console.WriteLine();
         Console.WriteLine($"{"",-58}{"p50",7}{"p95",7}{"p99",7}{"max",7}  excl. commit{"p50",6}{"p99",7}  audit{"p50",6}{"p99",7}"
-            + $"  commit{"p50",6}{"p99",7}{"max",7}  rest{"p50",6}{"p99",7}");
+            + $"  commit{"p50",6}{"p99",7}{"max",7}  rest{"p50",6}{"p99",7}  statements  audit inserts");
         foreach (var result in results)
         {
             Console.WriteLine($"{result.Name,-58}{Percentile(result.Total, 0.5),7:F1}{Percentile(result.Total, 0.95),7:F1}{Percentile(result.Total, 0.99),7:F1}{result.Total.Max(),7:F1}"
@@ -1113,9 +1210,14 @@ internal static partial class RenderBenchmark
                 + $"       {Percentile(result.Audit, 0.5),6:F1}{Percentile(result.Audit, 0.99),7:F1}"
                 + $"        {Percentile(result.Commit, 0.5),6:F1}{Percentile(result.Commit, 0.99),7:F1}{result.Commit.Max(),7:F1}"
                 + $"      {Percentile(result.Rest, 0.5),6:F1}{Percentile(result.Rest, 0.99),7:F1}"
+                + $"{Median(result.Statements),12}{Median(result.AuditInserts),15}"
+                + (result.ReportOnly ? "  report only" : "")
                 + Markers(result));
         }
     }
+
+    // The usual count of a row's requests, or a dash for a row that didn't count them.
+    static string Median(double[] counts) => counts.Length == 0 ? "-" : Percentile(counts, 0.5).ToString("0", CultureInfo.InvariantCulture);
 
     static double Percentile(double[] values, double quantile)
     {

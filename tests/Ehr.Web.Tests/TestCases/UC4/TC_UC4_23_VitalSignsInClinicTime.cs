@@ -80,7 +80,7 @@ public class TC_UC4_23_VitalSignsInClinicTime(WebApps apps) : IClassFixture<WebA
         Assert.Contains("The clocks go forward that day, so that time doesn&#x27;t exist. Enter another time.", await skipped.Content.ReadAsStringAsync(Cancel));
 
         // The desktop's offline copy says which zone its times are shown in.
-        using var offline = await DesktopSignInTests.PostAsync(chicago, "/api/desktop/offline-panel", await apps.DesktopSignInAsync(chicago, clinician));
+        using var offline = await DesktopHttp.PostAsync(chicago, "/api/desktop/offline-panel", await apps.DesktopSignInAsync(chicago, clinician));
         Assert.Contains("\"clinicTimeZone\":\"America/Chicago\"", await offline.Content.ReadAsStringAsync(Cancel));
 
         // A clinic in UTC: the same reading, at the same moment, on its own clock.

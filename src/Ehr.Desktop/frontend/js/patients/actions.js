@@ -1,37 +1,35 @@
-// The chart's actions: what the other screens about one patient open from a chart in the Patients view (vital signs,
-// orders, notes and the rest, each in a folder of its own beside this one's). A module registers an action once, when
-// it loads (main.js imports it); the chart draws a button for each, and pressing one opens that module's screen in
-// place of the chart, under the patient's banner, which stays, so who the screen is about is always in sight. Imports
-// only dom.js: the chart gives itself as the host (chart.js), so neither imports the other's screens.
+// The chart's actions: the screens other modules open from a chart (vital signs, orders, notes, …). A module registers
+// its action once, as it loads; the chart draws a link for each, and following one opens that screen in place of the
+// chart, under the patient's banner, so who it is about stays in sight. The screen draws its own page head; the
+// chart's is hidden meanwhile. The chart gives itself as the host (chart.js), so neither imports the other.
 //
-//   registerChartAction({ id, label, open, panel })
+//   registerChartAction({ id, label, open, panel, needsPanel })
 //     id      a name of its own, for openChartAction
-//     label   the button's words, the web chart's for the same thing
-//     open    (patient, screen, params) => …, called when the button is pressed: `patient` is { id, name, mrn, onPanel },
+//     label   the link's words, the web chart's for the same thing
+//     open    (patient, screen, params) => …, called when the link is followed: `patient` is { id, name, mrn, onPanel },
 //             onPanel false for a chart open only under emergency access;
 //             `params` is what openChartAction passed, or undefined
-//     panel   optional: the chart panel the button belongs to (allergies, medications, diagnoses, vitals, notes or
-//             visits); without one it goes in the row under the banner
+//     panel   optional: the chart panel the link belongs to (allergies, …, visits), else the chart's page head; a
+//             panel the chart doesn't draw (such as "requests") means no link: it opens only with openChartAction
+//     needsPanel optional: true for an action that acts only on a patient on the clinician's panel, left out under
+//             break-the-glass access, as the web chart does
 //
 //   screen, the place the action draws in:
-//     element          an empty <div>, shown in place of the chart. Draw there, with a heading (an <h2 tabindex="-1">)
-//                      to take the focus. It is emptied when the screen closes, the chart closes, another chart opens,
-//                      the view is left or the person signs out, so nothing about a patient stays in the page.
-//     backLink(words)  the way back to the chart for the screen's head (docs/brand: sc-back), "Back to chart" unless
-//                      other words are given
-//     close(options)   back to the chart, the focus on the patient's name; with { refresh: true } the chart is asked of
-//                      the server again, as after a write that changed what it shows
-//     isOpen()         false once this screen has closed or been replaced: an answer that arrives then is dropped,
-//                      never drawn
+//     element          an empty <div> in place of the chart, with an <h2 tabindex="-1"> to take the focus. Emptied
+//                      whenever the screen, the chart or the view closes, so nothing about a patient stays in the page.
+//     backLink(words)  the way back to the chart for the screen's head, "Back to chart" by default
+//     close(options)   back to the chart, the focus on the patient's name; { refresh: true } asks the server again
+//     isOpen()         false once this screen has closed or been replaced: a late answer is dropped
 //     beforeClose(ask) `ask()` is awaited before the screen closes by the chart's Back, another view or another
 //                      action (mayCloseChartAction); a false keeps the screen. A sign-out doesn't ask
 
-import { button, byId, el } from '../dom.js';
+import { backLink, byId, link, pageHead } from '../dom.js';
 
 const actions = [];
 
-// The chart, as chart.js gives it: the patient open (or null) and asking the server for the chart again.
-let host = { patient: () => null, refresh: async () => {} };
+// The chart, as chart.js gives it: the patient open (or null), asking the server for the chart again, and what the chart
+// does as a screen opens over it (its answers to what was done on it are over).
+let host = { patient: () => null, refresh: async () => {}, opened: () => {} };
 
 // Moves on each time a screen opens or closes, so a screen knows when it is no longer the one shown.
 let shown = 0;
@@ -44,10 +42,12 @@ export function setChartHost(given) {
   host = given;
 }
 
-// The buttons of a panel's actions, or, with no panel named, of the row under the banner.
-export function actionButtons(panel) {
-  return actions.filter((action) => action.panel === panel)
-    .map((action) => button(action.label, () => open(action), 'sc-btn sc-btn--compact'));
+// The actions of a panel, or, with no panel named, those of the chart's page head, as { id, link(className) }: the link
+// that opens the action's screen, 'sc-btn sc-btn--compact' in a panel's head, plain elsewhere. `emergency`: the chart is
+// open only under break-the-glass access, and the actions that need the patient on the panel are left out.
+export function chartActions(panel, { emergency = false } = {}) {
+  return actions.filter((action) => action.panel === panel && !(emergency && action.needsPanel))
+    .map((action) => ({ id: action.id, link: (className = '') => link(action.label, () => open(action), className) }));
 }
 
 // Opens the action named over the chart open now, with `params` for it: how one screen leads to another's, such as an
@@ -77,18 +77,17 @@ async function open(action, params) {
   beforeClose = null;
   const element = byId('patient-feature');
   element.replaceChildren();
+  // The chart's answer to what was done on it last is over once another screen opens.
+  byId('patient-answer').replaceChildren();
+  host.opened?.();
   byId('patient-main').hidden = true;
+  byId('patient-head').hidden = true;
   element.hidden = false;
   const screen = {
     element,
     isOpen: () => mine === shown,
     backLink(words = 'Back to chart') {
-      const link = el('a', { className: 'sc-back', href: '#', textContent: words });
-      link.addEventListener('click', (event) => {
-        event.preventDefault();
-        screen.close();
-      });
-      return el('div', { className: 'sc-pagehead' }, el('p', {}, link));
+      return pageHead(backLink(words, () => screen.close()));
     },
     // `ask` is awaited before this screen closes, by the ways out above; false keeps it.
     beforeClose(ask) {
@@ -113,4 +112,5 @@ export function closeChartAction() {
   element.replaceChildren();
   element.hidden = true;
   byId('patient-main').hidden = false;
+  byId('patient-head').hidden = false;
 }

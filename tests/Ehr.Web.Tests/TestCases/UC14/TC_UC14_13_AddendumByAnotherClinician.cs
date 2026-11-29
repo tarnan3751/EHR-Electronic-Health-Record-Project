@@ -60,7 +60,7 @@ public class TC_UC14_13_AddendumByAnotherClinician(WebApps apps) : IClassFixture
             "SELECT recipient_id || ' ' || (done_at IS NOT NULL) FROM ehr.inbox_items WHERE patient_id = @patient AND kind = 'addendum'", patient));
 
         var token = await apps.DesktopSignInAsync(apps.OnPrem, signer);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         var copy = await offline.Content.ReadAsStringAsync(Cancel);
         Assert.Matches("\"author\":\"Dr. Test\",\"text\":\"Synthetic addendum by the signer.\",\"notNoteAuthor\":false", copy);
         Assert.Matches("\"author\":\"Dr. Colleague\",\"text\":\"Synthetic addendum by a colleague.\",\"notNoteAuthor\":true", copy);

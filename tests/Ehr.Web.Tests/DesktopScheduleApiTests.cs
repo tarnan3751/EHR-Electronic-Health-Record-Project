@@ -1,14 +1,13 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
 using Ehr.Web.Api.Desktop;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.AppointmentTests;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 
 namespace Ehr.Web.Tests;
 
@@ -30,7 +29,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Book(Guid patient) => $"/api/desktop/patients/{patient}/appointments";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     // The day as the schedule page shows it: its heading, its neighbours, each row's clinic-clock time, patient, reason and
     // status; every patient named one recorded read with the schedule's part, the same rows the page records.
@@ -145,7 +144,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             (HttpMethod.Post, Appointment(named, id) + "/cancel", new { version = 1, cancelReason = "Synthetic: wrong path" }),
         })
         {
-            using var response = await JsonAsync(apps.OnPrem, method, path, token, body);
+            using var response = await SendAsync(apps.OnPrem, method, path, token, body);
             Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{method} {path}: {(int)response.StatusCode}");
         }
 
@@ -155,7 +154,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var theirId = await IdAsync(apps, elsewhere);
         foreach (var change in new[] { "/check-in", "/no-show", "/reschedule", "/cancel" })
         {
-            using var response = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(named, theirId) + change, token,
+            using var response = await SendAsync(apps.OnPrem, HttpMethod.Post, Appointment(named, theirId) + change, token,
                 new { version = 1, day = Day(51), time = "12:00", minutes = 20, reason = Reason, cancelReason = "Synthetic: wrong path" });
             Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"{change}: {(int)response.StatusCode}");
         }
@@ -191,7 +190,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.True(answer.CanChange);
         Assert.Null(answer.Note);
         Assert.Equal([10, 15, 20, 30, 45, 60], answer.Form.Lengths);
-        Assert.Equal(("Time, UTC", 200, 500), (answer.Form.TimeLabel, answer.Form.ReasonMaxLength, answer.Form.CancelReasonMaxLength));
+        Assert.Equal(("Time (UTC)", 200, 500), (answer.Form.TimeLabel, answer.Form.ReasonMaxLength, answer.Form.CancelReasonMaxLength));
         var desktopReads = (await ReadsAsync(clinician.Id, patient)).Skip(before.Count).ToList();
         Assert.Equal(["patients appointments"], desktopReads);
 
@@ -223,7 +222,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             (HttpMethod.Post, Book(patient), new { clinician = stranger.Id, day = Day(43), time = "11:00", minutes = 20, reason = Reason }),
         })
         {
-            using var refused = await JsonAsync(apps.OnPrem, method, path, token, body);
+            using var refused = await SendAsync(apps.OnPrem, method, path, token, body);
             await AssertRefusedAsync(refused, HttpStatusCode.Forbidden, NotYours, RefusalCodes.NotOnPanel);
         }
 
@@ -262,7 +261,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(["patients appointments"], (await ReadsAsync(access.Clinician.Id, access.Patient)).Where(r => r.EndsWith(" appointments", StringComparison.Ordinal)));
 
         var events = await apps.AuditEventsAsync(AuditActions.Read, actorId: access.Clinician.Id) + await apps.AuditEventsAsync(AuditActions.Insert, actorId: access.Clinician.Id);
-        using (var change = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(access.Patient, id) + "/no-show", token, new { version = answer.Appointment.Version }))
+        using (var change = await SendAsync(apps.OnPrem, HttpMethod.Post, Appointment(access.Patient, id) + "/no-show", token, new { version = answer.Appointment.Version }))
         {
             await AssertRefusedAsync(change, HttpStatusCode.Forbidden, "To change this appointment, add this patient to My patients.", ScheduleRefusalCodes.PanelOnly);
         }
@@ -272,7 +271,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             await AssertRefusedAsync(form, HttpStatusCode.Forbidden, "To book an appointment, add this patient to My patients.", ScheduleRefusalCodes.PanelOnly);
         }
 
-        using (var book = await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(access.Patient), token,
+        using (var book = await SendAsync(apps.OnPrem, HttpMethod.Post, Book(access.Patient), token,
             new { clinician = access.Clinician.Id, day = Day(44), time = "11:00", minutes = 20, reason = Reason }))
         {
             await AssertRefusedAsync(book, HttpStatusCode.Forbidden, "To book an appointment, add this patient to My patients.", ScheduleRefusalCodes.PanelOnly);
@@ -306,7 +305,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var since = DateTimeOffset.UtcNow;
         var shown = await ReadAsync<AppointmentAnswer>(apps.OnPrem, Appointment(viaDesktop, desktopId), token);
 
-        var saved = await AnswerAsync<AppointmentSaved>(await JsonAsync(
+        var saved = await AnswerAsync<AppointmentSaved>(await SendAsync(
             apps.OnPrem, HttpMethod.Post, Appointment(viaDesktop, desktopId) + "/check-in", token, new { version = shown.Appointment.Version }));
 
         Assert.Equal("Checked in.", saved.Message);
@@ -340,23 +339,25 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var version = (await ReadAsync<AppointmentAnswer>(apps.OnPrem, Appointment(patient, id), token)).Appointment.Version;
         var path = Appointment(patient, id) + "/reschedule";
 
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = "next week", time = "09:00", minutes = 20, reason = Reason }),
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = "next week", time = "09:00", minutes = 20, reason = Reason }),
             HttpStatusCode.BadRequest, ("day", "Day must be a date in the form year-month-day."));
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "9am", minutes = 3, reason = " " }),
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "9am", minutes = 3, reason = " " }),
             HttpStatusCode.BadRequest, ("time", "Time must be hours and minutes on the 24-hour clock."), ("minutes", "Length is required."), ("reason", "Reason is required."));
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = "2020-01-01", time = "09:00", minutes = 20, reason = Reason }),
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = " ", minutes = 20, reason = Reason }),
+            HttpStatusCode.BadRequest, ("time", "Time is required."));
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = "2020-01-01", time = "09:00", minutes = 20, reason = Reason }),
             HttpStatusCode.BadRequest, ("day", "Day and time must be in the future."));
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "11:10", minutes = 20, reason = Reason }),
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "11:10", minutes = 20, reason = Reason }),
             HttpStatusCode.Conflict, ("time", "This clinician is already booked at that time."));
         Assert.Equal([$"{Day(46)} 09:00"], await RowsAsync(apps, patient, "to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')"));
 
-        var moved = await AnswerAsync<AppointmentSaved>(await JsonAsync(
+        var moved = await AnswerAsync<AppointmentSaved>(await SendAsync(
             apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "13:00", minutes = 30, reason = "Synthetic: moved" }));
         Assert.Equal("Appointment rescheduled.", moved.Message);
         Assert.Equal(("13:00", 30, "Synthetic: moved"), (moved.Appointment!.Appointment.Time, moved.Appointment!.Appointment.Minutes, moved.Appointment!.Appointment.Reason));
 
         // The version shown before the move: someone else's change came first.
-        using var stale = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, id) + "/no-show", token, new { version });
+        using var stale = await SendAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, id) + "/no-show", token, new { version });
         await AssertRefusedAsync(stale, HttpStatusCode.Conflict, "This appointment changed while the page was open.", ScheduleRefusalCodes.Changed);
         Assert.Equal(["booked"], await RowsAsync(apps, patient));
     }
@@ -372,13 +373,13 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var version = (await ReadAsync<AppointmentAnswer>(apps.OnPrem, Appointment(patient, id), token)).Appointment.Version;
         var path = Appointment(patient, id) + "/cancel";
 
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, cancelReason = "   " }),
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, cancelReason = "   " }),
             HttpStatusCode.BadRequest, ("cancelReason", "Reason for cancelling is required."));
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, cancelReason = new string('a', 501) }),
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, cancelReason = new string('a', 501) }),
             HttpStatusCode.BadRequest, ("cancelReason", "Reason for cancelling must be 500 characters or fewer."));
         Assert.Equal(["booked"], await RowsAsync(apps, patient));
 
-        var cancelled = await AnswerAsync<AppointmentSaved>(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, cancelReason = "  Synthetic: unwell  " }));
+        var cancelled = await AnswerAsync<AppointmentSaved>(await SendAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, cancelReason = "  Synthetic: unwell  " }));
         Assert.Equal(("Appointment cancelled.", "Cancelled", "Synthetic: unwell"),
             (cancelled.Message, cancelled.Appointment!.Appointment.StatusName, cancelled.Appointment!.Appointment.CancelReason));
         Assert.Equal(["cancelled Synthetic: unwell"], await RowsAsync(apps, patient, "status || ' ' || cancel_reason"));
@@ -393,7 +394,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var viaDesktop = await apps.InsertPatientAsync("Synthetic", "Deskbooking");
         await apps.AssignAsync(clinician, viaDesktop);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(viaDesktop), token,
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, Book(viaDesktop), token,
                 new { clinician = Guid.NewGuid(), day = Day(48), time = "09:00", minutes = 20, reason = new string('a', 201) }),
             HttpStatusCode.BadRequest, ("clinician", "Clinician is required."), ("reason", "Reason must be 200 characters or fewer."));
         Assert.Empty(await RowsAsync(apps, viaDesktop));
@@ -403,10 +404,10 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal((clinician.Id, DateTime.UtcNow.Date.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), 20),
             (form.Clinician, form.Day, form.Minutes));
         Assert.Contains(form.Clinicians, c => c.Id == clinician.Id && c.Name == "Dr. Desk Books");
-        Assert.Equal(("Deskbooking", "Time, UTC"), (form.Patient.FamilyName, form.Form.TimeLabel));
+        Assert.Equal(("Deskbooking", "Time (UTC)"), (form.Patient.FamilyName, form.Form.TimeLabel));
 
 
-        var booked = await AnswerAsync<AppointmentBooked>(await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(viaDesktop), token,
+        var booked = await AnswerAsync<AppointmentBooked>(await SendAsync(apps.OnPrem, HttpMethod.Post, Book(viaDesktop), token,
             new { clinician = clinician.Id, day = Day(48), time = "09:00", minutes = 20, reason = Reason }));
         Assert.Equal("Appointment booked.", booked.Message);
         Assert.Equal([$"booked {clinician.Id} 20 {Reason}"], await RowsAsync(apps, viaDesktop, "status || ' ' || booked_by_id || ' ' || minutes || ' ' || reason"));
@@ -421,28 +422,10 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             await EventsSinceAsync(clinician.Id, viaDesktop, since));
         Assert.Equal(["insert appointments", "read patients appointments", "read patients appointments"], await EventsSinceAsync(clinician.Id, viaDesktop, since));
 
-        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(viaDesktop), token,
+        await AssertFieldsAsync(await SendAsync(apps.OnPrem, HttpMethod.Post, Book(viaDesktop), token,
                 new { clinician = clinician.Id, day = Day(48), time = "10:10", minutes = 20, reason = Reason }),
             HttpStatusCode.Conflict, ("time", "This clinician is already booked at that time."));
         Assert.Single(await RowsAsync(apps, viaDesktop));
-    }
-
-    // An administrator's token gets the data group's 403 before anything here runs.
-    [Fact]
-    public async Task An_administrators_token_is_refused()
-    {
-        var admin = await apps.CreateStaffAsync("Desk Schedule Admin", StaffRoles.Admin);
-        var token = await apps.DesktopSignInAsync(apps.OnPrem, admin);
-        var patient = await apps.InsertPatientAsync("Synthetic", "Deskadmin");
-
-        foreach (var path in new[] { Schedule(), NewForm(patient), Appointment(patient, Guid.NewGuid()) })
-        {
-            using var refused = await SendAsync(apps.OnPrem, HttpMethod.Get, path, token);
-            Assert.True(refused.StatusCode == HttpStatusCode.Forbidden, $"{path}: {(int)refused.StatusCode}");
-        }
-
-        using var anonymous = await CreateClient(apps.OnPrem).GetAsync(Schedule(), Cancel);
-        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
     }
 
     // Off-site the cloud app answers the reads from its copy, naming it, and forwards the writes to the clinic's server;
@@ -464,7 +447,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(id, Assert.Single(day.Appointments).Id);
         Assert.True(shown.CanChange && shown.CanNoShow);
 
-        using (var cutOff = await JsonAsync(apps.CloudCutOff, HttpMethod.Post, Appointment(patient, id) + "/no-show", token, new { version = shown.Appointment.Version }))
+        using (var cutOff = await SendAsync(apps.CloudCutOff, HttpMethod.Post, Appointment(patient, id) + "/no-show", token, new { version = shown.Appointment.Version }))
         {
             Assert.Equal(HttpStatusCode.ServiceUnavailable, cutOff.StatusCode);
             Assert.Equal("Not saved. The clinic's server can't be reached.",
@@ -476,7 +459,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.False(cutOffShown.CanCheckIn || cutOffShown.CanNoShow);
         Assert.Equal(["booked"], await RowsAsync(apps, patient));
 
-        var saved = await AnswerAsync<AppointmentSaved>(await JsonAsync(
+        var saved = await AnswerAsync<AppointmentSaved>(await SendAsync(
             apps.Cloud, HttpMethod.Post, Appointment(patient, id) + "/no-show", token, new { version = shown.Appointment.Version }));
         Assert.Equal("Marked as a no-show.", saved.Message);
         Assert.Contains($"POST {Appointment(patient, id)}/no-show", apps.Forwarded.Skip(forwarded));
@@ -498,8 +481,8 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
 
         var form = await ReadAsync<BookingForm>(chicago, NewForm(patient), token);
         Assert.Equal(clock.Today.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), form.Day);
-        Assert.Equal("Time, clinic time", form.Form.TimeLabel);
-        await AnswerAsync<AppointmentBooked>(await JsonAsync(chicago, HttpMethod.Post, Book(patient), token,
+        Assert.Equal("Time (clinic time)", form.Form.TimeLabel);
+        await AnswerAsync<AppointmentBooked>(await SendAsync(chicago, HttpMethod.Post, Book(patient), token,
             new { clinician = clinician.Id, day = Day(52), time = "23:30", minutes = 20, reason = Reason }));
 
         var listed = await ReadAsync<ScheduleAnswer>(chicago, Schedule($"day={Day(52)}"), token);
@@ -517,7 +500,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         // The second Sunday of March next year: 02:30 doesn't happen in Chicago.
         var march = new DateOnly(DateTime.UtcNow.Year + 1, 3, 1);
         var springForward = march.AddDays(((7 - (int)march.DayOfWeek) % 7) + 7);
-        await AssertFieldsAsync(await JsonAsync(chicago, HttpMethod.Post, Book(patient), token,
+        await AssertFieldsAsync(await SendAsync(chicago, HttpMethod.Post, Book(patient), token,
                 new { clinician = clinician.Id, day = springForward.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), time = "02:30", minutes = 20, reason = Reason }),
             HttpStatusCode.BadRequest, ("time", "The clocks go forward that day, so that time doesn't exist. Enter another time."));
         Assert.Single(await RowsAsync(apps, patient));
@@ -543,9 +526,9 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var version = (await ReadAsync<AppointmentAnswer>(chicago, Appointment(patient, id), token)).Appointment.Version;
         foreach (var (day, problem) in new[] { ("9999-12-31", "Day must be within the next two years."), ("0001-01-01", "Day and time must be in the future.") })
         {
-            await AssertFieldsAsync(await JsonAsync(chicago, HttpMethod.Post, Book(patient), token,
+            await AssertFieldsAsync(await SendAsync(chicago, HttpMethod.Post, Book(patient), token,
                 new { clinician = clinician.Id, day, time = "23:00", minutes = 20, reason = Reason }), HttpStatusCode.BadRequest, ("day", problem));
-            await AssertFieldsAsync(await JsonAsync(chicago, HttpMethod.Post, Appointment(patient, id) + "/reschedule", token,
+            await AssertFieldsAsync(await SendAsync(chicago, HttpMethod.Post, Appointment(patient, id) + "/reschedule", token,
                 new { version, day, time = "23:00", minutes = 20, reason = Reason }), HttpStatusCode.BadRequest, ("day", problem));
         }
 
@@ -571,7 +554,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             var (clinician, patient, _) = await ClinicianAsync(apps, name);
             var bookingToken = await apps.DesktopSignInAsync(chicago, clinician);
-            await AnswerAsync<AppointmentBooked>(await JsonAsync(chicago, HttpMethod.Post, Book(patient), bookingToken,
+            await AnswerAsync<AppointmentBooked>(await SendAsync(chicago, HttpMethod.Post, Book(patient), bookingToken,
                 new { clinician = clinician.Id, day = Day(56), time = "00:10", minutes = 20, reason = Reason }));
             booked.Add((clinician, patient, await IdAsync(apps, patient)));
         }
@@ -587,7 +570,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
 
         async Task RefusedAsync(string change, string reason, int version)
         {
-            await AssertRefusedAsync(await JsonAsync(chicago, HttpMethod.Post, Appointment(patientOne, id) + change, token, new { version }),
+            await AssertRefusedAsync(await SendAsync(chicago, HttpMethod.Post, Appointment(patientOne, id) + change, token, new { version }),
                 HttpStatusCode.Conflict, $"Not saved. {reason}", ScheduleRefusalCodes.NotNow);
             Assert.Equal(["booked"], await RowsAsync(apps, patientOne));
         }
@@ -622,7 +605,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         // Days later, the no-show is saved, and the appointment as it now is offers neither.
         shown = await AtAsync(start.AddDays(3), booked[0]);
         Assert.Equal((false, true), (shown.CanCheckIn, shown.CanNoShow));
-        var saved = await AnswerAsync<AppointmentSaved>(await JsonAsync(
+        var saved = await AnswerAsync<AppointmentSaved>(await SendAsync(
             chicago, HttpMethod.Post, Appointment(patientOne, id) + "/no-show", token, new { version = shown.Appointment.Version }));
         Assert.Equal("Marked as a no-show.", saved.Message);
         Assert.False(saved.Appointment!.CanCheckIn || saved.Appointment.CanNoShow);
@@ -633,11 +616,10 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             shown = await AtAsync(moment, whose);
             Assert.True(shown.CanCheckIn);
-            Assert.Equal("Checked in.", (await AnswerAsync<AppointmentSaved>(await JsonAsync(
+            Assert.Equal("Checked in.", (await AnswerAsync<AppointmentSaved>(await SendAsync(
                 chicago, HttpMethod.Post, Appointment(whose.Patient, whose.Id) + "/check-in", token, new { version = shown.Appointment.Version }))).Message);
             Assert.Equal(["fulfilled"], await RowsAsync(apps, whose.Patient));
         }
-
     }
 
     // An appointment no longer booked takes no change, even with its current version: a 409, nothing saved, no second
@@ -659,7 +641,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         for (var i = 0; i < ends.Length; i++)
         {
-            await AnswerAsync<AppointmentSaved>(await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, ids[i]) + ends[i].Item1, token,
+            await AnswerAsync<AppointmentSaved>(await SendAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, ids[i]) + ends[i].Item1, token,
                 new { version = 1, cancelReason = "Synthetic: ended" }));
         }
 
@@ -669,7 +651,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             var version = (await ReadAsync<AppointmentAnswer>(apps.OnPrem, Appointment(patient, id), token)).Appointment.Version;
             foreach (var change in new[] { "/check-in", "/no-show", "/reschedule", "/cancel" })
             {
-                using var refused = await JsonAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, id) + change, token,
+                using var refused = await SendAsync(apps.OnPrem, HttpMethod.Post, Appointment(patient, id) + change, token,
                     new { version, day = Day(55), time = "15:00", minutes = 20, reason = Reason, cancelReason = "Synthetic: again" });
                 await AssertRefusedAsync(refused, HttpStatusCode.Conflict, "This appointment changed while the page was open.", ScheduleRefusalCodes.Changed);
             }
@@ -688,7 +670,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         var colleague = await apps.CreateStaffAsync("Dr. Desk Bookee", StaffRoles.Clinician);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
 
-        await AnswerAsync<AppointmentBooked>(await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(patient), token,
+        await AnswerAsync<AppointmentBooked>(await SendAsync(apps.OnPrem, HttpMethod.Post, Book(patient), token,
             new { clinician = colleague.Id, day = Day(56), time = "09:00", minutes = 15, reason = Reason }));
 
         Assert.Equal([$"{colleague.Id} {clinician.Id} 15"], await RowsAsync(apps, patient, "clinician_id || ' ' || booked_by_id || ' ' || minutes"));
@@ -724,26 +706,17 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
     }
 
     // "action table part" for each event by the account about the patient since a moment, sorted.
-    async Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        "SELECT action || ' ' || coalesce(table_name, '-') || coalesce(' ' || part, '') FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND occurred_at >= @since ORDER BY 1",
-        ("a", actor), ("p", patient), ("since", since));
+    Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("action || ' ' || coalesce(table_name, '-') || coalesce(' ' || part, '')", patient, actor, since);
 
     // "table part" for each read of the patient by the account, oldest first.
-    async Task<List<string>> ReadsAsync(Guid actor, Guid patient) => await apps.QueryAsync(
-        "SELECT table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) ORDER BY occurred_at, id",
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads));
+    Task<List<string>> ReadsAsync(Guid actor, Guid patient) =>
+        apps.AuditAsync("table_name || ' ' || coalesce(part, 'none')", patient, actor, kind: Audited.Reads, order: "occurred_at, id");
 
     // The patients the account read with the schedule's part, oldest first.
     async Task<List<string>> ScheduleReadsAsync(Guid actor) => await apps.QueryAsync(
         "SELECT patient_id::text FROM ehr.audit_events WHERE actor_id = @a AND action = ANY(@reads) AND part = @part ORDER BY occurred_at, id",
         ("a", actor), ("reads", AuditActions.Reads), ("part", AuditParts.Schedule));
-
-    static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string problem, string code)
-    {
-        Assert.True(response.StatusCode == status, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-        var refusal = (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!;
-        Assert.Equal((problem, code), (refusal.Problem, refusal.Code));
-    }
 
     static async Task AssertFieldsAsync(HttpResponseMessage response, HttpStatusCode status, params (string Field, string Problem)[] expected)
     {
@@ -754,30 +727,6 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal(
                 expected.Select(e => (e.Field, e.Problem)).OrderBy(e => e.Field),
                 errors.EnumerateObject().Select(p => (p.Name, Assert.Single(p.Value.EnumerateArray()).GetString()!)).OrderBy(e => e.Name));
-        }
-    }
-
-    static Task<T> ReadAsync<T>(WebApplicationFactory<Program> app, string path, string token) => DesktopPatientsApiTests.ReadAsync<T>(app, path, token);
-
-    static Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token) =>
-        DesktopPatientsApiTests.SendAsync(app, method, path, token);
-
-    static async Task<HttpResponseMessage> JsonAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
         }
     }
 }

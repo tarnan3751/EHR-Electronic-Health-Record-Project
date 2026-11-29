@@ -8,14 +8,14 @@
 //! Signing in and out are here too. The session a sign-in returns is kept in the credential store (key.rs), so it
 //! outlasts the app. Every sync request carries its token: signed out, a round sends nothing, and a server that
 //! refuses the token (401) ends the session here too, unless it says the sign-in's 12 hours are over ("Ehr-Sign-In:
-//! ended", the expansion plan's step 19a): then the session and its offline copy are kept, and nothing more is sent
+//! ended"): then the session and its offline copy are kept, and nothing more is sent
 //! until a full sign-in. An ended session opens nothing, but its token is kept, not forgotten, until the person signs
-//! out here or signs in again (step 20's final review): a round then only presents it, every 5 minutes (main.rs), and
+//! out here or signs in again: a round then only presents it, every 5 minutes (main.rs), and
 //! applies nothing, so that an administrator who revokes it afterwards, after disabling the account, say, still
 //! reaches this computer. Either way main.rs hears of it (take_ending) and locks the window. A 401 that says an
-//! administrator revoked the sign-in ("Ehr-Sign-In: revoked", step 20) keeps the session too, and main.rs deletes
+//! administrator revoked the sign-in ("Ehr-Sign-In: revoked") keeps the session too, and main.rs deletes
 //! everything the app keeps here, the session last (wipe.rs): nothing else ever leads there. Every request says the
-//! app's version (Ehr-Desktop-Version); a server that refuses it as too old (426, step 20's minimum version) is a
+//! app's version (Ehr-Desktop-Version); a server that refuses it as too old (426) is a
 //! problem like any other here, said in its words, and main.rs checks for the update at once. So is the lock's check of
 //! the password at the server (unlock), and the lock's full sign-in (sign_in_answer), which say when no server could
 //! answer, so the lock can check the password on this computer instead.
@@ -40,7 +40,7 @@ pub mod request;
 /// The servers this build was made for, in the order they're tried, separated by commas: EHR_BUILD_SERVERS as it was
 /// when the app was compiled, or without it the local server stack's, the on-prem app on the clinic network, then the
 /// cloud app over the internet. A release build uses these and nothing else, so it can't be started pointing at someone
-/// else's server (the expansion plan's step 20); a development build takes EHR_SYNC_SERVERS in their place. HTTPS only
+/// else's server; a development build takes EHR_SYNC_SERVERS in their place. HTTPS only
 /// in a release build. A sign-in is tied to the servers it was made with (main.rs): started with others, the app
 /// forgets it before anything is sent.
 const BUILT_IN_SERVERS: &str = match option_env!("EHR_BUILD_SERVERS") {
@@ -66,7 +66,7 @@ const PROBE: &str = "/api/sync/quick-texts?since=18446744073709551615";
 /// Said of an ended session: the window's lock asks for a full sign-in (main.rs).
 const ENDED: &str = "Signed out. Sign in again.";
 /// Said of the offline charts to an account that isn't a clinician's; the page doesn't offer them (frontend/js/views.js).
-const NOT_A_CLINICIAN: &str = "Offline charts are for clinicians.";
+const NOT_A_CLINICIAN: &str = crate::asking::NOT_CLINICIAN;
 
 pub struct Sync {
     http: Client,
@@ -187,7 +187,7 @@ impl Sync {
                 .map_err(|_| format!("{version} isn't a version"))?,
         );
         // Only the servers named answer: a redirect to another host is an answer from that host, which could carry the
-        // remote wipe's marker (step 20's final review), so none is followed.
+        // remote wipe's marker, so none is followed.
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .default_headers(headers)
@@ -269,6 +269,14 @@ impl Sync {
             .map(|session| session.display_name.clone())
     }
 
+    /// The clinic's time zone the sign-in named, for the window's own times; none while signed out, or from a sign-in
+    /// to an older server.
+    pub fn clinic_time_zone(&self) -> Option<String> {
+        self.session()
+            .as_ref()
+            .and_then(|session| session.clinic_time_zone.clone())
+    }
+
     /// Whether the kept session is a clinician's, who has offline charts; false while signed out.
     pub fn is_clinician(&self) -> bool {
         self.session().as_ref().is_some_and(Session::is_clinician)
@@ -279,8 +287,6 @@ impl Sync {
         self.session().as_ref().is_some_and(Session::is_admin)
     }
 
-    /// Whether the session kept now is still the one `token` is from, and not ended: an answer to a request made with
-    /// it belongs to the person signed in now.
     /// The chart held under emergency access, and the open wanted (patients.rs).
     pub(crate) fn emergency(&self) -> MutexGuard<'_, crate::patients::Emergency> {
         self.emergency
@@ -288,6 +294,8 @@ impl Sync {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the session kept now is still the one `token` is from, and not ended: an answer to a request made with
+    /// it belongs to the person signed in now.
     pub fn still_signed_in_with(&self, token: &str) -> bool {
         self.session()
             .as_ref()
@@ -384,7 +392,9 @@ impl Sync {
             device: &device,
         };
         let response = self
-            .first_answer(|server| self.http.post(format!("{server}{SIGN_IN}")).json(&sign_in))
+            .first_answer("sign in", |server| {
+                self.http.post(format!("{server}{SIGN_IN}")).json(&sign_in)
+            })
             .await
             .map_err(SignInFailure::Unreachable)?;
 
@@ -392,7 +402,10 @@ impl Sync {
         if !status.is_success() {
             let problem = match response.json::<Refusal>().await {
                 Ok(refusal) => refusal.problem,
-                Err(_) => format!("Couldn't sign in. The server answered {status}."),
+                Err(_) => {
+                    detail("sign in", &format!("the server answered {status}"));
+                    TRY_AGAIN.to_owned()
+                }
             };
             return Err(if status.is_server_error() {
                 SignInFailure::Unreachable(problem)
@@ -401,10 +414,11 @@ impl Sync {
             });
         }
         let session: Session = response.json().await.map_err(|error| {
-            SignInFailure::Refused(format!(
-                "Couldn't sign in. The server's answer wasn't understood ({}).",
-                reason(&error)
-            ))
+            detail(
+                "sign in",
+                &format!("the answer wasn't understood ({})", reason(&error)),
+            );
+            SignInFailure::Refused(TRY_AGAIN.to_owned())
         })?;
 
         let mut current = self.session();
@@ -449,7 +463,10 @@ impl Sync {
             }
             return Unlock::Refused(match response.json::<Refusal>().await {
                 Ok(refusal) => refusal.problem,
-                Err(_) => format!("Couldn't unlock. The server answered {status}."),
+                Err(_) => {
+                    detail("unlock", &format!("the server answered {status}"));
+                    TRY_AGAIN.to_owned()
+                }
             });
         }
         Unlock::Unreachable
@@ -463,7 +480,7 @@ impl Sync {
             return Ok(());
         };
         let answered = self
-            .first_answer(|server| {
+            .first_answer("sign out", |server| {
                 self.http
                     .post(format!("{server}{SIGN_OUT}"))
                     .bearer_auth(&token)
@@ -531,7 +548,7 @@ impl Sync {
             },
             None => Report {
                 server: None,
-                problem: Some(couldnt_connect(&unreachable)),
+                problem: Some(offline("sync", &unreachable)),
             },
         }
     }
@@ -737,9 +754,11 @@ impl Sync {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             {
-                return Err(Failure::Problem(
-                    "The transcription session wasn't understood.".to_owned(),
-                ));
+                detail(
+                    "start offline transcription",
+                    "the transcription session wasn't understood",
+                );
+                return Err(Failure::Problem(TRY_AGAIN.to_owned()));
             }
             recording.chunk_size = session.max_chunk_bytes.min(2 * 1024 * 1024);
             recording.session = Some(session.session_id);
@@ -903,12 +922,16 @@ impl Sync {
         }
         Report {
             server: None,
-            problem: Some(couldnt_connect(&unreachable)),
+            problem: Some(offline("sync", &unreachable)),
         }
     }
 
     /// Sends the request `to` makes for each server in turn, until one answers. Err says why none did.
-    async fn first_answer(&self, to: impl Fn(&str) -> RequestBuilder) -> Result<Response, String> {
+    async fn first_answer(
+        &self,
+        doing: &str,
+        to: impl Fn(&str) -> RequestBuilder,
+    ) -> Result<Response, String> {
         let mut unreachable = Vec::new();
         for server in &self.servers {
             match to(server).send().await {
@@ -916,7 +939,7 @@ impl Sync {
                 Err(error) => unreachable.push(format!("{server} ({})", reason(&error))),
             }
         }
-        Err(couldnt_connect(&unreachable))
+        Err(offline(doing, &unreachable))
     }
 
     fn session(&self) -> MutexGuard<'_, Option<Session>> {
@@ -942,8 +965,7 @@ impl Sync {
 
     /// What a 401 that refused `token` leads to, the one way for every request that hears one: the remote wipe's marker
     /// is told to main.rs, the session kept until everything else here is deleted (main.rs, wipe.rs); the 12-hour
-    /// marker keeps the session for a full sign-in; anything else ends it, its token kept for a revocation to reach
-    /// (step 20's final review).
+    /// marker keeps the session for a full sign-in; anything else ends it, its token kept for a revocation to reach.
     ///
     /// The 12-hour marker, like a plain 401, says nothing of a sign-in that has replaced `token` since it was sent: a
     /// request still on its way when the same person signed in again would otherwise lock the fresh sign-in. The
@@ -1022,9 +1044,26 @@ fn parse_servers(list: &str, https_only: bool) -> Result<Vec<String>, String> {
     }
 }
 
-/// Each server that couldn't be reached is listed with why: "https://ehr.example.com:8443 (Connection refused)".
-fn couldnt_connect(unreachable: &[String]) -> String {
-    format!("Couldn't connect to {}.", unreachable.join(" or "))
+/// What a request no server answered says: "Offline.". Each server that couldn't be reached, with why
+/// ("https://ehr.example.com:8443 (Connection refused)"), goes to the detail line (`detail`) instead.
+fn offline(doing: &str, unreachable: &[String]) -> String {
+    detail(
+        doing,
+        &format!("no server answered: {}", unreachable.join(" or ")),
+    );
+    OFFLINE.to_owned()
+}
+
+/// Said of a request no server answered.
+pub(crate) const OFFLINE: &str = "Offline.";
+/// Said of an answer that went wrong in a way the person can do nothing about but ask again: a status no screen
+/// expects, or a body that can't be read.
+pub(crate) const TRY_AGAIN: &str = "Try again.";
+
+/// The detail the words on screen leave out (which action, the status, the servers' addresses, the system's errors),
+/// as one line on stderr, for whoever runs the app from a terminal or reads its output.
+pub(crate) fn detail(doing: &str, detail: &str) {
+    eprintln!("SwiftChart: {doing}: {detail}");
 }
 
 /// `doing` says what the request was for, in the problem if it fails: "get changes".
@@ -1048,15 +1087,15 @@ async fn answer<T: DeserializeOwned>(
         return Err(Failure::UpdateRequired(refusal(response).await));
     }
     if !status.is_success() {
-        return Err(Failure::Problem(format!(
-            "Couldn't {doing}. The server answered {status}."
-        )));
+        detail(doing, &format!("the server answered {status}"));
+        return Err(Failure::Problem(TRY_AGAIN.to_owned()));
     }
     response.json().await.map_err(|error| {
-        Failure::Problem(format!(
-            "Couldn't {doing}. The server's answer wasn't understood ({}).",
-            reason(&error)
-        ))
+        detail(
+            doing,
+            &format!("the answer wasn't understood ({})", reason(&error)),
+        );
+        Failure::Problem(TRY_AGAIN.to_owned())
     })
 }
 
@@ -1064,7 +1103,7 @@ async fn answer<T: DeserializeOwned>(
 async fn refusal(response: Response) -> String {
     match response.json::<Refusal>().await {
         Ok(refusal) => refusal.problem,
-        Err(_) => "Update needed. The server syncs only with a newer SwiftChart.".to_owned(),
+        Err(_) => "Update needed. Install a newer SwiftChart.".to_owned(),
     }
 }
 
@@ -1132,7 +1171,8 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::test_support::{
-        FakeServer, HANG_UP, REVOKED_STATUS, Request, SIGN_IN_ENDED, nothing_there, read_request,
+        Concurrent, FakeServer, HANG_UP, REVOKED_STATUS, Request, SIGN_IN_ENDED, nothing_there,
+        read_request,
     };
 
     /// Pulls return one phrase and watermark 42; pushes apply every change.
@@ -1284,12 +1324,7 @@ pub(crate) mod tests {
         let report = client(&[&address]).round(&store).await;
 
         assert_eq!(report.server, None);
-        assert!(
-            report
-                .problem
-                .unwrap()
-                .starts_with(&format!("Couldn't connect to {address} ("))
-        );
+        assert_eq!(report.problem.as_deref(), Some("Offline."));
         assert_eq!(store::lock(&store).pending(10).unwrap().len(), 1);
     }
 
@@ -1301,12 +1336,7 @@ pub(crate) mod tests {
         let report = client(&[&server.url]).round(&store).await;
 
         assert_eq!(report.server, None);
-        assert!(
-            report
-                .problem
-                .unwrap()
-                .starts_with(&format!("Couldn't connect to {} (", server.url))
-        );
+        assert_eq!(report.problem.as_deref(), Some("Offline."));
     }
 
     /// The cloud app answers 503 to a push when it can't reach the on-prem app.
@@ -1325,10 +1355,7 @@ pub(crate) mod tests {
         let report = client(&[&server.url]).round(&store).await;
 
         assert_eq!(report.server.as_deref(), Some(server.url.as_str()));
-        assert_eq!(
-            report.problem.as_deref(),
-            Some("Couldn't send changes. The server answered 503 Service Unavailable.")
-        );
+        assert_eq!(report.problem.as_deref(), Some("Try again."));
         let local = store::lock(&store);
         assert_eq!(local.pending(10).unwrap().len(), 1);
         assert_eq!(local.watermark().unwrap(), "42", "the pull still counts");
@@ -1403,8 +1430,8 @@ pub(crate) mod tests {
         assert_eq!(store::lock(&store).pending(10).unwrap().len(), 1);
     }
 
-    /// The server answers 401 when the session has expired or ended, or the account is locked out. Since step 20's final
-    /// review the session is ended here, not forgotten: it opens nothing, and its token is kept for a later revocation to
+    /// The server answers 401 when the session has expired or ended, or the account is locked out. The session is ended
+    /// here, not forgotten: it opens nothing, and its token is kept for a later revocation to
     /// reach; the next round only presents it, and applies nothing.
     #[tokio::test]
     async fn a_refused_session_is_ended_and_its_token_kept() {
@@ -1523,7 +1550,7 @@ pub(crate) mod tests {
                     head.push_str(&line.to_ascii_lowercase());
                 }
                 seen.lock().unwrap().push(head);
-                let body = r#"{"problem":"Update needed. The clinic's server syncs only with SwiftChart 0.3.0 or later."}"#;
+                let body = r#"{"problem":"Update needed. Install SwiftChart 0.3.0 or later."}"#;
                 write!(
                     stream,
                     "HTTP/1.1 426 Upgrade Required\r\nEhr-Desktop-Minimum: 0.3.0\r\nContent-Type: application/json\r\n\
@@ -1538,8 +1565,7 @@ pub(crate) mod tests {
         let client = client_with(&[&url], &credentials);
 
         let report = client.round(&store).await;
-        let problem =
-            "Update needed. The clinic's server syncs only with SwiftChart 0.3.0 or later.";
+        let problem = "Update needed. Install SwiftChart 0.3.0 or later.";
         assert_eq!(report.problem.as_deref(), Some(problem));
         assert!(client.take_update_required());
         assert!(!client.take_update_required(), "once");
@@ -1559,7 +1585,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Step 20's final review, the defect: an account disabled, or its password or authenticator changed, before an
+    /// An account disabled, or its password or authenticator changed, before an
     /// administrator revokes it. The token is refused plainly first: the session ends here and opens nothing, and its
     /// token is kept. The administrator then revokes it, and the next round, presenting the token, hears so, and the
     /// wipe follows (main.rs). Nothing is ever forgotten in between.
@@ -1595,7 +1621,7 @@ pub(crate) mod tests {
         assert!(saved(&credentials).is_some(), "kept until the wipe ends");
     }
 
-    /// Step 20's final review: an ended session is forgotten when the person signs out here, or replaced by a new full
+    /// An ended session is forgotten when the person signs out here, or replaced by a new full
     /// sign-in; a sign-out the server answers with the remote wipe's marker is told to main.rs, which wipes, the session
     /// kept until then.
     #[tokio::test]
@@ -1650,7 +1676,7 @@ pub(crate) mod tests {
         assert_eq!(failing.requests().len(), 1);
     }
 
-    /// Step 20's final review: a redirect is an answer from another host, and is never followed, so the remote wipe's
+    /// A redirect is an answer from another host, and is never followed, so the remote wipe's
     /// marker can come only from the servers named.
     #[tokio::test]
     async fn a_redirect_to_another_host_is_never_followed() {
@@ -1699,47 +1725,20 @@ pub(crate) mod tests {
     async fn an_old_token_refused_after_a_fresh_sign_in(
         marker: &'static str,
     ) -> (Sync, Arc<mock::Store>) {
-        let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-        let (go, going) = std::sync::mpsc::channel::<()>();
-        let going = Arc::new(Mutex::new(going));
-        // A connection each, on threads of their own, so the sign-in is answered while the old request waits.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let (heard, going) = (heard.clone(), Arc::clone(&going));
-                std::thread::spawn(move || {
-                    let stream = stream.unwrap();
-                    let request = read_request(&stream);
-                    let (status, header, body) =
-                        if request.0.starts_with("POST /api/desktop/sign-in") {
-                            let mut fresh = offline_session();
-                            fresh["token"] = json!("the-fresh-token");
-                            ("200 OK", String::new(), fresh.to_string())
-                        } else {
-                            heard.send(()).unwrap();
-                            going.lock().unwrap().recv().unwrap();
-                            (
-                                "401 Unauthorized",
-                                format!("Ehr-Sign-In: {marker}\r\n"),
-                                "{}".to_owned(),
-                            )
-                        };
-                    write!(
-                        &stream,
-                        "HTTP/1.1 {status}\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\
-                         Connection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .unwrap();
-                });
-            }
-        });
+        let mut fresh = offline_session();
+        fresh["token"] = json!("the-fresh-token");
+        let status = if marker == "ended" {
+            SIGN_IN_ENDED
+        } else {
+            REVOKED_STATUS
+        };
+        let Concurrent { url, mut heard, go } =
+            FakeServer::start_concurrent(fresh, (status, "{}".to_owned()));
         let credentials = credentials(Some(offline_session()));
         let client = client_with(&[&url], &credentials);
 
         let (asked, ()) = tokio::join!(client.get::<Value>("check", "/api/check"), async {
-            hearing.recv().await.unwrap();
+            heard.recv().await.unwrap();
             client
                 .sign_in("clinician@example.com", "synthetic", "123456")
                 .await
@@ -1809,6 +1808,8 @@ pub(crate) mod tests {
                         notes: vec![],
                         clinic_time_zone: None,
                         latest_vitals: None,
+                        family_name: None,
+                        given_name: None,
                     }],
                 )
                 .unwrap();
@@ -2031,7 +2032,7 @@ pub(crate) mod tests {
         ));
     }
 
-    /// The final review of step 19a: a server named over plain HTTP is refused in a release build, which is how
+    /// A server named over plain HTTP is refused in a release build, which is how
     /// from_environment reads the list there, so nothing on this computer can stand in for a server unauthenticated.
     #[test]
     fn a_release_build_takes_https_servers_only() {
@@ -2058,7 +2059,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// The expansion plan's step 20: a release build uses the servers it was built for whatever EHR_SYNC_SERVERS says, so
+    /// A release build uses the servers it was built for whatever EHR_SYNC_SERVERS says, so
     /// nobody can start it pointing at a server of theirs; a development build takes the variable when it's set.
     #[test]
     fn a_release_build_uses_only_its_built_in_servers() {
@@ -2084,10 +2085,7 @@ pub(crate) mod tests {
 
         let report = client.round(&store).await;
 
-        assert_eq!(
-            report.problem.as_deref(),
-            Some("Couldn't get changes. The server answered 403 Forbidden.")
-        );
+        assert_eq!(report.problem.as_deref(), Some("Try again."));
         assert_eq!(client.account().as_deref(), Some("Dr. Example"));
         assert_eq!(saved(&credentials), Some(session()));
     }
@@ -2129,7 +2127,24 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(client.account().as_deref(), Some("Dr. Example"));
+        assert_eq!(client.clinic_time_zone(), None, "none from an older server");
         assert_eq!(saved(&credentials), Some(session()));
+
+        let mut zoned = session();
+        zoned["clinicTimeZone"] = json!("America/Chicago");
+        let answer = zoned.clone();
+        let newer = FakeServer::start(move |_| (200, answer.to_string()));
+        let kept = self::credentials(None);
+        let client = client_with(&[&newer.url], &kept);
+        client
+            .sign_in("clinician@example.com", "a password", "123456")
+            .await
+            .unwrap();
+        assert_eq!(
+            client.clinic_time_zone().as_deref(),
+            Some("America/Chicago")
+        );
+        assert_eq!(saved(&kept), Some(zoned));
     }
 
     /// The first server to answer decides, so a wrong code is never tried twice.
@@ -2170,11 +2185,7 @@ pub(crate) mod tests {
             .sign_in("clinician@example.com", "a password", "123456")
             .await;
 
-        assert!(
-            signed_in
-                .unwrap_err()
-                .starts_with(&format!("Couldn't connect to {address} ("))
-        );
+        assert_eq!(signed_in.unwrap_err(), "Offline.");
     }
 
     #[tokio::test]
@@ -2238,6 +2249,8 @@ pub(crate) mod tests {
                     notes: vec![],
                     clinic_time_zone: None,
                     latest_vitals: None,
+                    family_name: None,
+                    given_name: None,
                 }],
             )
             .unwrap();

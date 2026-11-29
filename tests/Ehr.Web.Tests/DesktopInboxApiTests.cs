@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
@@ -10,9 +9,9 @@ using Ehr.Domain.Inbox;
 using Ehr.Domain.Phi;
 using Ehr.Web.Api.Desktop;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.MessageTests;
 
 namespace Ehr.Web.Tests;
@@ -33,7 +32,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Reply(Guid patient, Guid thread) => $"/api/desktop/patients/{patient}/messages/{thread}/reply";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     // The inbox lists what the page lists for a clinician, names the patient as it does, and records the same reads; each
     // item says where it opens and whether "Mark done" is offered, as the page does.
@@ -50,7 +49,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Contains("Messaged, Synthetic", page);
         var pageReads = await InboxReadsAsync(clinician.Id);
 
-        var inbox = await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token);
+        var inbox = await DesktopHttp.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token);
 
         Assert.Equal(2, inbox.Items.Count);
         Assert.False(inbox.More);
@@ -106,16 +105,16 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             using var again = await PostAsync(apps.OnPrem, $"{Inbox}/{item}/done", token, null);
             Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
-            Assert.Equal("Nothing to mark. That item may already be done.", await ProblemAsync(again));
+            Assert.Equal("Nothing to mark.", await ProblemAsync(again));
         }
 
         Assert.False(await InboxTests.IsDoneAsync(apps, someoneElses));
-        var done2 = await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.OnPrem, $"{Inbox}?done=true", token);
+        var done2 = await DesktopHttp.ReadAsync<ClinicianInbox>(apps.OnPrem, $"{Inbox}?done=true", token);
         // Newest first, as the page.
         Assert.Equal([byApi, byPage], done2.Items.Select(i => i.Id));
         Assert.All(done2.Items, item => Assert.False(item.MarkDone));
         Assert.All(done2.Items, item => Assert.NotNull(item.DoneAt));
-        Assert.Empty((await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token)).Items);
+        Assert.Empty((await DesktopHttp.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token)).Items);
     }
 
     // An account with both roles: its administrator's items are the administration's, its clinician's items here, each
@@ -130,8 +129,8 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var review = await InboxTests.AddAsync(apps, dual.Id, "Synthetic: an administrator's item", patient, InboxItemKind.EmergencyAccessReview);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, dual);
 
-        var clinicianItems = await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token);
-        var adminItems = await DesktopPatientsApiTests.ReadAsync<AdminInbox>(apps.OnPrem, DesktopAdminApi.Path + "/inbox", token);
+        var clinicianItems = await DesktopHttp.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token);
+        var adminItems = await DesktopHttp.ReadAsync<AdminInbox>(apps.OnPrem, DesktopAdminApi.Path + "/inbox", token);
 
         Assert.Equal([mine], clinicianItems.Items.Select(i => i.Id));
         Assert.Equal([review], adminItems.Items.Select(i => i.Id));
@@ -191,7 +190,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
         }
 
-        Assert.Equal(1, (await DesktopPatientsApiTests.ReadAsync<InboxCount>(apps.OnPrem, InboxCount, token)).Waiting);
+        Assert.Equal(1, (await DesktopHttp.ReadAsync<InboxCount>(apps.OnPrem, InboxCount, token)).Waiting);
 
         await using var minimum = apps.OnPrem.WithWebHostBuilder(builder => builder.UseSetting("Ehr:Desktop:MinimumVersion", "99.0.0"));
         using var old = await SendAsync(minimum, HttpMethod.Get, InboxCount, token, null);
@@ -248,7 +247,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             using var refused = await PostAsync(apps.OnPrem, $"{Inbox}/{item}/done", token, null);
             Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
-            Assert.Equal("Nothing to mark. That item may already be done.", await ProblemAsync(refused));
+            Assert.Equal("Nothing to mark.", await ProblemAsync(refused));
             Assert.False(await InboxTests.IsDoneAsync(apps, item));
             Assert.Empty(await WritesAsync(dual.Id, item));
         }
@@ -295,7 +294,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var thread = await StartAsync(portal.Client, "Synthetic: read off-site", "Synthetic: from home.");
         var token = await apps.DesktopSignInAsync(apps.Cloud, clinician);
 
-        var conversation = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.Cloud, Thread(patient, thread), token);
+        var conversation = await DesktopHttp.ReadAsync<Conversation>(apps.Cloud, Thread(patient, thread), token);
 
         Assert.Equal((AuditSources.Cloud, true), (conversation.Copy.Site, conversation.MayReply));
         Assert.Single(conversation.Messages);
@@ -358,7 +357,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         var emails = apps.Emails.Sent.Count;
 
-        foreach (var (body, problem) in new[] { ("", "Write your message."), ("   ", "Write your message."), (new string('a', 4001), "Shorten the message to 4000 characters or fewer.") })
+        foreach (var (body, problem) in new[] { ("", "Reply is required."), ("   ", "Reply is required."), (new string('a', 4001), "Shorten the message to 4000 characters or fewer.") })
         {
             using var refused = await PostAsync(apps.OnPrem, Reply(patient, thread), token, new { body });
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
@@ -410,7 +409,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         }
 
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        var listed = Assert.Single((await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token)).Items);
+        var listed = Assert.Single((await DesktopHttp.ReadAsync<ClinicianInbox>(apps.OnPrem, Inbox, token)).Items);
         Assert.Equal((false, "results", "Open the results"), (listed.MarkDone, listed.Opens!.Target, listed.Opens.Words));
 
         using var refused = await PostAsync(apps.OnPrem, $"{Inbox}/{results}/done", token, null);
@@ -494,7 +493,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var byApi = await StartAsync(portal.Client, "Synthetic: answered on the desktop", "Synthetic: second question.");
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
 
-        var list = await DesktopPatientsApiTests.ReadAsync<PatientConversations>(apps.OnPrem, Threads(patient), token);
+        var list = await DesktopHttp.ReadAsync<PatientConversations>(apps.OnPrem, Threads(patient), token);
         Assert.Equal((patient, "Messaged, Synthetic", true), (list.PatientId, list.PatientName, list.MayWrite));
         Assert.Equal([(byApi, "Synthetic: answered on the desktop", true), (byPage, "Synthetic: answered on the page", true)],
             list.Threads.Select(t => (t.Id, t.Subject, t.New)));
@@ -505,10 +504,10 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var since = DateTimeOffset.UtcNow;
         Assert.Contains("Synthetic: first question.", await staff.Client.GetStringAsync($"/patients/{patient}/messages/{byPage}", Cancel));
         var middle = DateTimeOffset.UtcNow;
-        var conversation = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.OnPrem, Thread(patient, byApi), token);
+        var conversation = await DesktopHttp.ReadAsync<Conversation>(apps.OnPrem, Thread(patient, byApi), token);
         Assert.Equal(("Synthetic: answered on the desktop", true, null), (conversation.Subject, conversation.MayReply, conversation.CannotReply));
         var only = Assert.Single(conversation.Messages);
-        Assert.Equal(("patient", "Synthetic Messaged", "Synthetic: second question.", false), (only.Sender, only.From, only.Body, only.Mine));
+        Assert.Equal(("patient", "Messaged, Synthetic", "Synthetic: second question.", false), (only.Sender, only.From, only.Body, only.Mine));
         // The same read of the thread, and each patient's message marked read alike.
         Assert.Equal(["message_threads conversations"], Shapes(await ReadsSinceAsync(clinician.Id, patient, since, middle)));
         Assert.Equal(["message_threads conversations"], Shapes(await ReadsSinceAsync(clinician.Id, patient, middle)));
@@ -532,7 +531,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(["message_threads conversations"], Shapes(await ReadsSinceAsync(clinician.Id, patient, between)));
         Assert.Contains("message_threads conversations", Shapes(await ReadsSinceAsync(clinician.Id, patient, beforeReplies, between)));
         Assert.Empty(await OpenInboxAsync(apps, patient));
-        var after = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.OnPrem, Thread(patient, byApi), token);
+        var after = await DesktopHttp.ReadAsync<Conversation>(apps.OnPrem, Thread(patient, byApi), token);
         Assert.Equal(("staff", "Dr. Desk Thread", "Synthetic: answered on the desktop.", true),
             (after.Messages[^1].Sender, after.Messages[^1].From, after.Messages[^1].Body, after.Messages[^1].Mine));
     }
@@ -549,8 +548,8 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
             var errors = (await empty.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors");
-            Assert.Equal(["Enter a subject."], errors.GetProperty("subject").EnumerateArray().Select(e => e.GetString()));
-            Assert.Equal(["Write your message."], errors.GetProperty("body").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal(["Subject is required."], errors.GetProperty("subject").EnumerateArray().Select(e => e.GetString()));
+            Assert.Equal(["Message is required."], errors.GetProperty("body").EnumerateArray().Select(e => e.GetString()));
         }
 
         using (var tooLong = await PostAsync(apps.OnPrem, Reply(patient, Guid.NewGuid()), token, new { body = new string('a', 5001) }))
@@ -609,9 +608,9 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var portalCovered = await PortalResultsTests.SignInPatientAsync(apps, apps.OnPrem, access.Patient);
         var covered = await StartAsync(portalCovered.Client, "Synthetic: covered", "Synthetic: while covered.");
 
-        var list = await DesktopPatientsApiTests.ReadAsync<PatientConversations>(apps.OnPrem, Threads(access.Patient), covering);
+        var list = await DesktopHttp.ReadAsync<PatientConversations>(apps.OnPrem, Threads(access.Patient), covering);
         Assert.False(list.MayWrite);
-        var conversation = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.OnPrem, Thread(access.Patient, covered), covering);
+        var conversation = await DesktopHttp.ReadAsync<Conversation>(apps.OnPrem, Thread(access.Patient, covered), covering);
         Assert.Equal((false, "To reply, add this patient to My patients."), (conversation.MayReply, conversation.CannotReply));
         // Not the care team's: the patient's message stays unread for them.
         Assert.Equal(["patient unread"], await RowsAsync(apps, access.Patient, "sender_kind || CASE WHEN read_at IS NULL THEN ' unread' ELSE ' read' END"));
@@ -634,14 +633,14 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         var item = Guid.Parse((await apps.QueryAsync("SELECT id::text FROM ehr.inbox_items WHERE recipient_id = @r AND done_at IS NULL", ("r", clinician.Id))).Single());
         var token = await apps.DesktopSignInAsync(apps.Cloud, clinician);
 
-        var inbox = await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.Cloud, Inbox, token);
+        var inbox = await DesktopHttp.ReadAsync<ClinicianInbox>(apps.Cloud, Inbox, token);
         Assert.Equal((AuditSources.Cloud, null), (inbox.Copy.Site, inbox.NotNow));
-        var cutInbox = await DesktopPatientsApiTests.ReadAsync<ClinicianInbox>(apps.CloudCutOff, Inbox, token);
+        var cutInbox = await DesktopHttp.ReadAsync<ClinicianInbox>(apps.CloudCutOff, Inbox, token);
         Assert.Equal("Marking an item done needs the clinic's server.", cutInbox.NotNow);
         Assert.False(Assert.Single(cutInbox.Items).MarkDone);
-        var cutThread = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.CloudCutOff, Thread(patient, thread), token);
-        Assert.Equal((false, "Messages can't be sent until the clinic's server is back."), (cutThread.MayReply, cutThread.CannotReply));
-        Assert.False((await DesktopPatientsApiTests.ReadAsync<PatientConversations>(apps.CloudCutOff, Threads(patient), token)).MayWrite);
+        var cutThread = await DesktopHttp.ReadAsync<Conversation>(apps.CloudCutOff, Thread(patient, thread), token);
+        Assert.Equal((false, "Sending messages needs the clinic's server."), (cutThread.MayReply, cutThread.CannotReply));
+        Assert.False((await DesktopHttp.ReadAsync<PatientConversations>(apps.CloudCutOff, Threads(patient), token)).MayWrite);
 
         foreach (var (path, body) in new (string, object?)[]
         {
@@ -698,33 +697,4 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
     Task<List<string>> WritesAsync(Guid actor, Guid item) => apps.QueryAsync(
         "SELECT action || ' ' || coalesce(table_name, '-') FROM ehr.audit_events WHERE actor_id = @a AND row_id = @i AND NOT action = ANY(@reads) ORDER BY 1",
         ("a", actor), ("i", item), ("reads", AuditActions.Reads));
-
-    static Task<HttpResponseMessage> PostAsync(WebApplicationFactory<Program> app, string path, string token, object? body) =>
-        SendAsync(app, HttpMethod.Post, path, token, body);
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string? token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        if (token is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        }
-
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
-
-    static async Task<string> ProblemAsync(HttpResponseMessage response) =>
-        (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem;
 }

@@ -36,7 +36,7 @@ public class TC_UC14_34_OfflineCopyFourSections(WebApps apps) : IClassFixture<We
         await EarlierNotes.SignedAsync(apps.Database, clinician.Id, patient, "Synthetic history: signed before four sections.");
 
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         using var copy = JsonDocument.Parse(await offline.Content.ReadAsStringAsync(Cancel));
         var notes = copy.RootElement.EnumerateArray().Single(chart => chart.GetProperty("id").GetGuid() == patient).GetProperty("notes").EnumerateArray().ToList();
         Assert.Equal(2, notes.Count);

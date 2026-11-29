@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Ehr.Data.Accounts;
+using Ehr.Data.Audit;
 using Ehr.Data.Patients;
 using Ehr.Domain.Accounts;
 using Ehr.Testing;
@@ -248,6 +249,17 @@ public sealed class WebApps : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var signedIn = await response.Content.ReadFromJsonAsync<SignInResponse>(JsonSerializerOptions.Web, TestContext.Current.CancellationToken);
         return signedIn!.Token;
+    }
+
+    // A clinician of the test's own with a patient on their panel, and the clinician's desktop token, signed in on `app`
+    // (on-prem unless given).
+    public async Task<(StaffAccount Clinician, Guid Patient, string Token)> DesktopPanelPatientAsync(
+        string clinicianName, string family, WebApplicationFactory<Program>? app = null)
+    {
+        var clinician = await CreateStaffAsync(clinicianName, StaffRoles.Clinician);
+        var patient = await InsertPatientAsync("Synthetic", family);
+        await AssignAsync(clinician, patient);
+        return (clinician, patient, await DesktopSignInAsync(app ?? OnPrem, clinician));
     }
 
     public Task<HttpResponseMessage> DesktopSignInResponseAsync(WebApplicationFactory<Program> app, StaffAccount account, string code) =>
@@ -494,6 +506,32 @@ public sealed class WebApps : IAsyncLifetime
         return rows;
     }
 
+    // Each audit event about the patient, as `shown` (an expression over ehr.audit_events): by `actor` when given, at or
+    // after `since` when given, and of the kind given; sorted by `order` (SQL), by what is shown unless told otherwise,
+    // and as the table holds them for null.
+    public Task<List<string>> AuditAsync(
+        string shown, Guid patient, Guid? actor = null, DateTimeOffset? since = null, Audited kind = Audited.All, string? order = "1")
+    {
+        List<(string, object)> parameters = [("p", patient), ("reads", AuditActions.Reads)];
+        if (actor is { } a)
+        {
+            parameters.Add(("a", a));
+        }
+
+        if (since is { } at)
+        {
+            parameters.Add(("since", at));
+        }
+
+        return QueryAsync(
+            $"SELECT {shown} FROM ehr.audit_events WHERE patient_id = @p"
+                + (actor is null ? "" : " AND actor_id = @a")
+                + (since is null ? "" : " AND occurred_at >= @since")
+                + kind switch { Audited.Reads => " AND action = ANY(@reads)", Audited.Others => " AND NOT action = ANY(@reads)", _ => "" }
+                + (order is null ? "" : $" ORDER BY {order}"),
+            [.. parameters]);
+    }
+
     // The first column of each of a patient's rows, which must be text, read as the superuser.
     public async Task<List<string>> PatientRowsAsync(string sql, Guid patient)
     {
@@ -654,3 +692,11 @@ public sealed class WebApps : IAsyncLifetime
 
 // A staff account the tests can sign in as: its password and the key its authenticator app would hold.
 public sealed record StaffAccount(Guid Id, string Email, string Password, string AuthenticatorKey);
+
+// Which audit events WebApps.AuditAsync lists: all of them, the reads (AuditActions.Reads), or the others.
+public enum Audited
+{
+    All,
+    Reads,
+    Others,
+}

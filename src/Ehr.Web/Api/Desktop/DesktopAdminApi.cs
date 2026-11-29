@@ -9,11 +9,12 @@ using Ehr.Domain.Accounts;
 using Ehr.Domain.Audit;
 using Ehr.Domain.Authorization;
 using Ehr.Domain.Phi;
+using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
 using Ehr.Web.Areas.Clinical.Pages.Admin;
 using Ehr.Web.Forwarding;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 using InboxModel = Ehr.Web.Areas.Clinical.Pages.Inbox.IndexModel;
 
 namespace Ehr.Web.Api.Desktop;
@@ -120,8 +121,11 @@ public static class DesktopAdminApi
         var invitation = await accounts.InviteAsync(form.Email!, form.DisplayName!, roles, cancellationToken);
         if (!invitation.Result.Succeeded)
         {
-            // The page shows Identity's reasons, such as an email already taken, above its form.
-            return Results.Json(new Refusal(string.Join(" ", invitation.Result.Errors.Select(e => e.Description))), statusCode: StatusCodes.Status409Conflict);
+            // An email already taken is the Email field's mistake, said beside it; any other reason Identity gives is
+            // shown above the form.
+            return InviteForm.IsEmailTaken(invitation.Result)
+                ? Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = [InviteForm.EmailTaken] })
+                : Refusing(StatusCodes.Status409Conflict, string.Join(" ", invitation.Result.Errors.Select(e => e.Description)));
         }
 
         return Results.Ok(new SetupLink(invitation.User!.Id, Links.StaffSetup(links.Value, invitation.User.Id, invitation.Token!)));
@@ -148,7 +152,7 @@ public static class DesktopAdminApi
             var reissued = await accounts.ReissueAsync(member, cancellationToken);
             return reissued.Result.Succeeded
                 ? Results.Ok(new SetupLink(member.Id, Links.StaffSetup(links.Value, member.Id, reissued.Token!)))
-                : Results.Json(new Refusal(reissued.Result.Errors.First().Description), statusCode: StatusCodes.Status409Conflict);
+                : Refusing(StatusCodes.Status409Conflict, reissued.Result.Errors.First().Description);
         });
 
     static Task<IResult> ResetAuthenticatorAsync(Guid id, StaffAccounts accounts, UserContext user, CancellationToken cancellationToken) =>
@@ -160,12 +164,12 @@ public static class DesktopAdminApi
     static async Task<IResult> ActOnAsync(Guid id, StaffAccounts accounts, UserContext user, Func<StaffUser, Task<IResult>> action) =>
         await accounts.FindOtherAsync(id, Administrator(user)) is { } member
             ? await action(member)
-            : Results.Json(new Refusal(StaffAccounts.NotYoursToChange), statusCode: StatusCodes.Status403Forbidden);
+            : Refusing(StatusCodes.Status403Forbidden, StaffAccounts.NotYoursToChange);
 
     // The desktop sign-ins page's words (Admin/DesktopSignIns.cshtml), which DesktopAdminApiTests holds to the page.
     const string WhatIsLost = "Each computer deletes its SwiftChart data the next time it connects. Unsent drafts and recordings are lost.";
 
-    const string RevokeNow = "Revoke now. A computer signed out first is out of reach.";
+    const string RevokeNow = "Revoke now: a computer that signs out first keeps its data.";
 
     const string RevokingNeedsTheClinic = "Revoking needs the clinic's server.";
 
@@ -242,11 +246,11 @@ public static class DesktopAdminApi
         {
             ReviewOutcome.Reviewed => Results.Ok(Describe((await reviews.ReadAsync(id, cancellationToken))!, user, onPrem)),
             ReviewOutcome.NotFound => Results.NotFound(),
-            ReviewOutcome.OwnAccess => Results.Json(new Refusal(EmergencyAccessReviews.Problem(outcome)), statusCode: StatusCodes.Status403Forbidden),
+            ReviewOutcome.OwnAccess => Refusing(StatusCodes.Status403Forbidden, EmergencyAccessReviews.Problem(outcome)),
             ReviewOutcome.AlreadyReviewed or ReviewOutcome.NotEnded =>
-                Results.Json(new Refusal(EmergencyAccessReviews.Problem(outcome)), statusCode: StatusCodes.Status409Conflict),
-            ReviewOutcome.NoteLength => Results.ValidationProblem(new Dictionary<string, string[]> { ["note"] = [EmergencyAccessReviews.Problem(outcome)] }),
-            _ => Results.ValidationProblem(new Dictionary<string, string[]> { ["outcome"] = [EmergencyAccessReviews.Problem(outcome)] }),
+                Refusing(StatusCodes.Status409Conflict, EmergencyAccessReviews.Problem(outcome)),
+            ReviewOutcome.NoteLength => FieldProblem("note", EmergencyAccessReviews.Problem(outcome)),
+            _ => FieldProblem("outcome", EmergencyAccessReviews.Problem(outcome)),
         };
     }
 
@@ -264,7 +268,7 @@ public static class DesktopAdminApi
     // The administrator's inbox: the Inbox page's items of the kinds an administrator is given as one, for every
     // caller, a clinician who is an administrator too included (PhiReader.AdministratorInboxAsync). Patients by ID only,
     // and no read recorded. A clinician's own items are for the clinician's routes, never here.
-    static async Task<IResult> InboxAsync(bool? done, PhiReader phi, CancellationToken cancellationToken)
+    static async Task<IResult> InboxAsync(bool? done, PhiReader phi, ClinicTime clinic, CancellationToken cancellationToken)
     {
         var page = await phi.AdministratorInboxAsync(done ?? false, InboxModel.Limit, cancellationToken);
         return Results.Ok(new AdminInbox(
@@ -275,6 +279,7 @@ public static class DesktopAdminApi
                     ? "Ask a clinician to add this patient to their patients and acknowledge the results."
                     : null))],
             page.More,
-            InboxModel.Limit));
+            InboxModel.Limit,
+            clinic.Id));
     }
 }

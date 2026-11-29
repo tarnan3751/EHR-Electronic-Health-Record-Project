@@ -2,15 +2,14 @@
 // orders (Orders/Discontinued.cshtml), newest first. The server holds the reason to the page's rule
 // (ClinicalOrders.DiscontinueReasonProblem) and says when the order is no longer active.
 
-import { el } from '../dom.js';
-import { announced, ask, busy, failureNotice, focusFirst, heading, link, loading, read, showFields, textField, when } from './common.js';
-
-const typeNames = { lab: 'Lab', imaging: 'Imaging', medication: 'Medication', referral: 'Referral' };
+import { busy, el, empty, link, loading, muted, screenTitle, table, tag } from '../dom.js';
+import { focusFirst, read, refusal, textField, typeNames, when } from './common.js';
+import { ask } from '../tauri.js';
 
 // The screen for one active order, as the orders list gave it.
 export function discontinueOrder(order) {
   return (place, nav, notice) => {
-    const head = heading('Discontinue order');
+    const head = screenTitle('Discontinue order');
     const form = el('form', { className: 'sc-form sc-formcard', noValidate: true });
     const message = el('div');
     const reason = textField('Reason for discontinuing', 'reason', { required: true, multiline: true, maxLength: 500 });
@@ -19,8 +18,8 @@ export function discontinueOrder(order) {
     form.append(message, el('h3', { textContent: `${typeNames[order.type] ?? order.typeName} order` }),
       el('p', {}, el('strong', { textContent: order.display }), ` ${order.summary} · signed ${when(order.signedAt)}`),
       reason, el('div', { className: 'sc-actions' }, stop, link('Cancel', () => nav.back())));
-    place.replaceChildren(nav.backLink(), head, form);
-    focusFirst(place, head, notice);
+    place.replaceChildren(nav.pageHead(), head, form);
+    focusFirst(head, notice);
     if (!notice) reason.querySelector('textarea').focus();
 
     form.addEventListener('submit', async (event) => {
@@ -36,35 +35,26 @@ export function discontinueOrder(order) {
           await nav.back(failed);
           return;
         }
-        const fields = failed.kind === 'refused' ? failed.fields ?? {} : {};
-        const elsewhere = showFields(form, fields);
-        const words = Object.keys(fields).length > 0
-          ? announced(el('p', { className: 'sc-notice sc-notice--danger', tabIndex: -1 }, el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
-            ` ${elsewhere || 'Fix the highlighted field and try again.'}`), 'danger')
-          : failureNotice(failed, 'Not saved.');
-        if (words) words.tabIndex = -1;
-        message.replaceChildren(...(words ? [words] : []));
-        (form.querySelector('[aria-invalid="true"]') ?? words)?.focus();
+        refusal(form, message, failed, 'Fix the highlighted field and try again.');
       });
     });
   };
 }
 
 export async function discontinuedOrders(place, nav, notice, mine) {
-  const head = heading('Discontinued orders');
+  const head = screenTitle('Discontinued orders');
   const body = el('div', {}, loading());
-  place.replaceChildren(nav.backLink(), head, body);
-  focusFirst(place, head, notice);
+  place.replaceChildren(nav.pageHead(), head, body);
+  focusFirst(head, notice);
   const answer = await read(nav, mine, body, 'orders_discontinued', { patient: nav.patient.id }, () => nav.reload());
   if (!answer) return;
   if (answer.orders.length === 0) {
-    body.replaceChildren(el('p', { className: 'sc-empty', textContent: 'No discontinued orders.' }));
+    body.replaceChildren(empty('No discontinued orders.'));
     return;
   }
-  const th = (text, className = '') => el('th', { scope: 'col', className, textContent: text });
   const rows = answer.orders.map((order) => {
     const reason = el('td', {});
-    if (order.changed) reason.append(el('span', { className: 'sc-tag', textContent: 'Changed' }), ' ');
+    if (order.changed) reason.append(tag('Changed'), ' ');
     reason.append(order.reason);
     return el('tr', {},
       el('td', {}, el('strong', { textContent: order.display }), ` (${order.typeName})`, el('br'), order.summary),
@@ -73,9 +63,7 @@ export async function discontinuedOrders(place, nav, notice, mine) {
       el('td', { textContent: order.discontinuedBy }),
       reason);
   });
-  body.replaceChildren(el('div', { className: 'sc-table-wrap' }, el('table', { className: 'sc-table' },
-    el('thead', {}, el('tr', {}, th('Order'), th('Signed', 'sc-table__fit'), th('Discontinued', 'sc-table__fit'), th('By'), th('Reason'))),
-    el('tbody', {}, ...rows))));
-  if (answer.more) body.append(el('p', { className: 'sc-muted', textContent: `Latest ${answer.limit} discontinued orders.` }));
+  body.replaceChildren(table('', [['Order'], ['Signed', 'sc-table__fit'], ['Discontinued', 'sc-table__fit'], ['By'], ['Reason']], rows));
+  if (answer.more) body.append(muted(`Latest ${answer.limit} discontinued orders.`));
 }
 discontinuedOrders.backWords = 'Back to discontinued orders';

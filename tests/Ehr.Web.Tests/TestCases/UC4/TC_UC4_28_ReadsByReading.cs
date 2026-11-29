@@ -53,7 +53,7 @@ public class TC_UC4_28_ReadsByReading(WebApps apps) : IClassFixture<WebApps>
         Assert.Matches("<tbody>\\s*<tr>\\s*<td class=\"sc-table__mono\">[^<]*</td>\\s*<td>[^<]*</td>\\s*<td>118/92 mmHg</td>\\s*<td>70/min</td>", chart);
 
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
         Assert.Contains("\"systolicMmHg\":118,\"diastolicMmHg\":92,\"heartRatePerMinute\":70", await offline.Content.ReadAsStringAsync(Cancel));
     }
 }

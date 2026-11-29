@@ -10,7 +10,10 @@ public sealed record SignInRequest(string? Email, string? Password, string? Code
 // Token is what the app keeps, and sends as "Authorization: Bearer <token>"; it is never shown again. Roles are the
 // account's StaffRoles: the app offers the offline charts only to a clinician. A build from before Roles ignores it,
 // and a build with it takes a sign-in without it, from an older server, for a clinician's, the only kind there was.
-public sealed record SignInResponse(string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess, IReadOnlyList<string> Roles);
+// ClinicTimeZone: the clinic's time zone, an IANA name, which the desktop writes its own times in (when it last synced).
+public sealed record SignInResponse(
+    string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess, IReadOnlyList<string> Roles,
+    string? ClinicTimeZone = null);
 
 // Why a sign-in, an unlock or a request was refused, in words for the person. Code: a stable name for the refusal, for
 // the desktop to act on rather than the words, given only where one is said here (RefusalCodes); absent otherwise, so
@@ -108,8 +111,9 @@ public sealed record PanelChange(
 // Which copy answered (the audit source names for on-prem and cloud), that snapshot's watermark as text
 // (ChangeLog.WatermarkAsync), kept for the builds that read it, and Position, a PostgreSQL WAL position as text
 // ("16/B374D848", WalPosition.OfThisCopyAsync), which is what decides: the watermark moves with transactions that touch
-// nothing the answer holds, so it is no version. On the clinic's server Position is read after the answer's reads, an
-// upper bound on what it holds, and an answer from there always replaces a kept one; on the cloud's copy it is read
+// nothing the answer holds, so it is no version. On the clinic's server Position is read once the answer's snapshot is
+// taken (the offline copy's, after its reads), an upper bound on what it holds, and an answer from there always replaces
+// a kept one; on the cloud's copy it is read
 // before the snapshot is taken, a lower bound on what the replica's snapshot holds, and a cloud answer replaces a kept
 // one only when its Position is at least the kept one's. Absent when unknown (a standby that has replayed nothing).
 public sealed record CopyOf(

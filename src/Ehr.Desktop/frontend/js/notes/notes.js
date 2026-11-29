@@ -1,30 +1,20 @@
-// The patient's notes, opened from the chart in the Patients view ("Notes", in the Clinical notes panel): the
-// clinician's drafts and the signed notes, as the web chart lists them; a signed note with its addenda and visit
-// summaries, as its page shows it (View); and a draft as the server has it, to sign (Confirm signature) or discard
-// (Discard draft). The forms that change a signed note are in forms.js. Every screen asks the Rust side (notes.rs),
-// which asks the server each time: nothing of a note is kept on this computer, so with no server a screen says it needs
-// one. The words are the web pages'.
-//
-// A note is typed in the editor (editor.js), online, as on the web's Edit page; the offline draft box in Offline charts
-// is another thing, and a draft it last saved opens in the editor with its text in Subjective, as on the web.
-//
-// The screens are drawn one at a time in the chart action's place (patients/actions.js), each with a way back to the
-// one it was opened from: the list back to the chart, a note or the editor back to the list, a form back to its note, the
-// sign screen back to the editor.
-// Imports only what is after it in main.js's list.
+// The chart's Notes action: the list, a signed note (View), Confirm signature and Discard draft, in the web pages'
+// words; the editor is editor.js, the forms that change a signed note forms.js. Every screen asks the server through
+// notes.rs: nothing of a note is kept on this computer.
 
-import { ask, announced, busy, failureNotice, link, loading } from '../admin/common.js';
-import { button, el, notice } from '../dom.js';
+import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
-import { clinicTime } from '../patients/parts.js';
-import { locked } from '../state.js';
-import { call } from '../tauri.js';
-import { editorScreen } from './editor.js';
+import { account } from '../state.js';
+import { clinicTime } from '../time.js';
+import {
+  actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted,
+  notice, pageHead, screenTitle, sensitiveNotice, sheet, tag,
+} from '../dom.js';
+import { afterUnlock, editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
 import { reviewScreen } from './review.js';
 
-// Opened with `{ note }` (openChartAction('notes', { note }), as the inbox opens a signed note), that note's screen at
-// once, its way back the Notes list as usual; otherwise the list.
+// Opened with `{ note }` (the inbox), that note's screen at once, its way back the Notes list.
 registerChartAction({
   id: 'notes', label: 'Notes', panel: 'notes',
   open: (patient, screen, params) => (params?.note
@@ -32,37 +22,28 @@ registerChartAction({
     : navigator(patient, screen).open(listScreen())),
 });
 
-// The way between the notes screens, inside the chart action's place. Each screen is a function that draws into an
-// element it is given, with this navigator, asking the server first; the place shows "Loading…" meanwhile. Nothing is
-// asked or drawn for a screen that has closed: each change of screen is a request of its own (a counter), and only the
-// latest, while the chart action is still the one shown, touches the place, which another screen may have now.
+// The way between the notes screens. Each screen draws off-screen into a holder, asking the server first, and is
+// swapped in only if it is still the latest request while the chart action is shown.
 function navigator(patient, screen) {
   const stack = [];
   let requests = 0;
-  // Each way between screens counts here as it starts, before the screen shown is asked whether it may be left: an
-  // answer to something asked from a screen (its ticket, below) acts only while no way has started since.
+  // Counted as each way starts, before the guard is asked: a screen's ticket acts only while none has started since.
   let moves = 0;
   // One way at a time: a second click while one is on its way (a slow save before Back) does nothing.
   let moving = false;
   const nav = {
     patient,
-    zone: 'UTC',
-    // What the screen shown asks before the person leaves it: the editor saves what is typed first, and when it can't,
-    // asks whether to stay or leave without saving (editor.js). Each screen drawn sets its own, or none. Asked too before
-    // the chart action itself closes (screen.beforeClose, patients/actions.js): the chart's Back, another view, another
-    // chart.
+    // Asked before the screen shown is left, the chart action's own close included (screen.beforeClose): the editor's
+    // save-or-ask (editor.js). Each screen drawn sets its own, or none.
     guard: null,
     isOpen: () => screen.isOpen(),
-    // Set once anything was written from these screens (a note signed, an addendum, a sensitivity change, a summary
-    // released or withdrawn, a draft started or discarded, or one of them perhaps done): the chart is then asked of the
-    // server again whichever way the person goes back to it.
+    // Set once anything was (or may have been) written here: the chart is asked again on the way back to it.
     wrote: false,
     // "Back to chart", from the list: the chart, asked again when something was written.
-    backToChart() {
-      return el('div', { className: 'sc-pagehead' }, el('p', {}, link('Back to chart', () => move(() => screen.close({ refresh: nav.wrote })), 'sc-back')));
+    backToChart(...pageActions) {
+      return pageHead(backLink('Back to chart', () => move(() => screen.close({ refresh: nav.wrote }))), ...pageActions);
     },
-    // Taken when a screen asks something: true while it is still the screen shown and no way to another has started
-    // since, so a late answer never acts on another screen (or this one, being left).
+    // Taken when a screen asks something: true while no way to another screen has started since.
     ticket() {
       const at = moves;
       const shown = requests;
@@ -73,16 +54,14 @@ function navigator(patient, screen) {
       stack.push(draw);
       return show(draw);
     }),
-    // The screen shown, drawn again (asked of the server again), with `extra` for it: what was just done, or a notice.
-    // Left first, as any way out is, so typed text is saved before the editor is drawn again.
+    // The screen shown, asked and drawn again with `extra`. Left first, so typed text is saved before a redraw.
     redraw: (extra) => move(() => show(stack.at(-1), extra)),
     // In place of the screen shown, as when a draft just signed becomes its note.
     replace: (draw, extra) => move(() => {
       stack[stack.length - 1] = draw;
       return show(draw, extra);
     }),
-    // The list again, with `draw` over it when given: once a draft is signed or discarded, the screens that showed it
-    // as a draft are gone from the way back.
+    // The list again, with `draw` over it: once a draft is signed or discarded, its screens leave the way back.
     fromList: (draw, extra, list) => move(() => {
       if (list) stack.splice(0, stack.length, list);
       stack.length = 1;
@@ -100,7 +79,7 @@ function navigator(patient, screen) {
     }),
     // The way back to the screen this one was opened from, in its words.
     backLink(words) {
-      return el('div', { className: 'sc-pagehead' }, el('p', {}, link(words, () => nav.back(), 'sc-back')));
+      return pageHead(backLink(words, () => nav.back()));
     },
   };
 
@@ -129,87 +108,79 @@ function navigator(patient, screen) {
     if (!screen.isOpen()) return;
     const mine = ++requests;
     nav.guard = null;
-    const holder = el('div', { className: 'desktop-notes' });
+    const holder = el('div');
     screen.element.replaceChildren(loading());
     await draw(holder, extra, nav);
     if (!screen.isOpen() || mine !== requests || stack.at(-1) !== draw) return;
     screen.element.replaceChildren(holder);
-    holder.querySelector('h2')?.focus();
+    // The answer to what was just done ("Addendum signed.", "Not confirmed. …") takes the focus; otherwise the title.
+    if (!focusAnswer(holder)) holder.querySelector('h2')?.focus();
   }
 
   return nav;
 }
 
-// A screen asked for while the window was locked (nothing drawn but its heading): drawn again once it opens, if it is
-// still the one shown.
-function whenUnlocked(nav) {
-  const check = () => {
-    if (!nav.isOpen()) return;
-    if (locked) setTimeout(check, 750);
-    else nav.redraw({});
-  };
-  setTimeout(check, 750);
-}
+// A notice whose last words are a link ("Awaiting review. … Review it").
+const withLink = (shown, words, go) => {
+  shown.append(' ', link(words, go));
+  return shown;
+};
 
-const heading = (text, ...more) => el('h2', { tabIndex: -1, textContent: text }, ...more);
-const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
-const tag = (text, tone = '') => el('span', { className: `sc-tag${tone ? ` sc-tag--${tone}` : ''}`, textContent: text });
-const stated = (state, text, tone) => announced(notice(state, text, tone), tone);
-
-// What was just done (the page's "Addendum signed." and the rest), or a notice to show above the screen.
+// What was just done, or a warning about it: the answer, focused when the screen is shown.
 function extraNotices({ done, warning } = {}) {
   return [
-    ...(done ? [stated(done, '', 'success')] : []),
-    ...(warning ? [warning] : []),
+    ...(done ? [answerNotice(done, '', 'success')] : []),
+    ...(warning ? [asAnswer(warning)] : []),
   ];
 }
 
 // A read that didn't happen: its notice, "Try again" asking again.
 function unread(holder, failed, nav) {
   if (failed.kind === 'stopped') {
-    whenUnlocked(nav);
+    // Asked under the lock (nothing drawn but its heading): drawn again once it opens, if it is still the one shown.
+    afterUnlock(nav, () => nav.redraw({}));
     return;
   }
   const shown = failureNotice(failed, 'Not shown.', () => nav.redraw());
   if (shown) holder.append(shown);
 }
 
-// The chart's notes panel: "Your drafts" and "Signed notes".
+// "Your drafts" and "Signed notes", as the web chart lists them. The answer names no author or visit type for a note,
+// and no time for a draft, so none is shown.
 function listScreen({ sensitive = false } = {}) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_list', { patient: nav.patient.id, sensitive });
-    holder.append(nav.backToChart(), heading('Clinical notes'), ...extraNotices(extra));
-    if (answer.failed) return unread(holder, answer.failed, nav);
+    if (answer.failed) {
+      holder.append(nav.backToChart(), screenTitle('Clinical notes'), ...extraNotices(extra));
+      return unread(holder, answer.failed, nav);
+    }
     const list = answer.value;
-    nav.zone = list.clinicTimeZone;
     const again = (shown) => nav.replace(listScreen({ sensitive: shown }));
-    if (list.sensitiveShown) {
-      holder.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive items shown.' }),
-        ' Your view is logged. ', link('Hide sensitive items', () => again(false))));
-    } else if (list.sensitiveHidden > 0) {
-      const n = list.sensitiveHidden;
-      holder.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive items hidden.' }),
-        ` ${n} signed ${n === 1 ? 'note is' : 'notes are'} not shown. `, link('Show sensitive items', () => again(true))));
-    }
-    if (list.onPanel) {
-      const place = el('div');
-      const start = button('New note', () => newNote(nav, place, start), 'sc-btn sc-btn--compact');
-      holder.append(place, el('div', { className: 'sc-actions' }, start));
-    } else {
-      holder.append(muted('To write a note, add this patient to My patients.'));
-    }
+    // Where "New note" answers when it couldn't start a draft: under the title.
+    const place = el('div');
+    const start = list.onPanel ? button('New note', () => newNote(nav, place, start), 'sc-btn sc-btn--compact') : null;
+    holder.append(start ? nav.backToChart(start) : nav.backToChart(), screenTitle('Clinical notes'), ...extraNotices(extra), place);
+    // "Sensitive items shown." only while a sensitive note is on the list: once none is (the only one unmarked), there
+    // is nothing shown to log, and nothing to hide.
+    holder.append(...sensitiveNotice({
+      shown: list.sensitiveShown && list.notes.some((note) => note.sensitive), hidden: list.sensitiveHidden, toggle: again,
+      hiddenWords: (n) => `${n} signed ${n === 1 ? 'note is' : 'notes are'} not shown.`,
+    }));
+    if (!list.onPanel) holder.append(muted('To write a note, add this patient to My patients.'));
     if (list.drafts.length) {
-      holder.append(el('h3', { textContent: 'Your drafts' }), el('ul', { className: 'sc-list' },
-        ...list.drafts.map((draft) => el('li', {}, link('Open draft', () => nav.open(editor(nav, draft.id))), ' · unsigned'))));
+      holder.append(sheet('Your drafts', el('ul', { className: 'sc-list' },
+        ...list.drafts.map((draft) => el('li', {}, link('Open draft', () => nav.open(editor(nav, draft.id))), ' ', tag('Draft · unsigned', 'warning'))))));
     }
+    const signed = sheet('Signed notes');
     if (list.notes.length) {
-      holder.append(el('h3', { textContent: 'Signed notes' }), el('ul', { className: 'sc-list' }, ...list.notes.map((note) => el('li', {},
+      signed.append(el('ul', { className: 'sc-list' }, ...list.notes.map((note) => el('li', {},
         link(`Signed note · ${clinicTime(note.signedAt, list.clinicTimeZone)}`, () => nav.open(noteScreen(note.id, { sensitive }))),
         ...(note.sensitive ? [' ', tag('Sensitive', 'warning')] : []),
         ...(note.summaryReleased ? [' ', tag('Summary released')] : [])))));
     } else {
-      holder.append(muted(list.sensitiveHidden > 0 ? 'No other signed notes.' : 'No signed notes.'));
+      signed.append(muted(list.sensitiveHidden > 0 ? 'No other signed notes.' : 'No signed notes.'));
     }
+    holder.append(signed);
   };
   return draw;
 }
@@ -223,7 +194,8 @@ async function newNote(nav, place, control) {
     if (started.value) return nav.open(editor(nav, started.value.id));
     // Not confirmed: it may have been started. The list, asked again, shows whether it was, before anything else is sent.
     if (started.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(started.failed, 'Not started.') });
-    place.replaceChildren(failureNotice(started.failed, 'Not started.') ?? '');
+    place.replaceChildren(asAnswer(failureNotice(started.failed, 'Not started.')) ?? '');
+    focusAnswer(place);
   } finally {
     control.disabled = false;
   }
@@ -243,25 +215,23 @@ function noteScreen(noteId, { sensitive = false } = {}) {
     const answer = await ask('notes_note', { patient: nav.patient.id, noteId, sensitive: sensitive || Boolean(extra.showSensitive) });
     holder.append(nav.backLink('Back to notes'));
     if (answer.failed) {
-      holder.append(heading('Clinical note'), ...extraNotices(extra));
+      holder.append(screenTitle('Clinical note'), ...extraNotices(extra));
       return unread(holder, answer.failed, nav);
     }
     const view = answer.value;
-    nav.zone = view.clinicTimeZone;
     const at = (moment) => clinicTime(moment, view.clinicTimeZone);
     const note = view.note;
     const offered = view.onPanel && view.canWrite;
     const shownAgain = (shown) => nav.replace(noteScreen(noteId, { sensitive: shown }));
-    const reopen = (done) => nav.redraw(done);
-    holder.append(heading('Clinical note ', tag('Signed · read-only', 'success'), ...(note.sensitive ? [' ', tag('Sensitive', 'warning')] : [])));
-    holder.append(...(extra.done || extra.warning ? extraNotices(extra) : [stated('Signed.', '', 'success')]));
+    // A standing state is the tag beside the title; "Signed." is said only as the answer right after signing.
+    holder.append(screenTitle('Clinical note', tag('Signed · read-only', 'success'), ...(note.sensitive ? [tag('Sensitive', 'warning')] : [])));
+    holder.append(...extraNotices(extra));
     if (view.waitingProposals > 0) {
       const one = view.waitingProposals === 1;
-      holder.append(el('p', { className: 'sc-notice sc-notice--warning' }, el('span', { className: 'sc-notice__state', textContent: 'Awaiting review.' }),
-        ` ${one ? 'An order or allergy' : `${view.waitingProposals} orders or allergies`} proposed from dictation. `,
-        ...(view.waitingReviewId
-          ? [link(one ? 'Review it' : 'Review them', () => nav.open(reviewScreen(nav, note.draftId, view.waitingReviewId, { sectionsOf, back: 'Back to note' })))]
-          : [])));
+      const waiting = notice('Awaiting review.', `${one ? 'An order or allergy' : `${view.waitingProposals} orders or allergies`} proposed from dictation.`, 'warning');
+      holder.append(view.waitingReviewId
+        ? withLink(waiting, one ? 'Review it' : 'Review them', () => nav.open(reviewScreen(nav, note.draftId, view.waitingReviewId, { sectionsOf, back: 'Back to note' })))
+        : waiting);
     }
     if (note.sensitive) holder.append(notice('Sensitive note.', 'Your view is logged.', 'info'));
 
@@ -273,20 +243,18 @@ function noteScreen(noteId, { sensitive = false } = {}) {
     if (note.sensitivityChange) doc.append(changeWords(note.sensitivityChange));
     if (offered) {
       doc.append(el('p', {}, link(note.sensitive ? 'Unmark this note as sensitive' : 'Mark this note sensitive',
-        () => nav.open(sensitivityForm(nav, view, { kind: 'note' }, reopen)))));
+        () => nav.open(sensitivityForm(nav, view, { kind: 'note' })))));
     }
     holder.append(doc);
 
     // Addenda: the note never changes; each addendum is a signed text after it, oldest first.
-    const addenda = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Addenda' }));
-    if (view.addenda.sensitiveHidden > 0) {
-      const n = view.addenda.sensitiveHidden;
-      addenda.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive addenda hidden.' }),
-        ` ${n} ${n === 1 ? 'addendum is' : 'addenda are'} not shown. `, link('Show sensitive addenda', () => shownAgain(true))));
-    } else if (view.addenda.sensitiveShown && !note.sensitive && view.addenda.shown.some((a) => a.sensitive)) {
-      addenda.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive addenda shown.' }),
-        ' Your view is logged. ', link('Hide sensitive addenda', () => shownAgain(false))));
-    }
+    const addenda = sheet('Addenda');
+    // Hidden ones counted first; shown ones only on a note that isn't itself sensitive, and while one is listed.
+    addenda.append(...sensitiveNotice({
+      what: 'addenda', hidden: view.addenda.sensitiveHidden, toggle: shownAgain,
+      shown: !(view.addenda.sensitiveHidden > 0) && view.addenda.sensitiveShown && !note.sensitive && view.addenda.shown.some((a) => a.sensitive),
+      hiddenWords: (n) => `${n} ${n === 1 ? 'addendum is' : 'addenda are'} not shown.`,
+    }));
     if (!view.addenda.shown.length) {
       addenda.append(muted(view.addenda.sensitiveHidden > 0 ? 'No other addenda.' : 'No addenda.'));
     } else {
@@ -298,23 +266,20 @@ function noteScreen(noteId, { sensitive = false } = {}) {
         ...(addendum.sensitivityChange ? [changeWords(addendum.sensitivityChange)] : []),
         ...(offered && addendum.canChangeSensitivity
           ? [el('p', {}, link(addendum.sensitive ? 'Unmark as sensitive' : 'Mark sensitive',
-            () => nav.open(sensitivityForm(nav, view, { kind: 'addendum', item: addendum }, reopen))))]
+            () => nav.open(sensitivityForm(nav, view, { kind: 'addendum', item: addendum }))))]
           : [])))));
     }
     if (!view.onPanel) addenda.append(muted('To sign an addendum, add this patient to My patients.'));
-    else if (view.canWrite) addenda.append(el('p', {}, button('Add addendum', () => nav.open(addendumForm(nav, view, reopen)))));
+    else if (view.canWrite) addenda.append(el('p', {}, link('Add addendum', () => nav.open(addendumForm(nav, view)), 'sc-btn')));
     holder.append(addenda);
 
     // The visit summary: what the patient reads of this note, written for them.
-    const summary = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Visit summary' }));
-    if (view.summaries.sensitiveHidden > 0) {
-      const n = view.summaries.sensitiveHidden;
-      summary.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive summaries hidden.' }),
-        ` ${n} ${n === 1 ? 'visit summary is' : 'visit summaries are'} not shown. `, link('Show sensitive summaries', () => shownAgain(true))));
-    } else if (view.summaries.sensitiveShown && !note.sensitive && view.summaries.shown.some((s) => s.sensitive)) {
-      summary.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive summaries shown.' }),
-        ' Your view is logged. ', link('Hide sensitive summaries', () => shownAgain(false))));
-    }
+    const summary = sheet('Visit summary');
+    summary.append(...sensitiveNotice({
+      what: 'summaries', hidden: view.summaries.sensitiveHidden, toggle: shownAgain,
+      shown: !(view.summaries.sensitiveHidden > 0) && view.summaries.sensitiveShown && !note.sensitive && view.summaries.shown.some((s) => s.sensitive),
+      hiddenWords: (n) => `${n} ${n === 1 ? 'visit summary is' : 'visit summaries are'} not shown.`,
+    }));
     if (!view.summaries.hasStanding) summary.append(muted('No visit summary released.'));
     for (const each of view.summaries.shown) {
       const sensitiveTag = each.sensitive ? [' ', tag(each.sensitiveInherited ? 'Sensitive with the note' : 'Sensitive', 'warning')] : [];
@@ -329,28 +294,32 @@ function noteScreen(noteId, { sensitive = false } = {}) {
       if (each.sensitivityChange) item.append(changeWords(each.sensitivityChange));
       if (offered) {
         const offers = [];
-        if (!each.withdrawnAt) offers.push(link('Withdraw summary…', () => nav.open(withdrawForm(nav, view, each, reopen))));
+        if (!each.withdrawnAt) offers.push(link('Withdraw visit summary…', () => nav.open(withdrawForm(nav, view, each))));
         if (each.canChangeSensitivity) {
           if (offers.length) offers.push(' · ');
           offers.push(link(each.sensitive ? 'Unmark as sensitive' : 'Mark sensitive',
-            () => nav.open(sensitivityForm(nav, view, { kind: 'summary', item: each }, reopen))));
+            () => nav.open(sensitivityForm(nav, view, { kind: 'summary', item: each }))));
         }
         if (offers.length) item.append(el('p', {}, ...offers));
       }
       summary.append(item);
     }
     if (!view.onPanel) summary.append(muted('To write a visit summary, add this patient to My patients.'));
-    else if (view.canWrite && !view.summaries.hasStanding) summary.append(el('p', {}, button('Write visit summary', () => nav.open(summaryForm(nav, view, reopen)))));
+    else if (view.canWrite && !view.summaries.hasStanding) summary.append(el('p', {}, link('Write visit summary', () => nav.open(summaryForm(nav, view)), 'sc-btn')));
     holder.append(summary);
   };
   return draw;
 }
 
-// A note's sections, read-only, under the headings it was written with.
-export function sectionsOf(sections) {
+// A note's sections, read-only, under the headings it was written with; an empty one tagged "Left empty".
+function sectionsOf(sections) {
   const part = el('section', { className: 'sc-note' });
   if (sections.length && sections[0].title === 'History') part.append(muted('Earlier format: History, Assessment and Plan.'));
-  for (const section of sections) part.append(el('h3', { textContent: section.title }), el('p', { className: 'sc-note__text', textContent: section.text }));
+  for (const section of sections) {
+    part.append(el('h3', { textContent: section.title }), section.text?.trim()
+      ? el('p', { className: 'sc-note__text', textContent: section.text })
+      : el('p', { className: 'sc-note__text' }, tag('Left empty')));
+  }
   return part;
 }
 
@@ -369,41 +338,34 @@ function summaryParts(summary) {
 // A draft as the server has it, to sign: Confirm signature, with the page's words.
 function draftScreen(draftId) {
   const draw = async (holder, extra, nav) => {
-    const [answer, view] = await Promise.all([ask('notes_draft', { patient: nav.patient.id, draftId }), call('view')]);
-    holder.append(nav.backLink('Back to draft'), heading('Confirm signature'), ...extraNotices(extra));
+    const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });
+    holder.append(nav.backLink('Back to draft'), screenTitle('Confirm signature'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);
     const draft = answer.value;
-    nav.zone = draft.clinicTimeZone;
     holder.append(el('div', { className: 'sc-notedoc' }, sectionsOf(draft.sections)));
     if (draft.signingProblems.length) {
-      holder.append(announced(el('div', { className: 'sc-notice sc-notice--danger' },
-        ...draft.signingProblems.map((problem) => el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not ready to sign.' }), ` ${problem}`))), 'danger'));
+      holder.append(notice('Not ready to sign.', draft.signingProblems.join(' '), 'danger'));
     } else if (draft.canWrite) {
-      holder.append(signForm(nav, draft, view?.status?.account));
+      holder.append(signForm(nav, draft, account));
     }
   };
   return draw;
 }
 
-// Discard draft, a screen of its own as the web's Discard page: the draft as saved, what stands in the way, the
-// at-the-clinic line, and Discard draft; no sign button near it.
+// Discard draft, as the web's Discard page: a screen of its own, no sign button near it.
 function discardScreen(draftId) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });
-    holder.append(nav.backLink('Back to draft'), heading('Discard draft'), ...extraNotices(extra));
+    holder.append(nav.backLink('Back to draft'), screenTitle('Discard draft'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);
     const draft = answer.value;
-    nav.zone = draft.clinicTimeZone;
     holder.append(el('div', { className: 'sc-notedoc' }, sectionsOf(draft.sections)));
     if (draft.discardAtTheClinic) {
-      holder.append(notice('Read-only here.', 'Finish this review at the clinic.', 'warning'));
+      holder.append(notice('Read-only.', 'Discard this draft at the clinic.', 'warning'));
       return;
     }
     if (!draft.canWrite) return;
-    if (draft.discardProblems.length) {
-      holder.append(announced(el('div', { className: 'sc-notice sc-notice--danger' },
-        ...draft.discardProblems.map((problem) => el('p', {}, el('span', { className: 'sc-notice__state', textContent: "Can't be discarded." }), ` ${problem}`))), 'danger'));
-    }
+    if (draft.discardProblems.length) holder.append(notice("Can't be discarded.", draft.discardProblems.join(' '), 'danger'));
     if (draft.openDictation) holder.append(muted('The dictation waiting on this draft is discarded with it.'));
     holder.append(muted("This can't be undone."));
     const place = el('div');
@@ -412,16 +374,17 @@ function discardScreen(draftId) {
       if (done.value || done.failed.kind === 'unknown') nav.wrote = true;
       if (done.value) return nav.fromList(null, { done: done.value.done });
       if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not discarded.') });
-      place.replaceChildren(failureNotice(done.failed, "Can't be discarded.") ?? '');
+      place.replaceChildren(asAnswer(failureNotice(done.failed, "Can't be discarded.")) ?? '');
+      focusAnswer(place);
     }), 'sc-btn sc-btn--danger');
-    holder.append(place, el('div', { className: 'sc-actions' }, discarding));
+    holder.append(place, actions(discarding, link('Cancel', () => nav.back())));
   };
   return draw;
 }
 
 // "I have reviewed this note and sign it as …", "Sensitive", and Sign note.
 function signForm(nav, draft, signer) {
-  const form = el('form', { className: 'sc-form sc-form--wide sc-formcard sc-formcard--wide' });
+  const form = el('form', { className: 'sc-form sc-formcard sc-formcard--wide' });
   const place = el('div');
   const confirmed = el('input', { type: 'checkbox', name: 'confirmed' });
   const sensitive = el('input', { type: 'checkbox', name: 'sensitive' });
@@ -442,8 +405,15 @@ function signForm(nav, draft, signer) {
       }
       if (done.value) return nav.fromList(noteScreen(done.value.noteId, { sensitive: sensitive.checked }), { done: 'Signed.' });
       if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not signed.') });
-      place.replaceChildren(failureNotice(done.failed, 'Not signed.') ?? '');
-      if (done.failed.fields?.confirmed) confirmed.focus();
+      // A box to tick: the cursor there, its words announced; anything else, the answer, with the focus.
+      const shown = failureNotice(done.failed, 'Not signed.');
+      if (done.failed.fields?.confirmed) {
+        place.replaceChildren(shown ?? '');
+        confirmed.focus();
+      } else {
+        place.replaceChildren(asAnswer(shown) ?? '');
+        focusAnswer(place);
+      }
     });
   });
   return form;

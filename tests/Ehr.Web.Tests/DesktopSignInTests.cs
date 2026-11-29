@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.PasskeyFlows;
 
 namespace Ehr.Web.Tests;
@@ -270,7 +271,12 @@ public class DesktopSignInTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore == true);
         var charts = await response.Content.ReadFromJsonAsync<CachedChart[]>(JsonSerializerOptions.Web, Cancel);
-        Assert.Equal(own, Assert.Single(charts!).Id);
+        var chart = Assert.Single(charts!);
+        Assert.Equal(own, chart.Id);
+        // The names apart, for "Family, Given"; Name stays given name first.
+        Assert.NotNull(chart.FamilyName);
+        Assert.NotNull(chart.GivenName);
+        Assert.Equal($"{chart.GivenName} {chart.FamilyName}", chart.Name);
         Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id, patientId: own));
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id, patientId: other));
     }
@@ -374,6 +380,7 @@ public class DesktopSignInTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var signedIn = (await response.Content.ReadFromJsonAsync<SignInResponse>(JsonSerializerOptions.Web, Cancel))!;
         Assert.Equal([StaffRoles.Admin], signedIn.Roles);
+        Assert.Equal("UTC", signedIn.ClinicTimeZone);
         // The lock's record is kept under the account, for the session's 30 days, as a clinician's is.
         Assert.Equal(admin.Id, signedIn.OfflineAccess.ClinicianId);
         Assert.Equal(signedIn.ExpiresAt.ToUnixTimeSeconds(), signedIn.OfflineAccess.ExpiresUnixSeconds);
@@ -508,21 +515,4 @@ public class DesktopSignInTests(WebApps apps) : IClassFixture<WebApps>
         using var pull = await GetAsync(apps.Cloud, Sync, token);
         Assert.Equal(HttpStatusCode.OK, pull.StatusCode);
     }
-
-    static Task<HttpResponseMessage> GetAsync(WebApplicationFactory<Program> app, string path, string token)
-    {
-        var client = CreateClient(app);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client.GetAsync(path, Cancel);
-    }
-
-    internal static Task<HttpResponseMessage> PostAsync(WebApplicationFactory<Program> app, string path, string token)
-    {
-        var client = CreateClient(app);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return client.PostAsync(path, null, Cancel);
-    }
-
-    static async Task<string> ProblemAsync(HttpResponseMessage response) =>
-        (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem;
 }

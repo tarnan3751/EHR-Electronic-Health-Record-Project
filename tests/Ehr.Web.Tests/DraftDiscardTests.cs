@@ -5,7 +5,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ehr.Data.Accounts;
-using Ehr.Testing;
 using Ehr.Web.Api.Dictation;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
@@ -14,7 +13,8 @@ namespace Ehr.Web.Tests;
 
 // Discarding a draft from the note editor ("Discard draft…"): its own page asks once, the draft is then gone from the
 // chart and from every page that opened it, and the desktop's draft sync hears of it. All rows are synthetic.
-public class DraftDiscardTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Notes)]
+public class DraftDiscardTests(WebApps apps)
 {
     const string Text = "Synthetic subjective: to be discarded.";
 
@@ -255,7 +255,7 @@ public class DraftDiscardTests(WebApps apps) : IClassFixture<WebApps>
 
         Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
         var shown = await refused.Content.ReadAsStringAsync(Cancel);
-        Assert.Contains("Can't be discarded. This draft changed elsewhere. It's shown here as it is now. Check it before discarding it.", Words(shown));
+        Assert.Contains("Can't be discarded. This draft changed while the page was open. Check it before discarding.", Words(shown));
         Assert.Contains(Later, Words(shown));
         Assert.DoesNotContain(Text, Words(shown));
         Assert.Equal(3, ShownVersion(shown));
@@ -291,13 +291,13 @@ public class DraftDiscardTests(WebApps apps) : IClassFixture<WebApps>
         foreach (var client in new[] { offSite.Client, forwarded.Client })
         {
             var html = await client.GetStringAsync(path + "/discard", Cancel);
-            Assert.Contains("Read-only here. Finish this review at the clinic.", Words(html));
+            Assert.Contains("Read-only. Discard this draft at the clinic.", Words(html));
             Assert.DoesNotContain("data-discard-draft", html);
             Assert.DoesNotContain("name=\"Version\"", html);
 
             using var refused = await PostDiscardAsync(client, path, Token(html), d.Version);
             Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
-            Assert.Contains("Finish this review at the clinic.", Words(await refused.Content.ReadAsStringAsync(Cancel)));
+            Assert.Contains("Discard this draft at the clinic.", Words(await refused.Content.ReadAsStringAsync(Cancel)));
             Assert.Equal(["pending|1|f|t"], await apps.QueryAsync(Kept, ("id", l.Review)));
         }
 

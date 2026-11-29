@@ -2,7 +2,7 @@
 //! background (sync.rs) while a clinician or an administrator is signed in. The page (frontend/) calls the commands
 //! below and redraws on the "changed" event.
 //!
-//! The window locks (the expansion plan's step 19a; ehr_desktop::lock decides when): after 15 idle minutes, at the
+//! The window locks (ehr_desktop::lock decides when): after 15 idle minutes, at the
 //! sign-in's 12-hour end, when the server ends the session, and at every launch with a sign-in kept. The page covers
 //! itself and keeps everything typed (frontend/js/lock.js); here, the chart reads are refused while it's locked, and sync
 //! carries on. It opens with the password, checked by the server when one answers and otherwise against the hash in
@@ -10,7 +10,7 @@
 //! complete one; after the server ended the session, with a full sign-in only.
 //!
 //! When a server the sign-in was made with says an administrator revoked it, the app deletes everything it keeps on
-//! this computer (the expansion plan's step 20, wipe.rs), says so, and refuses everything else until it's quit. It
+//! this computer (wipe.rs), says so, and refuses everything else until it's quit. It
 //! offers updates from the same servers, never over the lock or a recording (updates.rs).
 
 // Release builds on Windows open no console window alongside the app.
@@ -54,7 +54,7 @@ use store::{Conflict, Phrase, Store};
 const SYNC_EVERY: Duration = Duration::from_secs(10);
 /// How often a session the server ended presents its token (sync.rs), only so that a revocation made afterwards still
 /// reaches this computer: one refused request every 5 minutes, which records no audit event and counts towards no
-/// lockout on the server (step 20's final review).
+/// lockout on the server.
 const ENDED_EVERY: Duration = Duration::from_secs(5 * 60);
 
 struct App {
@@ -79,7 +79,7 @@ struct App {
     updates: updates::Updates,
 }
 
-/// Said when the app starts with servers other than the ones the kept sign-in was made with (step 19a's final review).
+/// Said when the app starts with servers other than the ones the kept sign-in was made with.
 const OTHER_SERVERS: &str = "Signed out. The servers changed since you signed in.";
 
 /// What the commands that read the offline charts answer while the window is locked.
@@ -87,13 +87,15 @@ const LOCKED: &str = "Locked.";
 
 impl App {
     fn store(&self) -> Result<MutexGuard<'_, Store>, String> {
+        self.store_mutex().map(store::lock)
+    }
+
+    /// The store, not yet locked; or that everything here was deleted, or that it couldn't be opened.
+    fn store_mutex(&self) -> Result<&Mutex<Store>, String> {
         if self.deleted().is_some() {
             return Err(DELETED.to_owned());
         }
-        self.store
-            .as_ref()
-            .map(store::lock)
-            .map_err(|problem| format!("The local database couldn't be opened ({problem})."))
+        self.store.as_ref().map_err(|problem| no_data(problem))
     }
 
     fn sync(&self) -> Result<&sync::Sync, String> {
@@ -275,8 +277,10 @@ struct Status {
     /// The server that answered; none while offline.
     server: Option<String>,
     problem: Option<String>,
-    /// When the round ended, in milliseconds since 1970, for the page to show in local time.
+    /// When the round ended, in milliseconds since 1970, for the page to show on the clinic's clock.
     checked_at: Option<u64>,
+    /// The clinic's time zone, an IANA name, from the sign-in; none while signed out or from an older server's.
+    clinic_time_zone: Option<String>,
 }
 
 #[derive(Serialize, Default)]
@@ -344,6 +348,11 @@ fn view(app: State<'_, App>) -> Result<View, String> {
         },
         status: Status {
             account: app.sync.as_ref().ok().and_then(sync::Sync::account),
+            clinic_time_zone: app
+                .sync
+                .as_ref()
+                .ok()
+                .and_then(sync::Sync::clinic_time_zone),
             ..app.status().clone()
         },
     })
@@ -361,10 +370,7 @@ async fn download_panel(app: State<'_, App>, handle: AppHandle) -> Result<(), St
     app.unlocked()?;
     let sync = app.sync()?;
     let downloaded = sync.download_panel().await;
-    app.take_ending(&handle);
-    if sync.take_update_required() {
-        app.updates.check_now();
-    }
+    app.after_request(&handle);
     let downloaded = downloaded?;
     let mut store = app.store()?;
     patients::keep_download(sync, &mut store, &downloaded)?;
@@ -396,7 +402,15 @@ fn offline_chart(app: State<'_, App>, patient: Uuid) -> Result<OfflineChart, Str
 }
 
 /// Said to an account that isn't a clinician's; the page doesn't offer the Patients view (frontend/js/views.js).
-const PATIENTS_ARE_FOR_CLINICIANS: &str = "Patients are for clinicians.";
+const PATIENTS_ARE_FOR_CLINICIANS: &str = asking::NOT_CLINICIAN;
+
+/// What the commands that need the local database say when it couldn't be opened; `problem` goes to the detail line.
+fn no_data(problem: &str) -> String {
+    sync::detail("open the local database", problem);
+    NO_DATA.to_owned()
+}
+
+const NO_DATA: &str = "SwiftChart couldn't open its data. Quit SwiftChart and open it again.";
 
 impl App {
     /// What the Patients view's commands use, once the window is unlocked and the session is a clinician's within its
@@ -411,14 +425,10 @@ impl App {
             return Err(PATIENTS_ARE_FOR_CLINICIANS.to_owned());
         }
         sync.with_clinician(None, |_| Ok(()))?;
-        let store = self
-            .store
-            .as_ref()
-            .map_err(|problem| format!("The local database couldn't be opened ({problem})."))?;
-        Ok((sync, store))
+        Ok((sync, self.store_mutex()?))
     }
 
-    /// After a request a person asked for: the sign-in's end goes to the lock, and a too-old build to the update check.
+    /// After a request or a sync round: the sign-in's end goes to the lock, and a too-old build to the update check.
     fn after_request(&self, handle: &AppHandle) {
         self.take_ending(handle);
         if self.sync().is_ok_and(sync::Sync::take_update_required) {
@@ -621,10 +631,9 @@ async fn change_panel_in(
     changed
 }
 
-/// What the lock loop does each second, and lock_now at once: a chart under emergency access goes at the lock, a
-/// sign-out, and its access's end (patients.rs).
-fn drop_emergency_unless_open(app: &App) {
-    let state = app.lock_view().state;
+/// What the lock loop does each second with the lock's `state` (LockView::state): a chart under emergency access goes
+/// at the lock, a sign-out, and its access's end (patients.rs).
+fn drop_emergency_unless_open(app: &App, state: &str) {
     if let Ok(sync) = app.sync() {
         patients::forget_held_unless(sync, state == "unlocked" || state == "warning");
     }
@@ -801,7 +810,7 @@ async fn sign_out_in(app: &App) -> Result<(), String> {
 #[tauri::command]
 async fn sign_out(app: State<'_, App>, handle: AppHandle) -> Result<(), String> {
     let signed_out = sign_out_in(&app).await;
-    // A server that says the sign-in was revoked: everything here is deleted instead (step 20's final review).
+    // A server that says the sign-in was revoked: everything here is deleted instead.
     app.take_ending(&handle);
     if app.deleted().is_some() {
         return Ok(());
@@ -1075,7 +1084,7 @@ fn open_in_browser(app: State<'_, App>) -> Result<(), String> {
 /// answered a round, in the computer's browser.
 fn open_web(app: &App, path: &str) -> Result<(), String> {
     let server = app.status().server.clone();
-    let server = server.ok_or("Not opened. No server can be reached.")?;
+    let server = server.ok_or("Not opened. Offline.")?;
     let mut browser = browser_command(&format!("{server}{path}"))
         .and_then(|mut command| command.spawn().ok())
         .ok_or(NOT_OPENED)?;
@@ -1136,9 +1145,8 @@ fn times() -> lock::Times {
 /// build, which has no record of the lock's (ehr_desktop::unlock), is forgotten here: the server ends it at its 12
 /// hours anyway, and the person signs in again. A record with no sign-in goes too. So does a sign-in made with other
 /// servers than the app has now (a build made for others, or EHR_SYNC_SERVERS in a development build), before anything
-/// is sent to them: any server can answer yes to a
-/// password, and only those the sign-in was made with may answer for the lock (step 19a's final review). The second
-/// value says why, when that's the reason.
+/// is sent to them: any server can answer yes to a password, and only those the sign-in was made with may answer for
+/// the lock. The second value says why, when that's the reason.
 fn starting_lock(
     store: &Result<Mutex<Store>, String>,
     sync: &Result<sync::Sync, String>,
@@ -1190,9 +1198,8 @@ async fn lock_in_background(handle: AppHandle) {
     let mut shown = None;
     loop {
         every.tick().await;
-        // A chart under emergency access goes at the lock, a sign-out, and its access's end (patients.rs).
-        drop_emergency_unless_open(&app);
         let view = app.lock_view();
+        drop_emergency_unless_open(&app, view.state);
         let showing = (view.state, view.need, view.last, view.sign_in_ended);
         if shown != Some(showing) {
             shown = Some(showing);
@@ -1222,7 +1229,7 @@ fn save(app: &App, edit: Option<(Uuid, i64)>, shortcut: &str, body: &str) -> Res
             .iter()
             .any(|phrase| phrase.shortcut == normalized && Some(phrase.id) != id)
     {
-        problems.insert("shortcut", "This shortcut is already in use.");
+        problems.insert("shortcut", "Shortcut is already in use.");
     }
     if !problems.is_empty() {
         return Ok(Save::Problems { problems });
@@ -1260,10 +1267,7 @@ async fn sync_in_background(handle: AppHandle) {
     loop {
         let report = client.round(store).await;
         // Before the page hears of the round: a session the server ended locks the window, rather than clear it.
-        app.take_ending(&handle);
-        if client.take_update_required() {
-            app.updates.check_now();
-        }
+        app.after_request(&handle);
         if app.deleted().is_some() {
             // Wiped: nothing more is sent, or kept.
             return;
@@ -1474,6 +1478,7 @@ mod tests {
     use keyring_core::mock;
 
     use super::*;
+    use crate::test_support::{Concurrent, FakeServer, test_app, unlocked_lock};
 
     const CLINICIAN: &str = "018f0000-0000-7000-8000-0000000000c1";
     const SIGNED_IN_WITH: &str = "https://ehr.example.com:8443";
@@ -1558,7 +1563,7 @@ mod tests {
         )
     }
 
-    /// Step 19a's final review, the reviewer's case: with the window locked, someone at the computer starts the app again
+    /// With the window locked, someone at the computer starts the app again
     /// with EHR_SYNC_SERVERS naming a server of their own that answers yes to anything. The app forgets the kept sign-in
     /// before anything is sent, says why, and keeps no record that could open the lock; the password, any password, then
     /// goes nowhere, and the stand-in never hears from the app, the token least of all.
@@ -1582,7 +1587,7 @@ mod tests {
         assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing reached it");
     }
 
-    /// Step 19a's final review: started again with the servers the sign-in was made with, the record of them survives the
+    /// Started again with the servers the sign-in was made with, the record of them survives the
     /// restart and the app opens on the lock, for the password, with the sign-in kept.
     #[test]
     fn with_the_servers_it_was_made_with_a_kept_sign_in_starts_locked() {
@@ -1627,7 +1632,7 @@ mod tests {
         );
     }
 
-    /// Step 20's final review: a session the server ended, its token kept for a revocation to reach, starts on the lock
+    /// A session the server ended, its token kept for a revocation to reach, starts on the lock
     /// for a full sign-in only, and opens nothing until then.
     #[test]
     fn a_kept_session_the_server_ended_starts_locked_for_a_full_sign_in() {
@@ -1661,18 +1666,7 @@ mod tests {
         );
         let (lock, notice) = starting_lock(&store, &sync);
         assert_eq!(notice, None);
-        let app = App {
-            store,
-            sync,
-            status: Mutex::new(Status::default()),
-            wake: Notify::new(),
-            lock: Mutex::new(lock),
-            notice: Mutex::new(None),
-            database: None,
-            deleted: Mutex::new(None),
-            version: "0.2.0".to_owned(),
-            updates: updates::Updates::default(),
-        };
+        let app = test_app(store, sync, lock);
 
         let locked = app.lock_view();
         let wrong = open_here(&app, "not the password".to_owned()).await;
@@ -1697,18 +1691,7 @@ mod tests {
         let (store, sync) =
             kept_session_with_roles(vec![SIGNED_IN_WITH.to_owned()], 4_102_444_800, false, roles);
         let (lock, _) = starting_lock(&store, &sync);
-        App {
-            store,
-            sync,
-            status: Mutex::new(Status::default()),
-            wake: Notify::new(),
-            lock: Mutex::new(lock),
-            notice: Mutex::new(None),
-            database: None,
-            deleted: Mutex::new(None),
-            version: "0.2.0".to_owned(),
-            updates: updates::Updates::default(),
-        }
+        test_app(store, sync, lock)
     }
 
     /// Every Patients command checks the lock first: while it's up, nothing is read from the store or asked of a
@@ -1758,20 +1741,8 @@ mod tests {
             false,
             Some(&["Clinician"]),
         );
-        let mut lock = Lock::new(times(), Some(SystemTime::now()), false, Moment::now());
-        lock.unlocked(Moment::now());
-        App {
-            store,
-            sync,
-            status: Mutex::new(Status::default()),
-            wake: Notify::new(),
-            lock: Mutex::new(lock),
-            notice: Mutex::new(None),
-            database: None,
-            deleted: Mutex::new(None),
-            version: "0.2.0".to_owned(),
-            updates: updates::Updates::default(),
-        }
+        let lock = unlocked_lock();
+        test_app(store, sync, lock)
     }
 
     /// A chart under emergency access, as the patients API answers it.
@@ -1806,7 +1777,7 @@ mod tests {
                         wall: SystemTime::now() + Duration::from_secs(60 * 60),
                     };
                     app.lock().tick(later);
-                    drop_emergency_unless_open(&app);
+                    drop_emergency_unless_open(&app, app.lock_view().state);
                 }
                 "lock now" => {
                     lock_now_in(&app);
@@ -1831,45 +1802,18 @@ mod tests {
     /// and nothing is held. Answered while nothing changed, it is held.
     #[tokio::test]
     async fn an_emergency_chart_answered_after_the_lock_or_another_sign_in_is_not_held() {
-        use std::io::Write;
         let patient: Uuid = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
         for meanwhile in ["nothing", "the lock", "another sign-in"] {
-            let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-            let (go, going) = std::sync::mpsc::channel::<()>();
-            let going = std::sync::Arc::new(std::sync::Mutex::new(going));
-            // A connection each, on threads of their own, so the sign-in is answered while the chart's request waits.
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let (heard, going) = (heard.clone(), std::sync::Arc::clone(&going));
-                    std::thread::spawn(move || {
-                        let stream = stream.unwrap();
-                        let request = crate::test_support::read_request(&stream);
-                        let body = if request.0.starts_with("POST /api/desktop/sign-in") {
-                            serde_json::json!({ "token": "another-token", "displayName": "Dr. Other",
-                                "expiresAt": "2099-01-01T00:00:00Z", "roles": ["Clinician"],
-                                "offlineAccess": { "clinicianId": CLINICIAN, "expiresUnixSeconds": 4_102_444_800u64 } })
-                            .to_string()
-                        } else {
-                            heard.send(()).unwrap();
-                            going.lock().unwrap().recv().unwrap();
-                            emergency_answer()
-                        };
-                        write!(
-                            &stream,
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                             Connection: close\r\n\r\n{body}",
-                            body.len()
-                        )
-                        .unwrap();
-                    });
-                }
-            });
+            let Concurrent { url, mut heard, go } = FakeServer::start_concurrent(
+                serde_json::json!({ "token": "another-token", "displayName": "Dr. Other",
+                    "expiresAt": "2099-01-01T00:00:00Z", "roles": ["Clinician"],
+                    "offlineAccess": { "clinicianId": CLINICIAN, "expiresUnixSeconds": 4_102_444_800u64 } }),
+                (200, emergency_answer()),
+            );
             let app = emergency_app(&url);
 
             let (opened, ()) = tokio::join!(emergency_chart_in(&app, patient, 7), async {
-                hearing.recv().await.unwrap();
+                heard.recv().await.unwrap();
                 match meanwhile {
                     "the lock" => {
                         lock_now_in(&app);
@@ -1930,20 +1874,8 @@ mod tests {
                 false,
                 Some(&["Clinician"]),
             );
-            let mut lock = Lock::new(times(), Some(SystemTime::now()), false, Moment::now());
-            lock.unlocked(Moment::now());
-            let app = App {
-                store,
-                sync,
-                status: Mutex::new(Status::default()),
-                wake: Notify::new(),
-                lock: Mutex::new(lock),
-                notice: Mutex::new(None),
-                database: None,
-                deleted: Mutex::new(None),
-                version: "0.2.0".to_owned(),
-                updates: updates::Updates::default(),
-            };
+            let lock = unlocked_lock();
+            let app = test_app(store, sync, lock);
 
             let (searched, ()) =
                 tokio::join!(search_patients_in(&app, "Synth", "", "", false), async {
@@ -2001,18 +1933,7 @@ mod tests {
                 roles,
             );
             let (lock, _) = starting_lock(&store, &sync);
-            let app = App {
-                store,
-                sync,
-                status: Mutex::new(Status::default()),
-                wake: Notify::new(),
-                lock: Mutex::new(lock),
-                notice: Mutex::new(None),
-                database: None,
-                deleted: Mutex::new(None),
-                version: "0.2.0".to_owned(),
-                updates: updates::Updates::default(),
-            };
+            let app = test_app(store, sync, lock);
             let view = app.lock_view();
             assert!(view.clinician, "{roles:?}");
             assert_eq!(view.admin, admin, "{roles:?}");
@@ -2022,7 +1943,7 @@ mod tests {
         }
     }
 
-    /// Step 20's final review: once everything here was deleted, every command is refused but the page's view and Quit,
+    /// Once everything here was deleted, every command is refused but the page's view and Quit,
     /// a command added later included.
     #[test]
     fn after_deletion_only_the_view_and_quit_are_open() {

@@ -271,10 +271,10 @@ public class OffSiteOutageTests(WebApps apps) : IClassFixture<WebApps>
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         await ShipAsync(apps.CloudCutOff);
 
-        var panel = await DesktopPatientsApiTests.ReadAsync<Ehr.Web.Api.Desktop.PatientList>(apps.CloudCutOff, "/api/desktop/patients/panel", token);
-        var search = await DesktopPatientsApiTests.ReadAsync<Ehr.Web.Api.Desktop.PatientList>(
+        var panel = await DesktopHttp.ReadAsync<Ehr.Web.Api.Desktop.PatientList>(apps.CloudCutOff, "/api/desktop/patients/panel", token);
+        var search = await DesktopHttp.ReadAsync<Ehr.Web.Api.Desktop.PatientList>(
             apps.CloudCutOff, $"/api/desktop/patients/search?mrn={WebApps.MrnOf(patient)}", token);
-        var chart = await DesktopPatientsApiTests.ReadAsync<Ehr.Web.Api.Desktop.ChartAnswer>(apps.CloudCutOff, $"/api/desktop/patients/{patient}/chart", token);
+        var chart = await DesktopHttp.ReadAsync<Ehr.Web.Api.Desktop.ChartAnswer>(apps.CloudCutOff, $"/api/desktop/patients/{patient}/chart", token);
 
         Assert.Equal(patient, Assert.Single(panel.Patients).Id);
         Assert.Equal(patient, Assert.Single(search.Patients).Id);

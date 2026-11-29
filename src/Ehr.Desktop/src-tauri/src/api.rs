@@ -96,10 +96,13 @@ pub struct Session {
     pub roles: Option<Vec<String>>,
     /// The server refused the token, without saying an administrator revoked it (the account disabled, its password or
     /// authenticator changed, the 30 days over): the session opens nothing here any more, but the token is kept and
-    /// presented now and then, so that a revocation made afterwards still reaches this computer (the expansion plan's
-    /// step 20, its final review).
+    /// presented now and then, so that a revocation made afterwards still reaches this computer.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ended: bool,
+    /// The clinic's time zone, an IANA name, which the window's own times are written in. Older servers and previously
+    /// saved sessions lack it: the next sign-in brings it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clinic_time_zone: Option<String>,
 }
 
 impl Session {
@@ -143,7 +146,7 @@ pub struct Refusal {
 /// `watermark`, kept but deciding nothing, since two answers with different data can carry the same one; and, from a
 /// server new enough to send it, its write-ahead-log `position` as PostgreSQL prints it ("16/B374D848"), which orders
 /// answers (ehr_desktop::charts::replaces). The patients API's answers carry it, and so does its refusal of a chart.
-#[derive(Deserialize, Debug, PartialEq, Clone)]
+#[derive(Deserialize, Serialize, Debug, PartialEq, Clone)]
 pub struct CopyOf {
     pub site: String,
     #[serde(default)]

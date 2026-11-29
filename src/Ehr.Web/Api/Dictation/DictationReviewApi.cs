@@ -181,7 +181,7 @@ public static partial class DictationApi
         catch (DbUpdateException error) when (error.InnerException is PostgresException
         { SqlState: PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.CheckViolation })
         {
-            return Refuse(409, "review_conflict", "This draft or review changed or was signed. Your displayed work is still here; compare the saved draft before retrying.");
+            return Refuse(409, "review_conflict", "This draft or review changed or was signed. Compare the saved draft before trying again.");
         }
     }
 

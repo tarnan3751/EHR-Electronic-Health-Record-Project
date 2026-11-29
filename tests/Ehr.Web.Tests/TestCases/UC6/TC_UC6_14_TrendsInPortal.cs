@@ -22,8 +22,8 @@ namespace Ehr.Web.Tests.TestCases.UC6;
 //   2. The patient opens "Test results".
 //   3. The other patient opens "Test results".
 // Expected result: Step 2: the list has the two hemoglobin results and no vital sign; "Over time" has a chart for
-//   hemoglobin ("Latest 13.5 g/dL, up from 9.1"); "Vital signs" has a chart for heart rate ("Latest 64 per minute, down
-//   from 72") and none for blood pressure, taken once; each chart is an SVG with its values in a table, and the page
+//   hemoglobin ("Latest 13.5 g/dL. First 9.1 g/dL"); "Vital signs" has a chart for heart rate ("Latest 64 per minute. First
+//   72 per minute.") and none for blood pressure, taken once; each chart is an SVG with its values in a table, and the page
 //   has no script and no inline style. Step 3: "No test results yet." and no chart.
 // Creator: Tahseen Arnan
 public class TC_UC6_14_TrendsInPortal(WebApps apps) : IClassFixture<WebApps>
@@ -51,8 +51,8 @@ public class TC_UC6_14_TrendsInPortal(WebApps apps) : IClassFixture<WebApps>
         Assert.DoesNotContain("blood pressure", list);
         Assert.Matches($"(?s)<h2>Over time</h2>.*?data-trend=\"{Hemoglobin}\".*?<h2>Vital signs</h2>.*?data-trend=\"{VitalTests.HeartRate}\"", page);
         Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(page, "<figure class=\"sc-trend\"").Count);
-        Assert.Contains("Latest 13.5 g/dL, up from 9.1.", Words(page));
-        Assert.Contains("Latest 64 per minute, down from 72.", Words(page));
+        Assert.Contains("Latest 13.5 g/dL. First 9.1 g/dL.", Words(page));
+        Assert.Contains("Latest 64 per minute. First 72 per minute.", Words(page));
         Assert.DoesNotContain($"data-trend=\"{VitalTests.Systolic}\"", page);
         Assert.Matches("(?s)<svg class=\"sc-trend__chart\"[^>]*role=\"img\".*?<summary>The values as a table</summary>", page);
         Assert.DoesNotContain(" style=", page);

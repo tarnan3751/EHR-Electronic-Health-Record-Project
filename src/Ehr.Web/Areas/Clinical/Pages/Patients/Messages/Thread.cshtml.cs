@@ -1,4 +1,3 @@
-using Ehr.Data.Messaging;
 using Ehr.Domain.Accounts;
 using Ehr.Domain.Messaging;
 using Ehr.Domain.Patients;

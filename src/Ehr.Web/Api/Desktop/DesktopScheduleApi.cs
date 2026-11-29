@@ -8,50 +8,24 @@ using Ehr.Domain.Phi;
 using Ehr.Domain.Scheduling;
 using Ehr.Domain.Time;
 using Ehr.Web.Forwarding;
-using Microsoft.EntityFrameworkCore;
+using static Ehr.Web.Api.Desktop.DesktopAnswers;
 
 namespace Ehr.Web.Api.Desktop;
 
 // The desktop app's schedule: what the web's schedule pages offer a clinician (Areas/Clinical/Pages/Schedule: the day,
-// one appointment and its changes, and booking), for the desktop to draw as its own screens. Every rule is the
-// schedule's domain service's, the one those pages call (AppointmentDesk): whose day and which reasons are shown, who may
-// open and change an appointment and book one, and what is wrong with a form, in the pages' words. The JSON is in
-// DesktopScheduleContract.cs.
+// one appointment and its changes, and booking), by the rules DesktopApi says every route shares and the schedule's
+// domain service's (AppointmentDesk). The JSON is in DesktopScheduleContract.cs.
 //
-//   GET  /api/desktop/schedule?clinician=&day=                              a clinician's day (the schedule page)
-//   GET  /api/desktop/patients/{patientId}/appointments/{id}                one appointment (its page)
-//   POST /api/desktop/patients/{patientId}/appointments/{id}/check-in       Check in
-//   POST /api/desktop/patients/{patientId}/appointments/{id}/no-show        Mark as a no-show
-//   POST /api/desktop/patients/{patientId}/appointments/{id}/reschedule     Save new time
-//   POST /api/desktop/patients/{patientId}/appointments/{id}/cancel         Cancel appointment
-//   GET  /api/desktop/patients/{patientId}/appointments/new                 the booking form (Book appointment)
-//   POST /api/desktop/patients/{patientId}/appointments                     Book appointment
-//
-// The day has no gate, as its page has none: each patient it names is a recorded read with the schedule's part
-// (PhiReader.ScheduleAsync), and a reason for a colleague's patient off the clinician's panel is left out. An appointment
-// is behind the chart's gate, as its page is (AppointmentDesk.OpenAsync, ChartAccess), before anything about it is read:
-// viewing needs the chart open (the patient on the panel, or the clinician's emergency access in force), and a chart not
-// open gets the chart's 403 (DesktopPatientsApi.NotOpen's body), reading and recording nothing; a change needs the
-// patient on the panel, and under emergency access alone gets a 403 with the page's words for that (PanelOnly). Booking
-// needs the patient on the panel, as its page does, the chart's 403 for a chart not open and PanelOnly under emergency
-// access. An appointment that isn't the patient's in the path, or nobody's, is a 404, as the page's unknown appointment.
-//
-// What is recorded is what the pages record: the appointment's GET one read of the patient with the appointments' part;
-// each change that read (the page's post reads it first), the write the trigger records, and the read of the
-// appointment as it now is, which the answer carries (the page's redirect reads it again); the booking form's GET and
-// POST the patient's header read with the appointments' part, and the POST the booking's write.
-//
-// Reads are GETs, each in one repeatable-read snapshot whose copy it names (CopyOf), so the cloud app answers them from
-// its copy while the clinic can't be reached, as it answers the pages' reads. Writes are POSTs in one transaction, which
-// the cloud app forwards to the clinic's server, the one that can save, and refuses with a 503 Refusal while it can't
-// (CloudForwardingMiddleware covers everything under /api/desktop/patients). Field errors are a 400 ValidationProblem by
-// the form's field names in camelCase; a time the clinician is already booked for is the same with a 409, as the page
-// answers it; a change to an appointment someone else changed first is a 409 Refusal (ScheduleRefusalCodes.Changed),
-// and nothing is saved. A check-in or no-show the schedule's rule refuses at this time (AppointmentDesk: check-in on the
-// appointment's clinic day, a no-show once its start has passed) is a 409 Refusal in the page's words
+// The day has no gate, as its page has none: each patient it names is a recorded read with the schedule's part, and a
+// reason for a colleague's patient off the clinician's panel is left out. Viewing an appointment needs the chart open; a
+// change or a booking needs the patient on the panel, and under emergency access alone gets a 403 in the page's words.
+// An appointment that isn't the patient's in the path, or nobody's, is a 404. Each change records the page post's read,
+// its write and the read of the appointment as it now is, which the answer carries (the page's redirect reads it again).
+// A time the clinician is already booked for is a ValidationProblem with a 409, as the page answers it; a change to an
+// appointment someone else changed first is a 409 Refusal (ScheduleRefusalCodes.Changed), and nothing is saved.
+// A check-in off the appointment's clinic day, or a no-show before its start, is a 409 Refusal in the page's words
 // (ScheduleRefusalCodes.NotNow), and nothing is saved; the appointment's answer says which it allows now (canCheckIn,
-// canNoShow). Nothing is cached. All of it is under the desktop's data group (DesktopApi): the Desktop and
-// DesktopClinician policies, so a clinician's token only, and the minimum version.
+// canNoShow).
 public static class DesktopScheduleApi
 {
     public const string Path = "/api/desktop/schedule";
@@ -71,9 +45,9 @@ public static class DesktopScheduleApi
     }
 
     static Task<IResult> DayAsync(
-        string? clinician, string? day, EhrDbContext db, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic,
+        string? clinician, string? day, EhrDbContext db, PhiReader phi, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             // A clinician that isn't an ID is none asked for, as the page binds it.
             var shown = await desk.DayAsync(user.UserId!.Value, Guid.TryParse(clinician, out var asked) ? asked : null, day, cancellationToken);
@@ -87,9 +61,9 @@ public static class DesktopScheduleApi
         }, cancellationToken);
 
     static Task<IResult> AppointmentAsync(
-        Guid patientId, Guid id, EhrDbContext db, AppointmentDesk desk, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
+        Guid patientId, Guid id, EhrDbContext db, PhiReader phi, AppointmentDesk desk, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var opening = await desk.OpenAsync(id, changing: false, patientId, cancellationToken);
             return copy => opening.Access == AppointmentAccess.Open
@@ -136,8 +110,7 @@ public static class DesktopScheduleApi
             var done = await change(opening.Detail!);
             if (done.Refused is { } reason)
             {
-                return Results.Json(
-                    new Refusal($"{AppointmentDesk.NotSaved} {reason}", ScheduleRefusalCodes.NotNow), statusCode: StatusCodes.Status409Conflict);
+                return Refusing(StatusCodes.Status409Conflict, $"{AppointmentDesk.NotSaved} {reason}", ScheduleRefusalCodes.NotNow);
             }
 
             if (done.Errors.Count > 0)
@@ -147,7 +120,7 @@ public static class DesktopScheduleApi
 
             if (done.Result != AppointmentResult.Saved)
             {
-                return Results.Json(new Refusal(AppointmentDesk.Changed, ScheduleRefusalCodes.Changed), statusCode: StatusCodes.Status409Conflict);
+                return Refusing(StatusCodes.Status409Conflict, AppointmentDesk.Changed, ScheduleRefusalCodes.Changed);
             }
 
             // Read after the change, in its transaction, as the page's redirect reads it. Saved, the change stands even if
@@ -158,9 +131,9 @@ public static class DesktopScheduleApi
         }, cancellationToken);
 
     static Task<IResult> BookingFormAsync(
-        Guid patientId, EhrDbContext db, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
+        Guid patientId, EhrDbContext db, PhiReader phi, AppointmentDesk desk, UserContext user, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, phi, async () =>
         {
             var opening = await desk.OpenBookingAsync(patientId, cancellationToken);
             if (opening.Access != AppointmentAccess.Open)
@@ -224,7 +197,7 @@ public static class DesktopScheduleApi
         allergies.Any(a => a.Code != AllergyIntolerance.NoKnownAllergy) ? "listed" : allergies.Count > 0 ? "none-known" : "not-recorded");
 
     static WhenForm Form(ClinicTime clinic) =>
-        new(Appointments.Lengths, $"Time, {clinic.ClockName}", Appointments.MaximumLength, Appointments.MaximumReasonLength);
+        new(Appointments.Lengths, $"Time ({clinic.ClockName})", Appointments.MaximumLength, Appointments.MaximumReasonLength);
 
     static string Day(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -240,7 +213,7 @@ public static class DesktopScheduleApi
     static IResult Refused(AppointmentAccess access, OnPremStatus onPrem, string panelOnly, CopyOf? copy = null) => access switch
     {
         AppointmentAccess.Missing => Results.NotFound(),
-        AppointmentAccess.PanelOnly => Results.Json(new Refusal(panelOnly, ScheduleRefusalCodes.PanelOnly, copy), statusCode: StatusCodes.Status403Forbidden),
+        AppointmentAccess.PanelOnly => Refusing(StatusCodes.Status403Forbidden, panelOnly, ScheduleRefusalCodes.PanelOnly, copy),
         _ => DesktopPatientsApi.NotOpen(onPrem, copy),
     };
 }

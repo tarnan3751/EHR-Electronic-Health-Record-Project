@@ -219,7 +219,7 @@ public sealed class VitalSigns(EhrDbContext db)
             }
             else if (value < least || value > most)
             {
-                errors[code] = $"{label} must be {least:0.#} to {most:0.#} {unit}.";
+                errors[code] = $"{label} must be {least:0.#} to {Units.After($"{most:0.#}", unit)}.";
             }
             else
             {
@@ -428,9 +428,9 @@ public sealed class Trend
     string SummaryOn(Func<DateTimeOffset, string> day)
     {
         var (first, last) = (Points[0], Points[^1]);
-        var change = last.Value == first.Value ? "the same as" : last.Value > first.Value ? "up from" : "down from";
+        // The first value in the range, by name: never "up from", which the chart's panel says of the reading before.
         return $"{Title}, {Points.Count} values from {day(first.At)} to {day(last.At)}. "
-            + $"Latest {last.Value:0.####}{(Unit is null ? "" : " " + Unit)}, {change} {first.Value:0.####}."
+            + $"Latest {Units.After($"{last.Value:0.####}", Unit)}. First {Units.After($"{first.Value:0.####}", Unit)}."
             + (HasRange ? IsScreening ? $" Needs follow-up at or above {High:0.####}{(Unit is null ? "" : " " + Unit)}." : $" Reference range {RangeText}." : "")
             + (RangesDiffer ? " That range is for the latest reading. Earlier ones are marked against the range for the patient's age then." : "");
     }
@@ -477,6 +477,15 @@ public static class Units
         "10*6/uL" => "10⁶/µL",
         "m[IU]/L" => "mIU/L",
         _ => ucum,
+    };
+
+    // A value with its unit as text writes it: "72 per minute", "98%" (a percent sign follows the number), or the
+    // value alone with no unit.
+    public static string After(string value, string? unit) => unit switch
+    {
+        null or "" => value,
+        "%" => value + unit,
+        _ => $"{value} {unit}",
     };
 
     // The portal's name for the same forms, from when only patients were shown UCUM's print form.
