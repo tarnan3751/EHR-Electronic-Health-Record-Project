@@ -193,10 +193,14 @@ struct ReviewRequest<'a> {
 
 /// The administrator's items in the inbox, up to `limit`, and whether there are more.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AdminInbox {
     pub items: Vec<AdminInboxItem>,
     pub more: bool,
     pub limit: i64,
+    /// The clinic's time zone, an IANA name, which the page writes the items' times in; none from an older server.
+    #[serde(default)]
+    pub clinic_time_zone: Option<String>,
 }
 
 /// One item: the patient by ID only; the access an emergency access item asks to be reviewed; the page's note beside
@@ -565,7 +569,7 @@ mod tests {
                 "id": ACCESS, "kind": "emergency_access_review", "kindName": "Emergency access",
                 "summary": "Review an emergency access.", "createdAt": "2026-11-28T11:00:00+00:00",
                 "doneAt": null, "patientId": null, "emergencyAccessId": ACCESS, "note": null }],
-                "more": false, "limit": 100 }),
+                "more": false, "limit": 100, "clinicTimeZone": "America/Chicago" }),
             _ => json!({ "message": "Done." }),
         };
         (200, answer.to_string())
@@ -630,6 +634,7 @@ mod tests {
         .unwrap();
         let items = inbox(&sync, false).await.unwrap();
         assert_eq!(items.items[0].emergency_access_id, Some(access));
+        assert_eq!(items.clinic_time_zone.as_deref(), Some("America/Chicago"));
         inbox(&sync, true).await.unwrap();
 
         let none = || None;
@@ -764,10 +769,7 @@ mod tests {
         let Failed::Unreachable { words } = staff(&admin(&[&address])).await.unwrap_err() else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let not_saved = FakeServer::start(|_| {
             (
@@ -852,8 +854,7 @@ mod tests {
         assert_eq!(
             inbox(&sync, false).await.unwrap_err(),
             Failed::Problem {
-                words: "Couldn't load the inbox. The server answered 429 Too Many Requests."
-                    .to_owned()
+                words: "Try again.".to_owned()
             }
         );
 
@@ -982,5 +983,13 @@ mod tests {
             assert_eq!(first.requests().len(), 3, "{status}: each once");
         }
         assert!(next.requests().is_empty(), "never to the next server");
+    }
+
+    /// An older server's inbox names no clinic time zone: it still reads, with none.
+    #[test]
+    fn an_inbox_without_a_zone_still_reads() {
+        let older: AdminInbox =
+            serde_json::from_value(json!({ "items": [], "more": false, "limit": 100 })).unwrap();
+        assert_eq!(older.clinic_time_zone, None);
     }
 }

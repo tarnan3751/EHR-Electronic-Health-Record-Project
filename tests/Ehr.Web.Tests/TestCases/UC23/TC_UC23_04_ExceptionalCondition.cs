@@ -41,7 +41,7 @@ namespace Ehr.Web.Tests.TestCases.UC23;
 //      edit it into others; open the review on an on-site app set to keep transcripts 3 days.
 // Expected result: Step 1: "Listen to the visit" on the clinic's chart only; off-site, the page's "Unavailable here." notice
 //   and no listening controls; the start refused by the cloud app, nothing forwarded, nothing sent to the service. Step 2:
-//   off-site, "Read-only here." with the review's proposals, no transcript, no decisions and no finishing; the forwarded
+//   off-site, "Read-only." with the review's proposals, no transcript, no decisions and no finishing; the forwarded
 //   decision and finishing refused with "Finish this review at the clinic…", the review still open with its transcript.
 //   Step 2a: each answered as off-site, under every proof: no listening offered, no transcript, everything refused.
 //   Step 3: 503, no consent recorded; then 500, the service's session discarded, no consent or review recorded. Step 3a:
@@ -84,7 +84,7 @@ public class TC_UC23_04_ExceptionalCondition(WebApps apps) : IClassFixture<WebAp
         var d = await DraftAsync(apps);
         var offSite = await SignInAsync(apps.Cloud, await apps.ClinicianAsync(), via: apps.OnPrem);
         var html = await offSite.Client.GetStringAsync(d.ReviewUrl, Cancel);
-        Assert.Contains("Read-only here.</span>", html);
+        Assert.Contains("Read-only.</span>", html);
         Assert.Contains("Finish this review at the clinic.", html);
         Assert.Contains(">Readable only at the clinic.</p>", html);
         Assert.DoesNotContain("clinic&#x27;s network", html);
@@ -158,7 +158,7 @@ public class TC_UC23_04_ExceptionalCondition(WebApps apps) : IClassFixture<WebAp
             Assert.DoesNotContain("Listen to the visit into this draft", await forwarded.Client.GetStringAsync(draft, Cancel));
 
             var html = await forwarded.Client.GetStringAsync(d.ReviewUrl, Cancel);
-            Assert.Contains("Read-only here.</span>", html);
+            Assert.Contains("Read-only.</span>", html);
             Assert.DoesNotContain("What brings you in today?", html);
             Assert.DoesNotContain("data-review-complete", html);
             using var decided = await Decide(forwarded.Client, Token(html), d.ReviewUrl, objective, d.Version, "accepted");

@@ -82,10 +82,9 @@ static class DesktopPatientsApi
     // Under the desktop group (DesktopApi).
     public const string Path = "/api/desktop/patients";
 
-    // The chart not open to the clinician: the Reason page's words, and what can be done, or, while the clinic's server
-    // can't be reached, the page's words for that.
-    static readonly string NotYours =
-        $"Not one of your patients. Break the glass to open their chart: access is audited and lasts {BreakGlass.Duration.TotalHours} hours. The patient can see this access in the portal.";
+    // The chart not open to the clinician: the state alone, since the Reason screen says what follows, or, while the
+    // clinic's server can't be reached, the page's words for that.
+    const string NotYours = "Not one of your patients.";
 
     const string NotYoursNotNow = "Not one of your patients. Breaking the glass needs the clinic's server.";
 

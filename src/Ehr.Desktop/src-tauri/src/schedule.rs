@@ -704,10 +704,7 @@ mod tests {
         else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let not_saved = FakeServer::start(|_| {
             (
@@ -826,8 +823,7 @@ mod tests {
                 .await
                 .unwrap_err(),
             Failed::Problem {
-                words: "Couldn't load the appointment. The server answered 429 Too Many Requests."
-                    .to_owned()
+                words: "Try again.".to_owned()
             }
         );
 

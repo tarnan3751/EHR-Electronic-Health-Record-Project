@@ -29,7 +29,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Reply(Guid patient, Guid thread) => $"/api/desktop/patients/{patient}/messages/{thread}/reply";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     // The inbox lists what the page lists for a clinician, names the patient as it does, and records the same reads; each
     // item says where it opens and whether "Mark done" is offered, as the page does.
@@ -102,7 +102,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             using var again = await PostAsync(apps.OnPrem, $"{Inbox}/{item}/done", token, null);
             Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
-            Assert.Equal("Nothing to mark. That item may already be done.", await ProblemAsync(again));
+            Assert.Equal("Nothing to mark.", await ProblemAsync(again));
         }
 
         Assert.False(await InboxTests.IsDoneAsync(apps, someoneElses));
@@ -163,7 +163,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         {
             using var refused = await PostAsync(apps.OnPrem, $"{Inbox}/{item}/done", token, null);
             Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
-            Assert.Equal("Nothing to mark. That item may already be done.", await ProblemAsync(refused));
+            Assert.Equal("Nothing to mark.", await ProblemAsync(refused));
             Assert.False(await InboxTests.IsDoneAsync(apps, item));
             Assert.Empty(await WritesAsync(dual.Id, item));
         }
@@ -555,7 +555,7 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("Marking an item done needs the clinic's server.", cutInbox.NotNow);
         Assert.False(Assert.Single(cutInbox.Items).MarkDone);
         var cutThread = await DesktopPatientsApiTests.ReadAsync<Conversation>(apps.CloudCutOff, Thread(patient, thread), token);
-        Assert.Equal((false, "Messages can't be sent until the clinic's server is back."), (cutThread.MayReply, cutThread.CannotReply));
+        Assert.Equal((false, "Sending messages needs the clinic's server."), (cutThread.MayReply, cutThread.CannotReply));
         Assert.False((await DesktopPatientsApiTests.ReadAsync<PatientConversations>(apps.CloudCutOff, Threads(patient), token)).MayWrite);
 
         foreach (var (path, body) in new (string, object?)[]

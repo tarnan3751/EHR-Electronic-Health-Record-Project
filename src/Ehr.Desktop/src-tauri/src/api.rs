@@ -100,6 +100,10 @@ pub struct Session {
     /// step 20, its final review).
     #[serde(default, skip_serializing_if = "is_false")]
     pub ended: bool,
+    /// The clinic's time zone, an IANA name, which the window's own times are written in. Older servers and previously
+    /// saved sessions lack it: the next sign-in brings it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clinic_time_zone: Option<String>,
 }
 
 impl Session {

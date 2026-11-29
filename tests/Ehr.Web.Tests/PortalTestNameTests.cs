@@ -109,7 +109,7 @@ public class PortalTestNameTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Contains("Your result is above the normal range (0.4 to 4 mIU/L).", words);
         Assert.DoesNotContain("m[IU]/L", decoded);
         Assert.Contains("Leukocytes, 2 values from", words);
-        Assert.Contains("Latest 7.2 10³/µL, up from 6.1.", words);
+        Assert.Contains("Latest 7.2 10³/µL. First 6.1 10³/µL.", words);
         Assert.Contains("Oxygen saturation (%)", words);
         Assert.Contains("Oxygen saturation, 2 values from", words);
         Assert.DoesNotContain("Arterial blood", words);
