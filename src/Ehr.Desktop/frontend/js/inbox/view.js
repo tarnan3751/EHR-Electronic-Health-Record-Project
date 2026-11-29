@@ -6,8 +6,7 @@
 // A clinician's item names its patient, as the page does, and opens where the page's link goes: the screen of the
 // patient's chart for it (a conversation, messages.js; results and a refill request, orders/; a note and a pre-visit
 // form's answers, their areas'), over the chart in the Patients view, with the way back to the inbox beside the chart's
-// ("Back to chart", "Back to inbox"). While the views registry lets it (views.js, `borrow`), the app bar still has
-// Inbox as the view shown; otherwise the Patients view is chosen, as before.
+// ("Back to chart", "Back to inbox"). The app bar still has Inbox as the current view meanwhile (showView, state.js).
 //
 // "Mark done" is offered where the page offers it, and is sent once. Its answer is one notice, which takes the focus:
 // refused ("Nothing to mark."), not confirmed (the list asked for again, to show whether it was done), or not sent
@@ -20,6 +19,7 @@ import { ask } from '../admin/common.js';
 import { inboxView as administratorsInbox } from '../admin/inbox.js';
 import { openChartAction } from '../patients/actions.js';
 import { showChart } from '../patients/parts.js';
+import { showView } from '../state.js';
 // The chart's Messages action, registered as it loads (patients/actions.js), which a conversation opens.
 import './messages.js';
 
@@ -91,11 +91,10 @@ async function load(focusAt = null) {
 const backToInbox = () => byId('views').querySelector('a[data-view="inbox"]').click();
 
 // The patient's chart, in the Patients view's place, and on it `then`, a screen of the chart's: as the inbox's links go
-// to the patient's pages on the web. Kept under the Inbox in the app bar where the registry allows it (views.js gives
-// each view `borrow(id)`, which shows view `id`'s section while this view's link stays current); otherwise the
-// Patients view is chosen, as the person would.
-function openPatient(item, then = null) {
-  if (!inboxView.borrow?.('patients-view')) byId('views').querySelector('a[data-view="patients-view"]').click();
+// to the patient's pages on the web. The app bar keeps Inbox as the current view meanwhile (showView's `current`,
+// state.js), until the person chooses a view there. Nothing opens if the view on screen keeps the person.
+async function openPatient(item, then = null) {
+  if (!(await showView('patients-view', { current: 'inbox' }))) return;
   showChart({ id: item.patientId, name: item.patientName ?? '', mrn: item.patientMrn ?? '', born: '', onPanel: true });
   if (then) openChartAction(then.id, then.params);
 }
