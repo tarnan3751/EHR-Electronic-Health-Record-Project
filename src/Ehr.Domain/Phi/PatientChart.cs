@@ -292,6 +292,10 @@ public sealed record OrderForm(Patient Patient, IReadOnlyList<AllergyIntolerance
 // read of the patient. More is set when there are more than the page asked for.
 public sealed record DiscontinuedOrders(Patient Patient, IReadOnlyList<AllergyIntolerance> Allergies, IReadOnlyList<DiscontinuedOrder> Orders, bool More);
 
+// A patient's active orders and their lab orders with results in, as the desktop's orders screen lists them, already
+// recorded as one read of the patient.
+public sealed record PatientOrders(Patient Patient, IReadOnlyList<ActiveOrder> Active, IReadOnlyList<Ehr.Domain.Results.ResultedOrder> Resulted);
+
 // Entries of one kind for one patient, as the FHIR API reads them (the expansion plan's step 11), already recorded as
 // one read of the patient. Total counts every entry that matched, of which Entries holds up to the limit asked for;
 // SensitiveLeftOut counts the sensitive ones left out because they weren't asked for.

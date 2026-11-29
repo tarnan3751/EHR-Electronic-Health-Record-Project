@@ -58,16 +58,8 @@ public class ResultsModel(PhiReader phi, PatientAssignments assignments, BreakGl
             return refused;
         }
 
-        DateTimeOffset? collected = DateTime.TryParseExact(CollectedAt, ["yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss"], CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var typed) ? clinic.From(typed) : null;
-        // Only the tests the order reports that still wait for a result: anything else typed is ignored.
-        var waiting = Order.Tests.Where(test => test.Value is null).Select(test => test.Code).ToHashSet(StringComparer.Ordinal);
-        var errors = LabResults.Check(Values.Where(value => waiting.Contains(value.Key)).ToDictionary(), collected, out var values);
-        if (collected is null && typed != default && errors.ContainsKey(nameof(CollectedAt)))
-        {
-            // A time was typed, and the clinic's clocks skip it that day.
-            errors[nameof(CollectedAt)] = "The clocks go forward that day, so that time doesn't exist. Enter another time.";
-        }
+        // Only the tests the order reports that still wait for a result: anything else typed is ignored (LabResults).
+        var errors = LabResults.CheckEntry(Order, Values, CollectedAt, clinic, out var values, out var collected);
 
         if (errors.Count == 0)
         {
@@ -93,7 +85,7 @@ public class ResultsModel(PhiReader phi, PatientAssignments assignments, BreakGl
         }
 
         // Only what was on the page is acknowledged: if a result arrived since, the page is shown again with it.
-        if (Order.HasResults && Order.AcknowledgedAt is null && Seen == Order.Seen
+        if (Order.Acknowledgeable(Seen)
             && await results.AcknowledgeAsync(patientId, orderId, HttpContext.RequestAborted))
         {
             return RedirectToPage(new { patientId, orderId, done = "acknowledged" });
