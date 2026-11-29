@@ -60,7 +60,7 @@ static class DesktopOrdersApi
 
     public static RouteGroupBuilder MapDesktopOrders(this RouteGroupBuilder data)
     {
-        var patient = data.MapGroup("/patients/{id:guid}").AddEndpointFilter(IdentifyAsync);
+        var patient = data.MapGroup("/patients/{id:guid}").AddEndpointFilter(DesktopPatientsApi.IdentifyAsync);
         patient.MapGet("/orders", OrdersAsync);
         patient.MapGet("/orders/discontinued", DiscontinuedAsync);
         patient.MapGet("/orders/form", FormAsync);
@@ -73,15 +73,6 @@ static class DesktopOrdersApi
         patient.MapGet("/refills/{requestId:guid}", RefillAsync);
         patient.MapPost("/refills/{requestId:guid}/decline", DeclineAsync);
         return patient;
-    }
-
-    // Never cached, and only for a signed-in clinician, as the patients routes (DesktopPatientsApi).
-    static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        context.HttpContext.Response.Headers.CacheControl = "no-store";
-        return context.HttpContext.RequestServices.GetRequiredService<UserContext>().UserId is null
-            ? Results.StatusCode(StatusCodes.Status403Forbidden)
-            : await next(context);
     }
 
     // The chart's gate: null when the chart is open (and, when `panel`, the patient on the clinician's panel); the
@@ -113,15 +104,15 @@ static class DesktopOrdersApi
     static Task<IResult> OrdersAsync(
         Guid id, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open || await phi.OrdersAsync(id, Resulted, cancellationToken) is not { } orders)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
-            return Results.Ok(new OrdersAnswer(
+            return copy => Results.Ok(new OrdersAnswer(
                 [.. orders.Active.Select(Listed)],
                 [.. orders.Resulted.Select(r => new ResultedListed(r.Id, TestNames.Short(null, r.Display), TestNames.Full(null, r.Display), r.ResultedAt,
                     r.Abnormal, r.Acknowledged))],
@@ -131,20 +122,20 @@ static class DesktopOrdersApi
     static Task<IResult> DiscontinuedAsync(
         Guid id, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             const int limit = Areas.Clinical.Pages.Patients.Orders.DiscontinuedModel.Limit;
             if (await GateAsync(id, panel: false, access, onPrem, cancellationToken) is { } refused)
             {
-                return refused;
+                return _ => refused;
             }
 
             if (await phi.DiscontinuedOrdersAsync(id, limit, cancellationToken) is not { } discontinued)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
-            return Results.Ok(new DiscontinuedAnswer(
+            return copy => Results.Ok(new DiscontinuedAnswer(
                 [.. discontinued.Orders.Select(o => new DiscontinuedEntry(o.Id, o.Type, OrderForms.TypeNames[o.Type], o.Display, OrderForms.Summary(o.Type, o.Details),
                     o.SignedAt, o.DiscontinuedAt, o.DiscontinuedBy, o.Reason, o.Replaced))],
                 discontinued.More, limit, copy, clinic.Id));
@@ -155,40 +146,40 @@ static class DesktopOrdersApi
     static Task<IResult> FormAsync(
         Guid id, string? type, string? item, Guid? replaces, Guid? refill, EhrDbContext db, PhiReader phi, ChartAccess access, ClinicalOrders orders,
         AuditSource site, ClinicTime clinic, OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             if (await GateAsync(id, panel: true, access, onPrem, cancellationToken) is { } refused)
             {
-                return refused;
+                return _ => refused;
             }
 
             if (refill is not null && (replaces is not null || (type ?? OrderType.Medication) != OrderType.Medication))
             {
-                return Results.BadRequest(new Refusal("A refill request is approved by a new medication order."));
+                return _ => Results.BadRequest(new Refusal("A refill request is approved by a new medication order."));
             }
 
             var known = refill is not null ? OrderType.Medication : type is not null && OrderForms.Fields.ContainsKey(type) ? type : null;
             var found = known is null || string.IsNullOrWhiteSpace(item) ? null : (await orders.CheckAsync(known, item, new Dictionary<string, string?>(), cancellationToken)).Item;
             if (await phi.OrderFormAsync(id, found?.Code, replaces, cancellationToken, refill) is not { } form)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             if (refill is not null && RefillClosed(form) is { } closed)
             {
-                return closed;
+                return _ => closed;
             }
 
             if (replaces is not null && form.Replaced is null)
             {
-                return Conflict("This order is no longer active.", OrderRefusalCodes.Gone);
+                return _ => Conflict("This order is no longer active.", OrderRefusalCodes.Gone);
             }
 
             // A change keeps the order's type.
             known = form.Replaced?.Type ?? known;
             var details = form.Replaced is { } replaced ? OrderForms.Values(replaced.Details) : [];
             var catalog = known is null ? [] : await orders.CatalogAsync(known, cancellationToken);
-            return Results.Ok(new OrderFormAnswer(
+            return copy => Results.Ok(new OrderFormAnswer(
                 known,
                 form.Replaced is null && form.Refill is null ? [.. OrderForms.TypeNames.Select(t => new OrderTypeChoice(t.Key, t.Value))] : [],
                 known is null ? [] : [.. OrderForms.Fields[known].Select(f => new OrderFieldShown(f.Name, f.Label, f.Required))],
@@ -207,16 +198,16 @@ static class DesktopOrdersApi
     static Task<IResult> CatalogAsync(
         Guid id, string? type, string? q, EhrDbContext db, ChartAccess access, ClinicalOrders orders, AuditSource site, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async _ =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             if (await GateAsync(id, panel: true, access, onPrem, cancellationToken) is { } refused)
             {
-                return refused;
+                return _ => refused;
             }
 
             // Reference data, not PHI: nothing about the patient is read, so nothing is recorded.
             var found = type is null ? [] : await orders.SearchAsync(type, q, cancellationToken);
-            return Results.Ok(new CatalogMatches([.. found.Select(i => i.Display)]));
+            return _ => Results.Ok(new CatalogMatches([.. found.Select(i => i.Display)]));
         }, cancellationToken);
 
     // The order form's post (New.cshtml.cs OnPostAsync), its rules OrderSigning's.
@@ -332,21 +323,21 @@ static class DesktopOrdersApi
     static Task<IResult> ResultsAsync(
         Guid id, Guid orderId, EhrDbContext db, PhiReader phi, ChartAccess access, LabResults results, AuditSource site, ClinicTime clinic,
         OnPremStatus onPrem, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             var gate = await access.GateAsync(id, cancellationToken);
             if (!gate.Open)
             {
-                return DesktopPatientsApi.NotOpen(onPrem);
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
             }
 
             if (await phi.OrderResultsAsync(id, orderId, cancellationToken) is not { } order)
             {
-                return Results.NotFound(new Refusal("No such order for this patient."));
+                return _ => Results.NotFound(new Refusal("No such order for this patient."));
             }
 
             var connected = order.OpenToResults && await results.LabConnectedAsync(cancellationToken);
-            return Results.Ok(Shown(order, gate.OnPanel, gate.OnPanel && onPrem.IsReachable, connected, clinic, copy));
+            return copy => Results.Ok(Shown(order, gate.OnPanel, gate.OnPanel && onPrem.IsReachable, connected, clinic, copy));
         }, cancellationToken);
 
     // The results page's post: its gate and read, then the values typed (LabResults.CheckEntry), filed only while the order
@@ -415,16 +406,17 @@ static class DesktopOrdersApi
     static Task<IResult> RefillAsync(
         Guid id, Guid requestId, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InSnapshotAsync(db, site, async copy =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
         {
             if (await GateAsync(id, panel: true, access, onPrem, cancellationToken) is { } refused)
             {
-                return refused;
+                return _ => refused;
             }
 
-            return await phi.RefillRequestAsync(id, requestId, cancellationToken) is { } refill
-                ? Results.Ok(Shown(refill, onPrem.IsReachable, copy, clinic.Id))
-                : Results.NotFound(new Refusal("No such refill request for this patient."));
+            var refill = await phi.RefillRequestAsync(id, requestId, cancellationToken);
+            return copy => refill is null
+                ? Results.NotFound(new Refusal("No such refill request for this patient."))
+                : Results.Ok(Shown(refill, onPrem.IsReachable, copy, clinic.Id));
         }, cancellationToken);
 
     // The request page's "Decline request": its gate and read, then RefillRequests' rules for the message.

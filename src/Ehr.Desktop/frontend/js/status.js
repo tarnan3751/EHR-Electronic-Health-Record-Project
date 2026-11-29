@@ -68,13 +68,14 @@ byId('update-dismiss').addEventListener('click', async () => {
 });
 byId('update-restart').addEventListener('click', () => call('restart_for_update'));
 
-// Who is signed in, in the app bar; signed out, the sign-in form instead. Which views are offered follows (views.js).
-export function renderAccount(account, clinician) {
+// Who is signed in, in the app bar; signed out, the sign-in form instead. Which views are offered follows, by the
+// account's roles as the lock's view gives them (views.js).
+export function renderAccount(account, lock) {
   const signedIn = account != null;
   byId('account').hidden = !signedIn;
   byId('account-name').textContent = account ?? '';
   byId('sign-in').hidden = signedIn;
-  openViews(signedIn, clinician);
+  openViews(signedIn, { clinician: lock.clinician, admin: lock.admin });
 }
 
 byId('open-browser').addEventListener('click', () => call('open_in_browser'));
