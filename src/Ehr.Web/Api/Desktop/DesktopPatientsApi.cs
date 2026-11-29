@@ -105,7 +105,7 @@ static class DesktopPatientsApi
     // authentication. The account is taken again here from the principal the policy authorized, and the two must be the
     // same account: a mismatch is refused, never silently read as the other one. Nothing has opened a transaction yet,
     // so the user context set here is the one every transaction of the request starts with.
-    static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    internal static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
         http.Response.Headers.CacheControl = "no-store";
@@ -203,11 +203,11 @@ static class DesktopPatientsApi
             : Results.Ok(new PanelChange(gate.OnPanel, gate.EmergencyUntil is { } until ? new EmergencyAccess(until) : null));
 
     // Copy: the copy that refused, for the chart's refusal (not the writes', which the clinic's server always answers).
-    static IResult NotOpen(OnPremStatus onPrem, CopyOf? copy = null) =>
+    internal static IResult NotOpen(OnPremStatus onPrem, CopyOf? copy = null) =>
         Results.Json(new Refusal(onPrem.IsReachable ? NotYours : NotYoursNotNow, RefusalCodes.NotOnPanel, copy), statusCode: StatusCodes.Status403Forbidden);
 
     // One transaction for a write, committed when the handler returns, as a page's post is (DatabaseTransactionFilter).
-    static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
+    internal static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var result = await write();
@@ -219,7 +219,7 @@ static class DesktopPatientsApi
     // so the reads' audit events are saved with them, as a page's are. Not cancellable once done (DatabaseTransactionFilter).
     // The WAL position by DesktopApi's rule: on the cloud's copy before the snapshot, on the clinic's server after the
     // reads, so `read` answers with a function of the copy, made once the position is known.
-    static async Task<IResult> InSnapshotAsync(
+    internal static async Task<IResult> InSnapshotAsync(
         EhrDbContext db, AuditSource site, Func<Task<Func<CopyOf, IResult>>> read, CancellationToken cancellationToken)
     {
         var before = await DesktopApi.PositionBeforeSnapshotAsync(db, site, cancellationToken);
