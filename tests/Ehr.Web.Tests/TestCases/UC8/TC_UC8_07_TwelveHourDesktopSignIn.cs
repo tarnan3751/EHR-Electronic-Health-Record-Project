@@ -19,12 +19,14 @@ namespace Ehr.Web.Tests.TestCases.UC8;
 // Preconditions: Dr. Shift Desktop is signed in to the desktop app on the on-site app; the Desktop scheme's clock
 //   (ShiftedClock) starts with nothing passed.
 // Inputs and system conditions: GET /api/sync/quick-texts and POST /api/desktop/offline-panel with the token, on the
-//   on-site app and the cloud app, at 11 h 59 min and at 12 hours; two more sessions, one signed out, one whose
-//   password changed.
+//   on-site app and the cloud app, at 11 h 59 min and at 12 hours, and at 12 hours the desktop's patients (GET
+//   /api/desktop/patients/panel, /search and /{id}/chart); two more sessions, one signed out, one whose password
+//   changed.
 // Test data: none beyond the accounts.
 // Steps:
 //   1. Sync on both sites; let 11 h 59 min pass; sync on both again.
-//   2. Let a minute more pass; sync on both, and ask the cloud app for the offline charts (forwarded to the on-site app).
+//   2. Let a minute more pass; sync on both, ask the cloud app for the offline charts (forwarded to the on-site app),
+//      and ask for the desktop's patients on both.
 //   3. Sign in again with both factors; sync with the new token.
 //   4. Sign in two more sessions; sign one out, and change the other's password; sync with each.
 // Expected result: Step 1: 200 each time. Step 2: 401 on each, with "Ehr-Sign-In: ended". Step 3: 200. Step 4: 401
@@ -56,6 +58,8 @@ public class TC_UC8_07_TwelveHourDesktopSignIn(WebApps apps) : IClassFixture<Web
         foreach (var (site, method, path) in new[]
         {
             (apps.OnPrem, HttpMethod.Get, Sync), (apps.Cloud, HttpMethod.Get, Sync), (apps.Cloud, HttpMethod.Post, "/api/desktop/offline-panel"),
+            (apps.OnPrem, HttpMethod.Get, "/api/desktop/patients/panel"), (apps.Cloud, HttpMethod.Get, "/api/desktop/patients/search?name=Ada"),
+            (apps.Cloud, HttpMethod.Get, $"/api/desktop/patients/{Guid.NewGuid()}/chart"),
         })
         {
             using var ended = await SendAsync(site, method, path, token);

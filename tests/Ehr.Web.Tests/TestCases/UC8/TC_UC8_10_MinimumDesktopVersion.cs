@@ -24,8 +24,9 @@ namespace Ehr.Web.Tests.TestCases.UC8;
 // Preconditions: Dr. Old Build signed in to the desktop app; the on-site app and the cloud app each also run with
 //   Ehr:Desktop:MinimumVersion 0.3.0.
 // Inputs and system conditions: GET /api/sync/quick-texts on both, POST /api/desktop/offline-panel on the on-site
-//   app, with no version, 0.2.0 and 0.2.9, then 0.3.0, 0.3 and 1.0.0; POST /api/desktop/sign-in, /unlock and
-//   /sign-out with no version.
+//   app, and the desktop's patients (GET /api/desktop/patients/panel and /{id}/chart on the on-site app, /search on
+//   the cloud app), with no version, 0.2.0 and 0.2.9, then 0.3.0, 0.3 and 1.0.0; POST /api/desktop/sign-in, /unlock
+//   and /sign-out with no version.
 // Test data: none beyond the account.
 // Steps:
 //   1. Sync and download charts as each older build.
@@ -50,7 +51,12 @@ public class TC_UC8_10_MinimumDesktopVersion(WebApps apps) : IClassFixture<WebAp
         // 1.
         foreach (var version in new[] { null, "0.2.0", "0.2.9" })
         {
-            foreach (var (site, method, path) in new[] { (onPrem, HttpMethod.Get, Sync), (cloud, HttpMethod.Get, Sync), (onPrem, HttpMethod.Post, "/api/desktop/offline-panel") })
+            foreach (var (site, method, path) in new[]
+            {
+                (onPrem, HttpMethod.Get, Sync), (cloud, HttpMethod.Get, Sync), (onPrem, HttpMethod.Post, "/api/desktop/offline-panel"),
+                (onPrem, HttpMethod.Get, "/api/desktop/patients/panel"), (cloud, HttpMethod.Get, "/api/desktop/patients/search?name=Ada"),
+                (onPrem, HttpMethod.Get, $"/api/desktop/patients/{Guid.Empty}/chart"),
+            })
             {
                 using var refused = await SendAsync(site, method, path, token, version);
                 Assert.Equal(HttpStatusCode.UpgradeRequired, refused.StatusCode);
