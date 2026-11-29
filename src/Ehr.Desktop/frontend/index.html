@@ -19,12 +19,16 @@
     <div class="sc-appbar__brand">
       <img class="sc-appbar__logo" src="img/swiftchart-lockup-reversed.png" alt="SwiftChart" width="105" height="24">
     </div>
-    <!-- The views (docs/brand: AppBar), shown while someone is signed in: the work on the left and Quick text,
-         the clinician's own, on the right, as in the web app. js/views.js shows the one chosen, and offers Patients and
-         Offline charts to a clinician only: an administrator's sign-in has Quick text alone. -->
+    <!-- The views (docs/brand: AppBar), shown while someone is signed in: the work on the left, in the web app bar's
+         order, and Quick text, the person's own, on the right, as in the web app. js/views.js shows the one chosen, and
+         offers each account its roles' views: a clinician Patients and Offline charts, an administrator Inbox, Staff and
+         Audit, an account with both roles both. -->
     <nav id="views" class="sc-appbar__nav" aria-label="Main" hidden>
       <a class="sc-appbar__link" href="#patients" data-view="patients-view">Patients</a>
       <a class="sc-appbar__link" href="#charts" data-view="charts-view">Offline charts</a>
+      <a class="sc-appbar__link" href="#inbox" data-view="inbox">Inbox</a>
+      <a class="sc-appbar__link" href="#staff" data-view="staff">Staff</a>
+      <a class="sc-appbar__link" href="#audit" data-view="audit">Audit</a>
       <div class="sc-appbar__account">
         <a class="sc-appbar__link" href="#quick-text" data-view="phrases">Quick text <span id="conflict-count" class="sc-appbar__count" hidden></span></a>
       </div>
@@ -190,7 +194,107 @@
       <p id="offline-sign-in" class="sc-notice sc-notice--info" hidden>Offline charts unavailable. Sign out and sign in again.</p>
     </section>
 
-    <!-- Quick text, the second view. Signed out, the page is the sign-in alone (js/views.js). -->
+    <!-- The administrator's views (js/admin/), as the web's pages for them: each asks the server whenever it's shown,
+         and nothing of them is kept on this computer. Each holds its screens (js/screens.js): its own, "main", and
+         the one it opens over it. -->
+    <section id="inbox" hidden>
+      <div data-screen="main">
+        <h1 tabindex="-1">Inbox</h1>
+        <nav id="inbox-tabs" aria-label="Inbox views">
+          <ul class="sc-tabs">
+            <li><a href="#inbox" data-done="false" aria-current="page">Needs action</a></li>
+            <li><a href="#inbox-done" data-done="true">Done</a></li>
+          </ul>
+        </nav>
+        <div id="inbox-list"></div>
+      </div>
+      <div data-screen="review" hidden></div>
+    </section>
+
+    <section id="staff" hidden>
+      <div data-screen="main">
+        <h1 tabindex="-1">Staff</h1>
+        <div id="staff-notices" class="desktop-notices"></div>
+        <div id="staff-list"></div>
+        <!-- A card at the form's width, under the table it adds to. -->
+        <form id="staff-new" class="sc-form sc-formcard" hidden>
+          <h2>Add a staff account</h2>
+          <div class="sc-field">
+            <label class="sc-field__label" for="staff-email">Email</label>
+            <input class="sc-field__input" id="staff-email" name="email" type="email" autocomplete="off" required aria-describedby="staff-email-error">
+            <span class="sc-field__error" id="staff-email-error" data-for="email"></span>
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="staff-name">Display name</label>
+            <input class="sc-field__input" id="staff-name" name="displayName" autocomplete="off" required aria-describedby="staff-name-error">
+            <span class="sc-field__error" id="staff-name-error" data-for="displayName"></span>
+          </div>
+          <fieldset class="sc-stack" aria-describedby="staff-roles-error">
+            <legend>Roles</legend>
+            <label class="sc-check"><input name="clinician" type="checkbox"> Clinician</label>
+            <label class="sc-check"><input name="admin" type="checkbox"> Admin</label>
+            <span class="sc-field__error" id="staff-roles-error" data-for="roles"></span>
+          </fieldset>
+          <button class="sc-btn sc-btn--primary">Create account</button>
+        </form>
+      </div>
+      <div data-screen="desktop-sign-ins" hidden></div>
+    </section>
+
+    <section id="audit" hidden>
+      <div data-screen="main">
+        <h1 tabindex="-1">Audit log</h1>
+        <details class="sc-prose">
+          <summary>More about the audit log</summary>
+          <ul>
+            <li>Patients are shown by ID, portal accounts by email.</li>
+            <li>Changes list the fields changed, not their values.</li>
+            <li>Break-the-glass access is flagged until reviewed.</li>
+          </ul>
+        </details>
+        <!-- The page's filters; the choices of the first three come from the server (js/admin/audit.js). -->
+        <form id="audit-filters" class="sc-filters sc-audit__filters">
+          <div class="sc-field">
+            <label class="sc-field__label" for="audit-action">Action</label>
+            <select class="sc-field__input" id="audit-action" name="action"><option value="">Any</option></select>
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="audit-part">Part of the record</label>
+            <select class="sc-field__input" id="audit-part" name="part"><option value="">Any</option></select>
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="audit-actor">Staff account</label>
+            <select class="sc-field__input" id="audit-actor" name="actor"><option value="">Anyone</option></select>
+          </div>
+          <div class="sc-field sc-audit__patient">
+            <label class="sc-field__label" for="audit-patient">Patient ID</label>
+            <input class="sc-field__input sc-field__input--mono" id="audit-patient" name="patient" autocomplete="off">
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="audit-from">From</label>
+            <input class="sc-field__input" id="audit-from" name="from" type="date">
+          </div>
+          <div class="sc-field">
+            <label class="sc-field__label" for="audit-to">To</label>
+            <input class="sc-field__input" id="audit-to" name="to" type="date">
+          </div>
+          <label class="sc-check"><input name="flagged" type="checkbox"> Break the glass only</label>
+          <div class="sc-field">
+            <label class="sc-field__label" for="audit-review">Review</label>
+            <select class="sc-field__input" id="audit-review" name="review">
+              <option value="">Any</option>
+              <option value="waiting">Waiting for review</option>
+              <option value="not-appropriate">Not appropriate</option>
+            </select>
+          </div>
+          <button class="sc-btn sc-btn--primary">Show</button>
+        </form>
+        <div id="audit-log"></div>
+      </div>
+      <div data-screen="review" hidden></div>
+    </section>
+
+    <!-- Quick text, the last view. Signed out, the page is the sign-in alone (js/views.js). -->
     <section id="phrases" hidden>
       <h1 tabindex="-1">Quick text</h1>
       <p class="sc-lede">Reusable phrases, shared across the clinic. In a draft, type a shortcut and a space to insert its text.</p>

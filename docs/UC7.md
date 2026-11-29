@@ -97,8 +97,16 @@ lock is against someone at an unattended computer, not encryption.
 
 Administrators sign in to the desktop app too (`docs/UC11.md`). An administrator's sign-in has no Patients view and no
 offline charts: the app offers them, and their links in the app bar, only to an account whose sign-in names the Clinician role, one with both
-roles included, or names no roles, as a sign-in from a server older than this doesn't; an administrator's opens on
-**Quick text**. The lock is the same as a clinician's: it locks after 15 idle minutes, at the sign-in's 12-hour end and
+roles included, or names no roles, as a sign-in from a server older than this doesn't. An administrator's sign-in is
+offered the web's admin pages as the app's own screens instead, **Inbox**, **Staff** and **Audit**, in the web app bar's
+order, and opens on **Staff**, as the web app does; an account with both roles has both sets, and opens on **Patients**.
+They show what the pages show, in their words, from the desktop administration API (`docs/UC11.md`): the staff list and
+its actions, an account's desktop sign-ins and revoking them, the audit log with its filters and paging, an emergency
+access's review, and the administrator's inbox. Nothing of them is kept on the computer, so they need a server: without
+one a screen says so, with **Try again**. A change the server doesn't confirm is said as a warning and never sent again
+by itself, and the list is read again so the administrator can see whether it was made. The lock covers these screens as
+any other, and unlocking returns to the same one; an answer that arrives after the lock or a sign-out is never drawn.
+The lock is the same as a clinician's: it locks after 15 idle minutes, at the sign-in's 12-hour end and
 at every launch, opens with the password, checked by the servers or, with none, against the hash on this computer, and
 after the 12 hours asks for a full sign-in; the sign-in's 30 days, its `offlineAccess`, are how long the password alone
 opens it without a server. Offline, the password alone then opens Quick text, which holds nothing of a patient's. The

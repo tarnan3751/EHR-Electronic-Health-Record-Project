@@ -16,6 +16,7 @@
 // Release builds on Windows open no console window alongside the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod admin;
 mod api;
 mod capture;
 mod key;
@@ -152,6 +153,7 @@ impl App {
             idle_minutes: times().idle.as_secs().div_ceil(60),
             account: self.sync().ok().and_then(sync::Sync::account),
             clinician: self.sync().is_ok_and(sync::Sync::is_clinician),
+            admin: self.sync().is_ok_and(sync::Sync::is_admin),
             sign_in_ended,
             session_over,
             charts_updated,
@@ -243,6 +245,9 @@ struct LockView {
     account: Option<String>,
     /// The sign-in is a clinician's, who has offline charts: the page offers them to no one else.
     clinician: bool,
+    /// The sign-in is an administrator's, who has the administration screens (admin.rs): the page offers them to no
+    /// one else. An account with both roles has both.
+    admin: bool,
     /// The sign-in's 12 hours are over: a full sign-in is needed as soon as a server can complete one.
     sign_in_ended: bool,
     /// The server ended the session: the page stays as it is, under the lock.
@@ -1234,6 +1239,18 @@ fn main() {
             patient_chart,
             refresh_patient_chart,
             open_patient_in_browser,
+            admin::admin_staff,
+            admin::admin_create_staff,
+            admin::admin_disable,
+            admin::admin_enable,
+            admin::admin_setup_link,
+            admin::admin_reset_authenticator,
+            admin::admin_desktop_sign_ins,
+            admin::admin_revoke,
+            admin::admin_audit,
+            admin::admin_emergency_access,
+            admin::admin_review,
+            admin::admin_inbox,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");
@@ -1461,6 +1478,7 @@ mod tests {
         );
         assert_eq!(locked.account.as_deref(), Some("Dr. Example"));
         assert!(!locked.clinician);
+        assert!(locked.admin, "the page is told it's an administrator's");
         assert_eq!(wrong, Err("Wrong password.".to_owned()));
         assert_eq!(right, Ok(()));
         let sync = app.sync().unwrap();
@@ -1584,21 +1602,37 @@ mod tests {
     }
 
     /// A clinician's kept sign-in, from a server that says the roles or from an older one that doesn't, is a
-    /// clinician's to the page.
+    /// clinician's to the page; an administrator's only when the roles say so, as with both.
     #[test]
     fn a_clinicians_kept_sign_in_offers_the_offline_charts() {
-        for roles in [
-            None,
-            Some(&["Clinician"][..]),
-            Some(&["Admin", "Clinician"][..]),
+        for (roles, admin) in [
+            (None, false),
+            (Some(&["Clinician"][..]), false),
+            (Some(&["Admin", "Clinician"][..]), true),
         ] {
-            let (_, sync) = kept_session_with_roles(
+            let (store, sync) = kept_session_with_roles(
                 vec![SIGNED_IN_WITH.to_owned()],
                 4_102_444_800,
                 false,
                 roles,
             );
-            let sync = sync.unwrap();
+            let (lock, _) = starting_lock(&store, &sync);
+            let app = App {
+                store,
+                sync,
+                status: Mutex::new(Status::default()),
+                wake: Notify::new(),
+                lock: Mutex::new(lock),
+                notice: Mutex::new(None),
+                database: None,
+                deleted: Mutex::new(None),
+                version: "0.2.0".to_owned(),
+                updates: updates::Updates::default(),
+            };
+            let view = app.lock_view();
+            assert!(view.clinician, "{roles:?}");
+            assert_eq!(view.admin, admin, "{roles:?}");
+            let sync = app.sync().unwrap();
             assert!(sync.is_clinician(), "{roles:?}");
             assert!(sync.offline_available(), "{roles:?}");
         }
@@ -1637,6 +1671,9 @@ mod tests {
             "patient_chart",
             "refresh_patient_chart",
             "open_patient_in_browser",
+            "admin_staff",
+            "admin_revoke",
+            "admin_review",
             "a_command_added_later",
         ];
         assert!(commands.iter().all(|command| !open_after_deletion(command)));
