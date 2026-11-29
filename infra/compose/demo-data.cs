@@ -575,7 +575,7 @@ sealed class Demo(Options options)
         var added = 0;
         foreach (var (takenAt, values) in sets)
         {
-            if (flowsheet.Html.Contains($">{takenAt:yyyy-MM-dd HH:mm} ", StringComparison.Ordinal))
+            if (flowsheet.Html.Contains($">{takenAt.ToString("MMM d, yyyy HH:mm", CultureInfo.InvariantCulture)} ", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -1310,7 +1310,7 @@ sealed class Demo(Options options)
     {
         var page = await clinician.GetAsync(Clinical($"/schedule?clinician={clinicianId}&day={day:yyyy-MM-dd}"));
         Expect(page, "/schedule", $"opening the schedule for {day:yyyy-MM-dd}");
-        return [.. Regex.Matches(page.Html, @"<tr data-appointment=""(\w+)"">\s*<td class=""sc-table__mono"">(\d\d:\d\d).*?<span class=""sc-table__mono"">([^<]+)</span>.*?href=""/appointments/([0-9a-f-]{36})""", RegexOptions.Singleline)
+        return [.. Regex.Matches(page.Html, @"<tr data-appointment=""(\w+)"">\s*<td class=""sc-table__mono"">(\d\d:\d\d).*?<span class=""sc-table__mono[^""]*"">([^<]+)</span>.*?href=""/appointments/([0-9a-f-]{36})""", RegexOptions.Singleline)
             .Select(m => (TimeOnly.ParseExact(m.Groups[2].Value, "HH:mm", CultureInfo.InvariantCulture), WebUtility.HtmlDecode(m.Groups[3].Value), m.Groups[1].Value, Guid.Parse(m.Groups[4].Value)))];
     }
 
@@ -1373,7 +1373,7 @@ sealed class Demo(Options options)
         .Where(row => Regex.IsMatch(row.Groups[1].Value, $@"<td[^>]*>{Regex.Escape(mrn)}</td>"))
         .Select(row => ((Guid Id, bool Yours, DateOnly Born)?)(Guid.Parse(Regex.Match(row.Groups[1].Value, @"href=""/patients/([0-9a-f-]{36})").Groups[1].Value),
             row.Groups[1].Value.Contains(@"<span class=""sc-tag"">Yours</span>", StringComparison.Ordinal),
-            DateOnly.ParseExact(Regex.Match(row.Groups[1].Value, @">(\d{4}-\d\d-\d\d)</td>").Groups[1].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture)))
+            DateOnly.ParseExact(Regex.Match(row.Groups[1].Value, @">([A-Z][a-z]{2} \d{1,2}, \d{4})</td>").Groups[1].Value, "MMM d, yyyy", CultureInfo.InvariantCulture)))
         .FirstOrDefault();
 
     // Where a page's form for a page handler posts, or null when the page doesn't offer it.
