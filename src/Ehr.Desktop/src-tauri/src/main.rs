@@ -633,10 +633,9 @@ async fn change_panel_in(
     changed
 }
 
-/// What the lock loop does each second, and lock_now at once: a chart under emergency access goes at the lock, a
-/// sign-out, and its access's end (patients.rs).
-fn drop_emergency_unless_open(app: &App) {
-    let state = app.lock_view().state;
+/// What the lock loop does each second with the lock's `state` (LockView::state): a chart under emergency access goes
+/// at the lock, a sign-out, and its access's end (patients.rs).
+fn drop_emergency_unless_open(app: &App, state: &str) {
     if let Ok(sync) = app.sync() {
         patients::forget_held_unless(sync, state == "unlocked" || state == "warning");
     }
@@ -1202,9 +1201,8 @@ async fn lock_in_background(handle: AppHandle) {
     let mut shown = None;
     loop {
         every.tick().await;
-        // A chart under emergency access goes at the lock, a sign-out, and its access's end (patients.rs).
-        drop_emergency_unless_open(&app);
         let view = app.lock_view();
+        drop_emergency_unless_open(&app, view.state);
         let showing = (view.state, view.need, view.last, view.sign_in_ended);
         if shown != Some(showing) {
             shown = Some(showing);
@@ -1818,7 +1816,7 @@ mod tests {
                         wall: SystemTime::now() + Duration::from_secs(60 * 60),
                     };
                     app.lock().tick(later);
-                    drop_emergency_unless_open(&app);
+                    drop_emergency_unless_open(&app, app.lock_view().state);
                 }
                 "lock now" => {
                     lock_now_in(&app);
