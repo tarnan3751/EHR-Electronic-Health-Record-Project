@@ -14,8 +14,9 @@ namespace Ehr.Web.Forwarding;
 // nothing, is handled here instead (HandledOffSiteAttribute), and the lab's door (Api/Lab) is never forwarded: it is the
 // clinic's network's alone. Nor is listening to a visit (Api/Dictation, the expansion plan's step 16): a visit's
 // conversation is recorded only at the clinic, and never crosses the WAN. The on-prem app reports the save's WAL position, which
-// LastSaveCookie keeps. Until the replica has replayed that far, the same browser's page requests go to the on-prem
-// app too, so people see their own saves, unless the on-prem app can't save just then (OnPremStatus) and the
+// LastSaveCookie keeps (for the desktop app, which has no cookies, in a header it sends back). Until the replica has
+// replayed that far, the same browser's page requests, and the same desktop's reads, go to the on-prem app too, so
+// people see their own saves, unless the on-prem app can't save just then (OnPremStatus) and the
 // replica's copy is all there is. Other reads, PHI included, come from the replica; the PHI reader records them in the
 // cloud app's audit queue (CloudAudit). A forward that can't reach the on-prem app marks OnPremStatus unreachable;
 // only CloudAuditShipper marks it reachable again. A plain form post that can't be forwarded gets a "Not saved" page,
@@ -91,8 +92,21 @@ public sealed class CloudForwardingMiddleware(
             return;
         }
 
-        // Only pages read data. Static files are the same on both servers.
-        if (!isPage || !lastSave.TryRead(context, out var position))
+        // Only pages and the desktop app's API read data. Static files are the same on both servers. The desktop app has
+        // no cookies: it sends the protected value back in a request header, and an empty one in the answer tells it
+        // to forget it. One that is missing, expired or altered counts as none, so that answer goes with it too.
+        string? position;
+        var fromDesktop = context.Request.Path.StartsWithSegments(DesktopApi.Path);
+        if (fromDesktop)
+        {
+            if (!lastSave.TryUnprotect(context.Request.Headers[LastSaveCookie.Header].ToString(), out position))
+            {
+                context.Response.Headers[LastSaveCookie.Header] = "";
+                await next(context);
+                return;
+            }
+        }
+        else if (!isPage || !lastSave.TryRead(context, out position))
         {
             await next(context);
             return;
@@ -100,7 +114,15 @@ public sealed class CloudForwardingMiddleware(
 
         if (await WalPosition.HasReachedAsync(db, position, context.RequestAborted))
         {
-            lastSave.Remove(context);
+            if (fromDesktop)
+            {
+                context.Response.Headers[LastSaveCookie.Header] = "";
+            }
+            else
+            {
+                lastSave.Remove(context);
+            }
+
             await next(context);
             return;
         }
@@ -199,7 +221,7 @@ public sealed class CloudForwardingMiddleware(
     }
 
     // Keeps the cloud audit key and a lab's key off what is forwarded, and moves the on-prem app's WAL position from the
-    // response into the browser's LastSaveCookie.
+    // response into the browser's LastSaveCookie, or the desktop's Ehr-Last-Save header.
     sealed class OnPremTransformer(LastSaveCookie lastSave) : HttpTransformer
     {
         public override async ValueTask TransformRequestAsync(
@@ -231,7 +253,15 @@ public sealed class CloudForwardingMiddleware(
             if (httpContext.Response.Headers.Remove(DatabaseTransactionFilter.WalPositionHeader, out var position)
                 && WalPosition.IsValid(position.ToString()))
             {
-                lastSave.Set(httpContext, position.ToString());
+                // The desktop app has no cookies: it keeps the same protected value from a header of its own.
+                if (httpContext.Request.Path.StartsWithSegments(DesktopApi.Path))
+                {
+                    httpContext.Response.Headers[LastSaveCookie.Header] = lastSave.Protect(position.ToString());
+                }
+                else
+                {
+                    lastSave.Set(httpContext, position.ToString());
+                }
             }
 
             return proceed;

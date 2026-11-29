@@ -36,7 +36,7 @@ public class DesktopEndpointTests
     public void Every_desktop_endpoint_takes_the_desktop_token_and_each_role_only_its_own_routes()
     {
         var endpoints = new Endpoints();
-        endpoints.MapDesktopApi();
+        endpoints.MapDesktopApi(reportWalPosition: true);
         endpoints.MapQuickTextSync();
         var routes = endpoints.DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>().ToList();
         var policies = new AuthorizationOptions().AddEhrPolicies();

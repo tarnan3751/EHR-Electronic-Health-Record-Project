@@ -69,8 +69,9 @@ namespace Ehr.Web.Api.Desktop;
 // 503 with a Refusal ("Not saved. The clinic's server can't be reached."), as the desktop administration's are. Each
 // read names the copy that answered, its snapshot's watermark and its WAL position (CopyOf, DesktopApi's position
 // rule), and is read in one repeatable-read transaction, so the watermark and the data are one snapshot; each write runs
-// in one transaction, as a page's post does. A read off-site just after a forwarded write may come from a copy that
-// hasn't replayed the write yet; the position says so. Nothing is cached. The routes are one group of their own, under the desktop's data group (DesktopApi), and so a
+// in one transaction, as a page's post does. A read off-site just after a forwarded write that doesn't send the write's
+// Ehr-Last-Save back (Forwarding/LastSaveCookie.cs) may come from a copy that hasn't replayed the write yet; the
+// position says so. Nothing is cached. The routes are one group of their own, under the desktop's data group (DesktopApi), and so a
 // clinician's only: the Desktop policy, DesktopClinician beside it, which refuses an administrator's token with a 403
 // before anything here runs, and the minimum version (DesktopVersionFilter).
 static class DesktopPatientsApi
