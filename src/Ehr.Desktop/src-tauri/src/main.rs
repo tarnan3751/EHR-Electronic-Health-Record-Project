@@ -18,6 +18,7 @@
 
 mod admin;
 mod api;
+mod asking;
 mod capture;
 mod inbox;
 mod key;
