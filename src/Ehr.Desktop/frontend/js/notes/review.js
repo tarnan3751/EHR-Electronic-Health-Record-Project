@@ -24,7 +24,7 @@ function newKey() {
 const tone = (state) => (state === 'pending' ? 'warning' : state === 'accepted' || state === 'edited' ? 'success' : '');
 
 // The review of `reviewId` on `draftId`, in the notes screens' navigator. `sectionsOf` draws the saved note (notes.js).
-export function reviewScreen(nav, draftId, reviewId, { sectionsOf }) {
+export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back to draft' }) {
   let given = null;
   return async (holder, extra) => {
     const ids = { patient: nav.patient.id, draftId, reviewId };
@@ -33,7 +33,7 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf }) {
     if (!review) {
       const answer = await ask('notes_review', ids);
       if (answer.failed) {
-        holder.append(nav.backLink('Back to draft'), el('h2', { tabIndex: -1, textContent: 'Review dictated fields' }), ...(extra.warning ? [extra.warning] : []));
+        holder.append(nav.backLink(back), el('h2', { tabIndex: -1, textContent: 'Review dictated fields' }), ...(extra.warning ? [extra.warning] : []));
         const shown = failureNotice(answer.failed, 'Not shown.', () => nav.redraw());
         if (shown) holder.append(shown);
         return;
@@ -61,7 +61,7 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf }) {
     const place = el('div');
     const at = (moment) => clinicTime(moment, review.clinicTimeZone);
     const open = review.state === 'pending' && !review.signed && !review.decideAtTheClinic && review.canWrite;
-    holder.append(nav.backLink('Back to draft'),
+    holder.append(nav.backLink(back),
       el('h2', { tabIndex: -1, textContent: review.ambient ? 'Review the note drafted from the visit' : 'Review dictated fields' }),
       ...(extra.warning ? [extra.warning] : []), place);
     if (review.ambient) {

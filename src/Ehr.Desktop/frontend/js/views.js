@@ -16,6 +16,7 @@
 //        close()        called when the views close, at sign-out, to forget what it showed (optional)
 //        leave()        called whenever the view shown changes, whichever it was, to stop what mustn't run out of
 //                       sight (optional)
+//        mayLeave()     awaited before the view shown changes, or is chosen again; false keeps it (optional)
 //   3. Add one line to `views` below, in the order of the links.
 // The lock covers the views and none of these is called: unlocked, the view and the screen shown are as they were.
 //
@@ -103,8 +104,12 @@ export function setViewsSigningOut(value) {
 
 for (const view of views) {
   const link = linkFor(view);
-  link.addEventListener('click', (event) => {
+  link.addEventListener('click', async (event) => {
     event.preventDefault();
+    // The view shown may keep the person where they are (mayLeave, optional): the Patients view's notes editor does while
+    // what is typed isn't saved.
+    const shownNow = byViewId(currentView);
+    if (shownNow?.mayLeave && !(await shownNow.mayLeave())) return;
     if (view.id === currentView) {
       // Chosen again: a view with screens of its own shows its main one.
       if (!view.open) return;

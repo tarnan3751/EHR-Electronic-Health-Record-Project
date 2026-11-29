@@ -31,10 +31,11 @@ public sealed record SensitivityChange(string Words, DateTimeOffset At, string R
 // to its sensitivity since, its addenda and visit summaries, and what the page offers. OnPanel: the page offers adding an
 // addendum, writing or withdrawing a summary and marking sensitive only then ("To sign an addendum, add this patient to
 // My patients." otherwise). CanWrite: whether the clinic's server, which saves them, can be reached; while it can't, the
-// page offers none of them. WaitingProposals: the orders and allergies the note's dictations proposed that still wait.
+// page offers none of them. WaitingProposals: the orders and allergies the note's dictations proposed that still wait,
+// WaitingReviewId the review of the first of them ("Review it").
 public sealed record NoteAnswer(
     SignedNote Note, NoteAddendaAnswer Addenda, NoteSummariesAnswer Summaries, bool SourcesSensitive, bool OnPanel, bool CanWrite, int WaitingProposals,
-    CopyOf Copy, string ClinicTimeZone);
+    CopyOf Copy, string ClinicTimeZone, Guid? WaitingReviewId = null);
 
 // MayUnmark: the clinician may unmark it once it is sensitive (they marked it or signed the note). IsSigner: they signed it.
 public sealed record SignedNote(

@@ -160,7 +160,7 @@ static class DesktopNotesApi
                         s.WithdrawnAt, s.WithdrawnBy, s.WithdrawnReason, ClinicalNotes.MayUnmark(me, s.SensitiveMarkedBy ?? s.ReleasedById, note),
                         !(s.Sensitive && sourcesSensitive)))],
                     summaries.SensitiveHidden, summaries.SensitiveShown, summaries.HasStanding),
-                sourcesSensitive, gate.OnPanel, onPrem.IsReachable, waiting.Count, copy, clinic.Id));
+                sourcesSensitive, gate.OnPanel, onPrem.IsReachable, waiting.Count, copy, clinic.Id, waiting.FirstOrDefault()?.ReviewId));
         }, cancellationToken);
 
     // The Confirm signature and Discard draft pages' reads.

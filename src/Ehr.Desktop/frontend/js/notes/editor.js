@@ -1,9 +1,16 @@
 // The note editor, online: a draft as the web's Edit page opens it, its four sections saved on the server as the
 // clinician types (src/Ehr.Design/wwwroot/js/note-editor.js does the same on the web), with the visit type's prompts,
-// the vital signs for Objective, quick text in each section, and "Sign note…", which saves, checks the draft for
-// signing and opens the sign screen (notes.js), and "Resume dictation review" for a dictation waiting on it (review.js). Nothing of it is kept on this computer: the text is in the page and on
-// the server. The offline draft box in Offline charts is another thing, unchanged; a draft it last saved opens here with
-// all its text in Subjective, as on the web. Imports only what is after it in main.js's list.
+// the vital signs for Objective, quick text in each section, "Sign note…", which saves, checks the draft for signing and
+// opens the sign screen (notes.js), and "Resume dictation review" for a dictation waiting on it (review.js). The editor
+// keeps nothing on this computer: the text is in the page and on the server. (The background draft sync does keep the
+// text of a patient's drafts for the offline charts it downloaded, these included, as it always has; that is the offline
+// charts', not this editor's.) The offline draft box in Offline charts is another thing, unchanged; a draft it last
+// saved opens here with all its text in Subjective, as on the web.
+//
+// Text typed and not saved never leaves the screen without a word: leaving waits for it to be saved and, when it can't
+// be, stays, saying so (the navigator's guard, which the chart's own ways out ask too). A save the lock stopped is
+// checked again once it opens; one never confirmed, at once: the draft read again, and its version taken when it holds
+// what was sent. Imports only what is after it in main.js's list.
 
 import { ask, announced, failureNotice, link } from '../admin/common.js';
 import { el, notice } from '../dom.js';
@@ -12,17 +19,24 @@ import { signingOut } from '../patients/parts.js';
 import { expandTyped } from '../quick-text.js';
 import { locked } from '../state.js';
 
+// The last save of each draft from an editor that closed, while it is on its way: opening the draft again waits for it.
+const flushing = new Map();
+
 const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5], ['Assessment', 'assessment', 5], ['Plan', 'plan', 5]];
 
 // The editor for `draftId`, in the notes screens' navigator. `openSign()` opens the sign screen once "Sign note…" finds
 // nothing in the way; `openDiscard()` the screen that discards it; `sectionsOf` draws a draft as saved (notes.js).
 export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, sectionsOf }) {
   return async (holder, extra) => {
+    await flushing.get(draftId);
+    if (!nav.isOpen()) return;
     const answer = await ask('notes_editor', { patient: nav.patient.id, draftId });
     const heading = el('h2', { tabIndex: -1 }, 'Clinical note ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Draft · unsigned' }));
     holder.append(nav.backLink('Back to notes'), heading);
     if (extra.warning) holder.append(extra.warning);
     if (answer.failed) {
+      // Asked under the lock: drawn again once it opens.
+      if (answer.failed.kind === 'stopped') afterUnlock(nav, () => nav.redraw({}));
       const shown = failureNotice(answer.failed, 'Not shown.', () => nav.redraw());
       if (shown) holder.append(shown);
       return;
@@ -48,11 +62,11 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     } else if (draft.origin === 'body') {
       holder.append(notice('Check before signing.', 'All the text from the desktop app is in Subjective. Sort it into the four sections.', 'warning'));
     }
-    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview }));
+    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf }));
   };
 }
 
-function editorForm(nav, draft, { openSign, openDiscard, openReview }) {
+function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf }) {
   const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
   const errors = el('div', { className: 'sc-notice sc-notice--danger', hidden: true, tabIndex: -1 });
   errors.setAttribute('role', 'alert');
@@ -143,9 +157,10 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview }) {
     }
     if (!review && revision === savedRevision) return null;
     const sentRevision = revision;
+    const sent = written();
     setStatus('Saving…');
     const operation = (async () => {
-      const done = await ask('notes_save', { patient: nav.patient.id, draftId: draft.id, version, written: written(), review });
+      const done = await ask('notes_save', { patient: nav.patient.id, draftId: draft.id, version, written: sent, review });
       if (done.value) {
         version = done.value.version;
         savedRevision = sentRevision;
@@ -154,22 +169,22 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview }) {
         return done.value;
       }
       const failed = done.failed;
+      setStatus('Not saved');
       if (failed.kind === 'stopped') {
-        setStatus('Unsaved changes');
-        return null;
-      }
-      if (failed.kind === 'refused') {
-        conflict = /changed elsewhere|isn't available|is signed/.test(failed.words);
+        // Locked, or the sign-in over, before the answer: it may have been applied. Checked again once the lock opens.
+        afterUnlock(nav, () => resync(sent, sentRevision), () => closed);
+      } else if (failed.kind === 'refused' && /changed elsewhere/.test(failed.words)) {
+        conflict = true;
+        showConflict();
+      } else if (failed.kind === 'refused') {
+        conflict = /isn't available|is signed/.test(failed.words);
         showErrors(Object.values(failed.fields ?? {}).flat().length ? Object.values(failed.fields).flat() : [failed.words]);
-        setStatus('Not saved');
       } else if (failed.kind === 'unknown') {
-        setStatus('Not saved');
-        showErrors(['The clinic\'s server didn\'t confirm this save. Select Save draft to try again.']);
+        showErrors(['The clinic\'s server didn\'t confirm this save. Checking whether it was saved…']);
+        await resync(sent, sentRevision);
       } else {
-        setStatus('Not saved');
-        errors.hidden = true;
         const shown = failureNotice(failed, 'Not saved.');
-        if (shown) errors.replaceChildren(shown);
+        errors.replaceChildren(...(shown ? [shown] : []));
         errors.hidden = !shown;
       }
       return null;
@@ -179,6 +194,55 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview }) {
     pending = null;
     if (savedRevision === sentRevision && revision !== savedRevision) schedule();
     return result;
+  }
+
+  // After a save that may have been applied: the draft read again. Holding what was sent, the save landed and its
+  // version is taken; at the version this editor had, nothing landed, and what is typed is saved; anything else was
+  // saved elsewhere, a conflict, the text kept here.
+  async function resync(sent, sentRevision) {
+    if (closed) return;
+    const fresh = await ask('notes_editor', { patient: nav.patient.id, draftId: draft.id });
+    if (!fresh.value) {
+      if (fresh.failed.kind === 'stopped') afterUnlock(nav, () => resync(sent, sentRevision), () => closed);
+      else showErrors(['The clinic\'s server didn\'t confirm this save. Your text is still here. Select Save draft to try again.']);
+      return;
+    }
+    const now = fresh.value;
+    const holds = ['subjective', 'objective', 'assessment', 'plan'].every((key) => now[key] === sent[key])
+      && (now.noteTemplateCode ?? null) === (sent.noteTemplateCode ?? null);
+    if (holds) {
+      version = now.version;
+      savedRevision = Math.max(savedRevision, sentRevision);
+    } else if (now.version !== version) {
+      conflict = true;
+      setStatus('Not saved');
+      showConflict();
+      return;
+    }
+    showErrors([]);
+    setStatus(revision === savedRevision ? 'Saved' : 'Unsaved changes');
+    schedule();
+  }
+
+  // Saved elsewhere since this editor opened it: the text typed here stays, and the draft as saved can be shown beside
+  // it, read-only, to compare. Save draft sends what is here over it.
+  function showConflict() {
+    const saved = el('div');
+    const show = el('button', { type: 'button', className: 'sc-btn', textContent: 'Show the saved draft' });
+    show.addEventListener('click', async () => {
+      show.disabled = true;
+      const fresh = await ask('notes_editor', { patient: nav.patient.id, draftId: draft.id });
+      show.disabled = false;
+      saved.replaceChildren(fresh.value
+        ? el('details', { open: true }, el('summary', { textContent: 'The saved draft' }), sectionsOf(fresh.value.saved))
+        : (failureNotice(fresh.failed, 'Not shown.') ?? ''));
+      if (fresh.value) version = fresh.value.version;
+      conflict = false;
+    });
+    errors.replaceChildren(el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
+      ' This draft was saved elsewhere since you opened it. Your text is still here. Compare it with the saved draft, then save yours.'),
+    el('div', { className: 'sc-actions' }, show), saved);
+    errors.hidden = false;
   }
 
   const changed = () => {
@@ -222,6 +286,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview }) {
     buttons(true);
     try {
       const saved = await save(true);
+      // Only from the editor still shown: an answer after Back opens nothing.
+      if (closed || !form.isConnected || !nav.isOpen()) return;
       if (saved && saved.problems.length === 0 && revision === savedRevision) {
         openSign();
         return;
@@ -261,10 +327,14 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview }) {
     closed = true;
     clearTimeout(timer);
     if (signingOut) return;
-    void (async () => {
+    const last = (async () => {
       if (pending) await pending;
       if (revision !== savedRevision && !conflict) await send(false);
     })();
+    flushing.set(draft.id, last);
+    void last.finally(() => {
+      if (flushing.get(draft.id) === last) flushing.delete(draft.id);
+    });
   });
   // Watched once it is on the page (the navigator draws a screen before it shows it).
   let frames = 0;
@@ -407,4 +477,14 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview }) {
     status.textContent = 'Dictating. Stops at 3 minutes.';
   });
   return el('div', {}, el('div', { className: 'sc-actions' }, control), status, place);
+}
+
+// `then()` once the window is unlocked, unless `gone()` says the editor has closed meanwhile.
+function afterUnlock(nav, then, gone = () => false) {
+  const check = () => {
+    if (gone() || !nav.isOpen()) return;
+    if (locked) setTimeout(check, 750);
+    else void then();
+  };
+  setTimeout(check, 750);
 }

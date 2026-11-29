@@ -17,6 +17,7 @@ import { ask, announced, busy, failureNotice, link, loading } from '../admin/com
 import { button, el, notice } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
 import { clinicTime } from '../patients/parts.js';
+import { locked } from '../state.js';
 import { call } from '../tauri.js';
 import { editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
@@ -32,37 +33,42 @@ registerChartAction({
 });
 
 // The way between the notes screens, inside the chart action's place. Each screen is a function that draws into an
-// element it is given (with this navigator), asking the server first; the place shows "Loading…" meanwhile, and a
-// screen that comes back after the person went elsewhere is dropped.
+// element it is given, with this navigator, asking the server first; the place shows "Loading…" meanwhile. Nothing is
+// asked or drawn for a screen that has closed: each change of screen is a request of its own (a counter), and only the
+// latest, while the chart action is still the one shown, touches the place, which another screen may have now.
 function navigator(patient, screen) {
   const stack = [];
+  let requests = 0;
   const nav = {
     patient,
     zone: 'UTC',
-    // What the screen shown asks before the person leaves it for another notes screen: the editor saves what is typed
-    // first, and says why when it can't, staying where it is (editor.js). Each screen drawn sets its own, or none.
+    // What the screen shown asks before the person leaves it: the editor saves what is typed first, and says why when it
+    // can't, staying where it is (editor.js). Each screen drawn sets its own, or none. Asked too before the chart action
+    // itself closes (screen.beforeClose, patients/actions.js): the chart's Back, another view, another chart.
     guard: null,
+    isOpen: () => screen.isOpen(),
     backToChart: () => screen.backLink(),
     // A screen over the one shown.
     async open(draw) {
-      if (!(await leaving())) return;
+      if (!screen.isOpen() || !(await leaving())) return;
       stack.push(draw);
       return show(draw);
     },
     // The screen shown, drawn again (asked of the server again), with `extra` for it: what was just done, or a notice.
     redraw(extra) {
+      if (!screen.isOpen()) return undefined;
       return show(stack.at(-1), extra);
     },
     // In place of the screen shown, as when a draft just signed becomes its note.
     async replace(draw, extra) {
-      if (!(await leaving())) return;
+      if (!screen.isOpen() || !(await leaving())) return;
       stack[stack.length - 1] = draw;
       return show(draw, extra);
     },
     // The list again, with `draw` over it when given: once a draft is signed or discarded, the screens that showed it
     // as a draft are gone from the way back.
     async fromList(draw, extra, list) {
-      if (!(await leaving())) return;
+      if (!screen.isOpen() || !(await leaving())) return;
       if (list) stack.splice(0, stack.length, list);
       stack.length = 1;
       if (draw) stack.push(draw);
@@ -70,9 +76,12 @@ function navigator(patient, screen) {
     },
     // Back to the screen this one was opened from, drawn again with `extra`; from the first, back to the chart.
     async back(extra) {
-      if (!(await leaving())) return;
+      if (!screen.isOpen() || !(await leaving())) return;
       stack.pop();
-      if (!stack.length) return screen.close({ refresh: true });
+      if (!stack.length) {
+        nav.guard = null;
+        return screen.close({ refresh: true });
+      }
       return show(stack.at(-1), extra);
     },
     // The way back to the screen this one was opened from, in its words.
@@ -87,23 +96,33 @@ function navigator(patient, screen) {
     nav.guard = null;
     return true;
   }
+  screen.beforeClose?.(leaving);
 
   async function show(draw, extra = {}) {
+    if (!screen.isOpen()) return;
+    const mine = ++requests;
     nav.guard = null;
     const holder = el('div', { className: 'desktop-notes' });
     screen.element.replaceChildren(loading());
-    await draw(holder, extra);
-    if (!screen.isOpen() || stack.at(-1) !== draw) return;
+    await draw(holder, extra, nav);
+    if (!screen.isOpen() || mine !== requests || stack.at(-1) !== draw) return;
     screen.element.replaceChildren(holder);
     holder.querySelector('h2')?.focus();
   }
 
-  current = nav;
   return nav;
 }
 
-// The navigator the notes screens are drawn in: one at a time, the latest opened from a chart.
-let current = null;
+// A screen asked for while the window was locked (nothing drawn but its heading): drawn again once it opens, if it is
+// still the one shown.
+function whenUnlocked(nav) {
+  const check = () => {
+    if (!nav.isOpen()) return;
+    if (locked) setTimeout(check, 750);
+    else nav.redraw({});
+  };
+  setTimeout(check, 750);
+}
 
 const heading = (text, ...more) => el('h2', { tabIndex: -1, textContent: text }, ...more);
 const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
@@ -120,14 +139,17 @@ function extraNotices({ done, warning } = {}) {
 
 // A read that didn't happen: its notice, "Try again" asking again.
 function unread(holder, failed, nav) {
+  if (failed.kind === 'stopped') {
+    whenUnlocked(nav);
+    return;
+  }
   const shown = failureNotice(failed, 'Not shown.', () => nav.redraw());
   if (shown) holder.append(shown);
 }
 
 // The chart's notes panel: "Your drafts" and "Signed notes".
 export function listScreen({ sensitive = false } = {}) {
-  const draw = async (holder, extra) => {
-    const nav = current;
+  const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_list', { patient: nav.patient.id, sensitive });
     holder.append(nav.backToChart(), heading('Clinical notes'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);
@@ -171,6 +193,8 @@ async function newNote(nav, place, control) {
   try {
     const started = await ask('notes_start', { patient: nav.patient.id });
     if (started.value) return nav.open(editor(nav, started.value.id));
+    // Not confirmed: it may have been started. The list, asked again, shows whether it was, before anything else is sent.
+    if (started.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(started.failed, 'Not started.') });
     place.replaceChildren(failureNotice(started.failed, 'Not started.') ?? '');
   } finally {
     control.disabled = false;
@@ -187,8 +211,7 @@ const editor = (nav, draftId) => editorScreen(nav, draftId, {
 
 // A signed note, read-only, with its addenda and its visit summaries (the View page).
 export function noteScreen(noteId, { sensitive = false } = {}) {
-  const draw = async (holder, extra) => {
-    const nav = current;
+  const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_note', { patient: nav.patient.id, noteId, sensitive: sensitive || Boolean(extra.showSensitive) });
     holder.append(nav.backLink('Back to notes'));
     if (answer.failed) {
@@ -206,7 +229,11 @@ export function noteScreen(noteId, { sensitive = false } = {}) {
     holder.append(...(extra.done || extra.warning ? extraNotices(extra) : [stated('Signed.', '', 'success')]));
     if (view.waitingProposals > 0) {
       const one = view.waitingProposals === 1;
-      holder.append(notice('Awaiting review.', `${one ? 'An order or allergy' : `${view.waitingProposals} orders or allergies`} proposed from dictation.`, 'warning'));
+      holder.append(el('p', { className: 'sc-notice sc-notice--warning' }, el('span', { className: 'sc-notice__state', textContent: 'Awaiting review.' }),
+        ` ${one ? 'An order or allergy' : `${view.waitingProposals} orders or allergies`} proposed from dictation. `,
+        ...(view.waitingReviewId
+          ? [link(one ? 'Review it' : 'Review them', () => nav.open(reviewScreen(nav, note.draftId, view.waitingReviewId, { sectionsOf, back: 'Back to note' })))]
+          : [])));
     }
     if (note.sensitive) holder.append(notice('Sensitive note.', 'Your view is logged.', 'info'));
 
@@ -313,8 +340,7 @@ export function summaryParts(summary) {
 
 // A draft as the server has it: Confirm signature, then Discard draft, each with the page's words.
 export function draftScreen(draftId) {
-  const draw = async (holder, extra) => {
-    const nav = current;
+  const draw = async (holder, extra, nav) => {
     const [answer, view] = await Promise.all([ask('notes_draft', { patient: nav.patient.id, draftId }), call('view')]);
     holder.append(nav.backLink('Back to draft'), heading('Confirm signature'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);

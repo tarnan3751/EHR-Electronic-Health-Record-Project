@@ -96,6 +96,9 @@ pub struct NoteAnswer {
     pub waiting_proposals: u32,
     pub copy: CopyOf,
     pub clinic_time_zone: String,
+    /// The review of the first proposal still waiting ("Review it").
+    #[serde(default)]
+    pub waiting_review_id: Option<Uuid>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]

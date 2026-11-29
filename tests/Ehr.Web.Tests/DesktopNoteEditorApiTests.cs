@@ -194,6 +194,54 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(webReads, await EventsSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
     }
 
+    // The editor beside the offline drafts' sync, and what it refuses: a push the editor saved past is the sync's
+    // conflict; a current push is a draft last saved offline, all its text in Subjective; a stale save, a signed draft's
+    // and a discarded draft's are the page's 409, 409 and 404; and the author's own draft with the patient taken off
+    // their panel is the chart's refusal, or, under emergency access, not theirs to save (404).
+    [Fact]
+    public async Task The_editor_against_the_offline_sync_and_its_refusals()
+    {
+        var clinic = await ClinicAsync("Dr. Desktop Editor Sync");
+        using var desktop = CreateClient(apps.OnPrem);
+        desktop.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", clinic.Token);
+        async Task<string> PushAsync(Guid draft, long baseVersion, string body)
+        {
+            using var pushed = await desktop.PostAsJsonAsync("/api/desktop/drafts/push",
+                new { Key = Guid.NewGuid(), Id = draft, PatientId = clinic.Desktop, BaseVersion = baseVersion, Body = body }, Cancel);
+            return (await pushed.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("outcome").GetString()!;
+        }
+
+        var draft = await AnswerAsync<DraftStarted>(await PostAsync(Notes(clinic.Desktop) + "/drafts", clinic.Token, null));
+        var saved = await AnswerAsync<DraftSaved>(await PostAsync(Draft(clinic.Desktop, draft.Id) + "/save", clinic.Token, Sections(1)));
+        Assert.Equal("conflict", await PushAsync(draft.Id, 1, "Synthetic text typed offline, before the editor saved."));
+        Assert.Equal("applied", await PushAsync(draft.Id, saved.Version, "Synthetic text typed offline, after."));
+        var opened = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, draft.Id) + "/edit", clinic.Token);
+        Assert.Equal(("body", "Synthetic text typed offline, after.", ""), (opened.Origin, opened.Subjective, opened.Objective));
+        await AssertRefusedAsync(await PostAsync(Draft(clinic.Desktop, draft.Id) + "/save", clinic.Token, Sections(saved.Version)), HttpStatusCode.Conflict,
+            "This draft changed elsewhere. Open the saved draft in another tab and compare before saving again.");
+
+        var ready = await AnswerAsync<DraftSaved>(await PostAsync(Draft(clinic.Desktop, draft.Id) + "/save", clinic.Token, Sections(opened.Version, review: true)));
+        await AnswerAsync<DraftSigned>(await PostAsync(Draft(clinic.Desktop, draft.Id) + "/sign", clinic.Token, new { version = ready.Version, confirmed = true }));
+        await AssertRefusedAsync(await PostAsync(Draft(clinic.Desktop, draft.Id) + "/save", clinic.Token, Sections(ready.Version)), HttpStatusCode.Conflict,
+            "This note is signed.");
+
+        var gone = await AnswerAsync<DraftStarted>(await PostAsync(Notes(clinic.Desktop) + "/drafts", clinic.Token, null));
+        await AnswerAsync<NoteChanged>(await PostAsync(Draft(clinic.Desktop, gone.Id) + "/discard", clinic.Token, new { version = gone.Version }));
+        const string Missing = "This draft isn't available. Check that the patient is in My patients and the draft is yours.";
+        await AssertRefusedAsync(await PostAsync(Draft(clinic.Desktop, gone.Id) + "/save", clinic.Token, Sections(gone.Version)), HttpStatusCode.NotFound, Missing);
+
+        var off = await AnswerAsync<DraftStarted>(await PostAsync(Notes(clinic.Web) + "/drafts", clinic.Token, null));
+        await AnswerAsync<PanelChange>(await PostAsync($"/api/desktop/patients/{clinic.Web}/unassign", clinic.Token, null));
+        using (var refused = await PostAsync(Draft(clinic.Web, off.Id) + "/save", clinic.Token, Sections(off.Version)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Equal(RefusalCodes.NotOnPanel, (await refused.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Code);
+        }
+
+        await AnswerAsync<EmergencyAccessStarted>(await PostAsync($"/api/desktop/patients/{clinic.Web}/emergency-access", clinic.Token, new { reason = EmergencyAccessFlows.Reason }));
+        await AssertRefusedAsync(await PostAsync(Draft(clinic.Web, off.Id) + "/save", clinic.Token, Sections(off.Version)), HttpStatusCode.NotFound, Missing);
+    }
+
     async Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
         """
         SELECT action || ' ' || coalesce(table_name, '-') || ' ' || coalesce(part, '-') FROM ehr.audit_events
