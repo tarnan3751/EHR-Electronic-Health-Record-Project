@@ -508,6 +508,63 @@ async fn refresh_patient_chart(
     refreshed
 }
 
+/// Emergency access ("Break the glass") and "Add to my patients" / "Remove from my patients", from the chart
+/// (patients.rs). A chart open only under emergency access is held in memory for the one chart shown, never kept.
+#[tauri::command]
+async fn start_emergency_access(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    reason: String,
+) -> Result<patients::EmergencyStarted, asking::Failed> {
+    asking::asked!(app, handle, |sync| patients::start_emergency_access(
+        sync, patient, &reason
+    ))
+}
+
+/// The chart under emergency access, asked of the server again each time it's shown.
+#[tauri::command]
+async fn emergency_chart(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+) -> Result<patients::EmergencyChart, asking::Failed> {
+    let opened = asking::asked!(app, handle, |sync| patients::emergency_chart(sync, patient));
+    if opened.is_err() {
+        // Locked or signed out while it was on its way: nothing is held.
+        patients::forget_held();
+    }
+    opened
+}
+
+/// The chart held under emergency access, for a redraw; none once it has been dropped or its access has ended.
+#[tauri::command]
+fn held_patient_chart(
+    app: State<'_, App>,
+    patient: Uuid,
+) -> Result<Option<patients::EmergencyChart>, String> {
+    app.unlocked()?;
+    Ok(patients::held_chart(app.sync()?, patient))
+}
+
+/// The chart under emergency access closed: it is dropped.
+#[tauri::command]
+fn forget_emergency_chart() {
+    patients::forget_held();
+}
+
+#[tauri::command]
+async fn change_panel(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    add: bool,
+) -> Result<patients::PanelChange, asking::Failed> {
+    asking::asked!(app, handle, |sync| patients::change_panel(
+        sync, patient, add
+    ))
+}
+
 /// A patient's chart in the web app: for a patient off the panel, where emergency access is started, and for what the
 /// app doesn't show.
 #[tauri::command]
@@ -672,6 +729,7 @@ async fn remember_sign_in(app: &App, email: &str, password: String) -> Result<()
 /// there's nothing left to lock. The lock offers it too, to someone else at the computer.
 #[tauri::command]
 async fn sign_out(app: State<'_, App>, handle: AppHandle) -> Result<(), String> {
+    patients::forget_held();
     let signed_out = app.sync()?.sign_out().await;
     // A server that says the sign-in was revoked: everything here is deleted instead (step 20's final review).
     app.take_ending(&handle);
@@ -706,6 +764,7 @@ fn recording(app: State<'_, App>, active: bool) {
 #[tauri::command]
 fn lock_now(app: State<'_, App>) -> LockView {
     app.lock().lock_now(Moment::now());
+    patients::forget_held();
     app.lock_view()
 }
 
@@ -1057,6 +1116,8 @@ async fn lock_in_background(handle: AppHandle) {
     loop {
         every.tick().await;
         let view = app.lock_view();
+        // A chart under emergency access goes at the lock, a sign-out, and its access's end (patients.rs).
+        patients::forget_held_unless(view.state == "unlocked" || view.state == "warning");
         let showing = (view.state, view.need, view.last, view.sign_in_ended);
         if shown != Some(showing) {
             shown = Some(showing);
@@ -1241,6 +1302,11 @@ fn main() {
             patient_chart,
             refresh_patient_chart,
             open_patient_in_browser,
+            start_emergency_access,
+            emergency_chart,
+            held_patient_chart,
+            forget_emergency_chart,
+            change_panel,
             admin::admin_staff,
             admin::admin_create_staff,
             admin::admin_disable,

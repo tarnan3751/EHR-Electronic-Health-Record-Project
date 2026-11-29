@@ -9,7 +9,7 @@
 // unlocking finds the same chart.
 
 import { byId } from '../dom.js';
-import { clearChart, closeChart, drawChart, openChart } from './chart.js';
+import { clearChart, closeChart, drawChart, openChart, setPanelRefresh } from './chart.js';
 import { clearList, drawPanel, isSearching, refreshPanel } from './list.js';
 import { setScreens, setSigningOut, signingOut } from './parts.js';
 
@@ -32,6 +32,8 @@ function showChart(patient) {
 }
 
 setScreens({ list: showList, chart: showChart });
+// After "Add to my patients" or "Remove from my patients", My patients is asked of the server again.
+setPanelRefresh(refreshPanel);
 byId('patient-back').addEventListener('click', (event) => {
   event.preventDefault();
   showList();
