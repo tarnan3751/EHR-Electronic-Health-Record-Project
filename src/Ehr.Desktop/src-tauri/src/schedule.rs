@@ -31,11 +31,13 @@ fn appointments(patient: Uuid) -> String {
 // The JSON, as DesktopScheduleContract.cs defines it. Times are the server's, in UTC, as strings; what is written on the
 // clinic's clock comes written.
 
-/// Which copy answered, and its snapshot's watermark.
+/// Which copy answered, its snapshot's watermark, and its WAL position when the server names one.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub struct Copy {
     pub site: String,
     pub watermark: String,
+    #[serde(default)]
+    pub position: Option<String>,
 }
 
 /// A clinician one can book with, and whose day can be shown.
@@ -87,7 +89,8 @@ pub struct AppointmentView {
     #[serde(default)]
     pub note: Option<String>,
     pub form: WhenForm,
-    pub copy: Copy,
+    #[serde(default)]
+    pub copy: Option<Copy>,
     pub clinic_time_zone: String,
 }
 
@@ -148,11 +151,13 @@ pub struct BookingForm {
     pub clinic_time_zone: String,
 }
 
-/// A change saved: the page's words for it, and the appointment as it now is.
+/// A change saved: the page's words for it, and the appointment as it now is, unless the caller can no longer read it
+/// (their chart closed meanwhile): the change stands all the same.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub struct Saved {
     pub message: String,
-    pub appointment: AppointmentView,
+    #[serde(default)]
+    pub appointment: Option<AppointmentView>,
 }
 
 /// A booking saved, and the words for it.
@@ -496,7 +501,7 @@ mod tests {
     }
 
     fn copy() -> Value {
-        json!({ "site": "on_prem", "watermark": "1234" })
+        json!({ "site": "on_prem", "watermark": "1234", "position": "16/B374D848" })
     }
 
     fn form() -> Value {
@@ -538,6 +543,9 @@ mod tests {
             ("POST", path) if path.ends_with("/appointments") => {
                 json!({ "message": "Appointment booked." })
             }
+            ("POST", path) if path.ends_with("/no-show") => {
+                json!({ "message": "Marked as a no-show." })
+            }
             _ => json!({ "message": "Checked in.", "appointment": appointment_json() }),
         };
         (200, answer.to_string())
@@ -562,13 +570,25 @@ mod tests {
         day(&sync, None, Some("")).await.unwrap();
         let shown = appointment(&sync, patient, id).await.unwrap();
         assert_eq!(shown.appointment.version, 3);
+        assert_eq!(
+            shown
+                .copy
+                .as_ref()
+                .and_then(|copy| copy.position.as_deref()),
+            Some("16/B374D848")
+        );
         assert_eq!(shown.patient.allergies, ["Penicillin"]);
         assert!(shown.can_change && shown.note.is_none());
         assert_eq!(
             check_in(&sync, patient, id, 3).await.unwrap().message,
             "Checked in."
         );
-        no_show(&sync, patient, id, 3).await.unwrap();
+        // Saved, though the caller can no longer read it: the words alone.
+        let saved = no_show(&sync, patient, id, 3).await.unwrap();
+        assert_eq!(
+            (saved.message.as_str(), saved.appointment),
+            ("Marked as a no-show.", None)
+        );
         let change = Reschedule {
             version: 3,
             day: "2026-12-02",

@@ -6,6 +6,15 @@
 import { el } from '../dom.js';
 import { showChart } from '../patients/parts.js';
 
+// The patients a booking was sent for whose outcome wasn't confirmed (book.js): a later "already booked" for them may
+// be that booking. Forgotten at sign-out (view.js) and once one of theirs is booked.
+const unconfirmed = new Set();
+
+export const markUnconfirmed = (patient) => unconfirmed.add(patient);
+export const isUnconfirmed = (patient) => unconfirmed.has(patient);
+export const confirmed = (patient) => unconfirmed.delete(patient);
+export const forgetUnconfirmed = () => unconfirmed.clear();
+
 // Each form's ids are its own: the schedule's screens and a chart's booking may each hold one.
 let forms = 0;
 

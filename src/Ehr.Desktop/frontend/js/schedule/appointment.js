@@ -9,23 +9,54 @@ import { actions, button, el } from '../dom.js';
 import { announced, ask, busy, failureNotice, loading, showFields } from '../admin/common.js';
 import { formPrefix, labeled, openPatientChart, plainDate, statusTag, whenFields, whenValues } from './parts.js';
 
-// Opens appointment `id` of `patient` over the day.
-export function openAppointment(screens, patient, id) {
-  return screens.open('appointment', (screen) => drawAppointment(screen, { screens, patient, id }));
+// The appointment open, or being opened: each open has a number of its own, and an answer for any but the current one
+// is dropped, never drawn, so nothing of an appointment left behind lands over the one shown or the day.
+let current = 0;
+// While an open waits for its first answer, another isn't started.
+let opening = false;
+
+// Forgets the appointment open: answers still on their way for it are dropped (the view calls this when the person
+// moves on, and at sign-out).
+export function forgetAppointment() {
+  current++;
+  opening = false;
+}
+
+const isCurrent = (context) => context.token === current;
+
+// Opens appointment `id` of `patient` over the day, unless another is still being opened.
+export async function openAppointment(screens, patient, id) {
+  if (opening) return;
+  opening = true;
+  const context = { screens, patient, id, token: ++current };
+  try {
+    await screens.open('appointment', (screen) => drawAppointment(screen, context, [], true));
+  } finally {
+    if (isCurrent(context)) opening = false;
+  }
 }
 
 const title = () => el('h1', { tabIndex: -1, textContent: 'Appointment' });
 
-// Reads the appointment and draws it, with `notices` (what became of a change just sent) under its title.
-async function drawAppointment(screen, context, notices = []) {
-  if (!screen.firstChild) screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), loading());
+// Reads the appointment and draws it, with `notices` (what became of a change just sent) under its title. `fresh`: a new
+// open, so the screen is emptied first, never showing the appointment before.
+async function drawAppointment(screen, context, notices = [], fresh = false) {
+  if (fresh || !screen.firstChild) screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), loading());
   const { value: shown, failed } = await ask('schedule_appointment', { patient: context.patient, appointment: context.id });
+  if (!isCurrent(context)) return;
   if (failed) {
+    // Locked or signed out: the lock or the sign-in takes over, and this open is over.
+    if (failed.kind === 'stopped') {
+      forgetAppointment();
+      screen.replaceChildren();
+      context.screens.main();
+      return;
+    }
     const notice = failureNotice(failed, 'Not shown.', async () => {
       await drawAppointment(screen, context);
-      screen.querySelector('h1').focus();
+      if (isCurrent(context)) screen.querySelector('h1').focus();
     });
-    if (notice) screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), ...notices, notice);
+    screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), ...notices, notice);
     return;
   }
   render(screen, context, shown, notices);
@@ -71,9 +102,14 @@ function render(screen, context, shown, notices) {
 
 // A change's answer: saved, the appointment as it now is with the page's words; otherwise as the kind of failure asks.
 async function changed(screen, context, answer, form, formNotice) {
+  // An answer for an appointment the person has left: the change was made or not, there is only nothing to draw.
+  if (!isCurrent(context)) return;
   if (answer.value) {
-    render(screen, context, answer.value.appointment, [success(answer.value.message)]);
-    screen.querySelector('h1').focus();
+    const done = [success(answer.value.message)];
+    // Saved, but no longer open to them (their chart closed meanwhile): the appointment as it now reads to them.
+    if (answer.value.appointment) render(screen, context, answer.value.appointment, done);
+    else await drawAppointment(screen, context, done);
+    if (isCurrent(context)) screen.querySelector('h1')?.focus();
     return;
   }
   const { failed } = answer;
@@ -94,7 +130,7 @@ async function changed(screen, context, answer, form, formNotice) {
   // Refused for a rule (changed by someone else first, off the panel), not confirmed, or a problem: the appointment as
   // it is now, with why, so the person sees whether the change was saved.
   await drawAppointment(screen, context, [failureNotice(failed, 'Not saved.')]);
-  screen.querySelector('h1').focus();
+  if (isCurrent(context)) screen.querySelector('h1')?.focus();
 }
 
 let panels = 0;

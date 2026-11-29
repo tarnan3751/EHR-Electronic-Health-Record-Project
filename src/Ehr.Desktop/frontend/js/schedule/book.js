@@ -7,8 +7,10 @@
 import { actions, el, notice } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
 import { announced, ask, busy, failureNotice, link, loading, showFields } from '../admin/common.js';
-import { formPrefix, labeled, whenFields, whenValues } from './parts.js';
+import { confirmed, formPrefix, isUnconfirmed, labeled, markUnconfirmed, whenFields, whenValues } from './parts.js';
 import { openScheduleDay } from './view.js';
+
+const MAY_BE_SAVED = 'Your earlier attempt may have been saved. Check the schedule before booking again.';
 
 const title = () => el('h2', { tabIndex: -1, textContent: 'Book appointment' });
 
@@ -45,6 +47,7 @@ function draw(patient, screen, offered, notices = []) {
     const answer = await busy(submit, () => ask('schedule_book', sent));
     if (!screen.isOpen()) return;
     if (answer.value) {
+      confirmed(patient.id);
       // Booked: the form again, for the next, with the words for this one.
       draw(patient, screen, offered, [announced(el('p', { className: 'sc-notice sc-notice--success' },
         el('span', { className: 'sc-notice__state', textContent: answer.value.message })), 'success')]);
@@ -54,7 +57,10 @@ function draw(patient, screen, offered, notices = []) {
     const { failed } = answer;
     if (failed.kind === 'stopped') return;
     if (failed.kind === 'refused' && Object.keys(failed.fields).length) {
-      const rest = showFields(form, failed.fields);
+      // A time already booked, after a booking for this patient that wasn't confirmed, may be that booking.
+      const fields = { ...failed.fields };
+      if (fields.time && isUnconfirmed(patient.id)) fields.time = [...fields.time, MAY_BE_SAVED];
+      const rest = showFields(form, fields);
       formNotice.replaceChildren(announced(notice('Not saved.', 'Fix the highlighted fields and try again.', 'danger'), 'danger'),
         ...(rest ? [failureNotice({ ...failed, words: rest }, 'Not saved.')] : []));
       form.querySelector('[aria-invalid="true"]')?.focus();
@@ -62,6 +68,7 @@ function draw(patient, screen, offered, notices = []) {
     }
     // Not confirmed: never sent again; the Schedule view shows that clinician's day, which lists it if it was booked.
     if (failed.kind === 'unknown') {
+      markUnconfirmed(patient.id);
       openScheduleDay(sent.clinician, sent.day, failureNotice(failed, 'Not confirmed.'));
       return;
     }
