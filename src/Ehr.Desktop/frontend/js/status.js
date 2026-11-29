@@ -15,8 +15,9 @@ export function host(url) {
 }
 
 // Whether something typed isn't saved yet: the notes editor says so with the event `swiftchart:unsaved` ({ unsaved }),
-// whenever that changes. Meanwhile the foot doesn't say "All changes sent.". Forgotten at sign-out and under the lock
-// (setUnsaved(false), sign-in.js and lock.js), when the screens that had it are closed or covered.
+// whenever that changes. Meanwhile the foot says "Draft not saved." where it would say "All changes sent.". Forgotten at
+// sign-out and under the lock (setUnsaved(false), sign-in.js and lock.js), when the screens that had it are closed or
+// covered.
 let unsaved = false;
 let lastFoot = null;
 
@@ -27,11 +28,12 @@ export function setUnsaved(value) {
 
 document.addEventListener('swiftchart:unsaved', (event) => setUnsaved(Boolean(event.detail?.unsaved)));
 
-// What's waiting to be sent: none while something typed isn't saved (the editor says that itself).
+// What's waiting to be sent, and while something typed isn't saved, that first: the foot's first words are always there,
+// so the line never shifts.
 function renderWaiting(waiting) {
   lastFoot = [waiting];
-  setText(byId('waiting'), waiting > 0 ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`
-    : unsaved ? '' : 'All changes sent.');
+  const sent = waiting > 0 ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.` : unsaved ? '' : 'All changes sent.';
+  setText(byId('waiting'), [unsaved ? 'Draft not saved.' : '', sent].filter(Boolean).join(' '));
 }
 
 // Why the last sync round didn't happen (Rust's status.problem), when it says more than the app bar's status: no band
@@ -43,8 +45,8 @@ function syncProblem(status, signedIn, online) {
   return sameAsStatus ? null : status.problem;
 }
 
-// `zone` is the clinic's, as the offline charts name it, or as the latest answer did (time.js): the time a server was
-// last asked is on the clinic's clock, labeled.
+// The time a server was last asked is on the clinic's clock, labeled: the zone the sign-in named (status.clinicTimeZone),
+// else `zone`, the offline charts' (view.chartsUpdated), else the latest answer's (time.js).
 export function renderStatus(status, waiting, zone) {
   const signedIn = status.account != null;
   const checked = status.checkedAt != null;
@@ -62,7 +64,7 @@ export function renderStatus(status, waiting, zone) {
     el('span', { className: 'sc-conn__dot' }), el('span', { title: signedIn && checked && online ? `Online: ${host(status.server)}` : '' }, ...words));
 
   renderWaiting(waiting);
-  setText(byId('checked'), checked ? `Checked at ${clinicClock(status.checkedAt, zone ?? clinicZone())}.` : '');
+  setText(byId('checked'), checked ? `Checked at ${clinicClock(status.checkedAt, status.clinicTimeZone ?? zone ?? clinicZone())}.` : '');
   fillNotice(byId('sync-problem'), 'Not synced.', syncProblem(status, signedIn, online), 'warning');
   byId('open-browser').hidden = !online;
   // Signed out, the screen is the sign-in card alone (docs/brand: Desktop app): no foot, and nothing to sync.

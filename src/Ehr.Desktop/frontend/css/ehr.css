@@ -1697,7 +1697,8 @@
         line-height: 24px;
     }
 
-    .sc-panel > h3 {
+    /* A sub-head inside a panel; a panel's own title stays a title at whatever level it is (an h3 under a page's h2). */
+    .sc-panel > h3:not(.sc-panel__title) {
         margin: var(--space-4) 0 var(--space-2);
         font-family: var(--font-sans);
         font-size: 14px;

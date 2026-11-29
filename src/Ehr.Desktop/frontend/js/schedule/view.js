@@ -8,7 +8,8 @@
 import { busy, byId, cell, el, empty, failureNotice, focusAnswer, link, loading, table } from '../dom.js';
 import { screens } from '../screens.js';
 import { ask } from '../admin/common.js';
-import { forgetAppointment, openAppointment } from './appointment.js';
+import { showView } from '../state.js';
+import { forgetAppointment, openAppointment, setReturnToAppointment } from './appointment.js';
 import { forgetUnconfirmed, statusTag } from './parts.js';
 
 const section = byId('schedule');
@@ -149,6 +150,17 @@ export function openScheduleDay(clinician, day, notice = null) {
     viewLink?.click();
   }
 }
+
+// Back from a chart an appointment's "Open chart" opened: the view on the day it showed, the appointment over it again,
+// the focus on its title.
+setReturnToAppointment(async (patient, id) => {
+  pending = { ...asked };
+  if (!(await showView('schedule'))) {
+    pending = null;
+    return;
+  }
+  await openAppointment(shown, patient, id);
+});
 
 export const scheduleView = {
   id: 'schedule',

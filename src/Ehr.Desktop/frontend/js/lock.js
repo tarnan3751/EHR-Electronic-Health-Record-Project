@@ -4,7 +4,7 @@
 // from it is the one thing that clears the page (sign-in.js). After the remote wipe (step 20), the page shows only
 // that everything here was deleted (showDeleted, below).
 
-import { byId, el, fillNotice, replaceChanged, show } from './dom.js';
+import { byId, el, fillNotice, replaceChanged, show, showFields } from './dom.js';
 import { chartsUpdatedText } from './charts/panel.js';
 import { locked, refresh, setLocked } from './state.js';
 import { invoke } from './tauri.js';
@@ -59,6 +59,7 @@ function lockWindow() {
   document.body.classList.add('desktop-locked');
   byId('lock').hidden = false;
   lockForm.reset();
+  showFields(lockForm, {});
   fillNotice(byId('lock-problem'), '', null);
   lockForm.elements.password.focus();
 }
@@ -210,6 +211,15 @@ byId('quit').addEventListener('click', () => invoke('quit'));
 
 lockForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  // The page checks the password itself (the form is novalidate: WebKitGTK draws no bubble), in the sign-in pages'
+  // words, the message under the field and the cursor in it.
+  const empty = !lockForm.elements.password.value;
+  showFields(lockForm, empty ? { password: ['Enter your password.'] } : {});
+  if (empty) {
+    fillNotice(byId('lock-problem'), '', null);
+    lockForm.elements.password.focus();
+    return;
+  }
   const submit = byId('lock-submit');
   submit.disabled = true;
   try {

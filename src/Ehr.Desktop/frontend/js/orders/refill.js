@@ -65,7 +65,9 @@ async function drawRefill(place, nav, notice, mine, requestId) {
   field.querySelector('textarea').rows = 4;
   field.append(muted("This can't be undone."));
   const decline = el('button', { type: 'submit', className: 'sc-btn sc-btn--danger', textContent: 'Decline request' });
-  form.append(message, field, el('div', { className: 'sc-actions' }, decline));
+  // The decline's own answer sits with it, beside "Decline request", never directly under "Approve request…", where it
+  // would read as the approval's.
+  form.append(field, message, el('div', { className: 'sc-actions' }, decline));
   // The focus stays where focusFirst put it, on the heading (or the notice), as on every other screen.
   answer.append(form);
 

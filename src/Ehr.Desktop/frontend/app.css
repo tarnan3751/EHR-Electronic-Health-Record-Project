@@ -126,6 +126,21 @@
     display: contents;
   }
 
+  /* A screen about one patient (the Patients chart and the screens over it, an offline chart, an appointment) starts
+     with the banner, directly under the app bar as the web's does (docs/brand: "the patient banner sits directly under
+     the app bar"): the page's top padding is taken back, so no band of the page's ground shows above it, then the way
+     back, then the title, at the web's spacing (the page head 24px under the banner). Unless a notice about the whole
+     window (a sync problem, an update, a sign-in needed, a failed command) is shown above the views: then the banner
+     follows it, as before. */
+  .sc-page :is(#patient-banner, #chart-banner > .sc-banner, [data-screen="appointment"] > .sc-banner) {
+    margin: 0 0 var(--space-8);
+  }
+
+  .sc-page:not(:has(> :is(#sync-problem, #update, #sign-in-needed, #request-error):not([hidden])))
+    :is(#patient-banner, #chart-banner > .sc-banner, [data-screen="appointment"] > .sc-banner:first-child) {
+    margin-top: calc(-1 * var(--space-8));
+  }
+
   /* What the keyboard moves to as the page scrolls lands clear of the app bar, and of the banner where there is one. */
   html {
     scroll-padding-top: calc(var(--appbar-height) + var(--space-4));
@@ -195,9 +210,7 @@
     margin: var(--space-8) 0 0;
   }
 
-  /* The Patients view's chart and an offline chart: the banner and the notices apart from what follows. */
-  #chart-banner > .sc-banner,
-  #patient-banner,
+  /* The Patients view's chart: the notices apart from what follows. */
   #patient-emergency,
   #patient-answer > .sc-notice,
   #patients-notice,
@@ -257,11 +270,12 @@
   }
 
   #offline-chart {
-    margin: var(--space-4) 0 var(--space-8);
+    margin: 0 0 var(--space-8);
   }
 
   /* The open chart's record: allergies, medications and diagnoses side by side, then the visits and signed notes
-     across the panel, each under a caption: its h3 in the label style, muted, as a panel's sub-heads are. */
+     across the panel, each under a caption: its heading (an h2 under the banner's h1) in the label style, muted, as a
+     panel's sub-heads are. */
   .desktop-summary {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -274,8 +288,8 @@
     grid-column: 1 / -1;
   }
 
-  .desktop-summary h3,
-  .desktop-work h3 {
+  .desktop-summary h2,
+  .desktop-work h2 {
     margin: 0 0 var(--space-1);
     font-family: var(--font-sans);
     font-size: 14px;
@@ -283,7 +297,7 @@
     font-weight: 600;
   }
 
-  .desktop-summary h3 {
+  .desktop-summary h2 {
     color: var(--ink-muted);
   }
 
@@ -313,11 +327,11 @@
     margin: 0;
   }
 
-  .desktop-work h3 {
+  .desktop-work h2 {
     margin: var(--space-6) 0 var(--space-2);
   }
 
-  .desktop-work > div > h3:first-child {
+  .desktop-work > div > h2:first-child {
     margin-top: 0;
   }
 
@@ -468,10 +482,55 @@
     }
   }
 
-  /* The audit log's filters (js/admin/audit.js): a date field left empty shows no date, where WebKit would draw
-     today's in grey. */
+  /* The audit log's filters (js/admin/audit.js), four to a row at every width the window takes (900px and up), so the
+     related ones stay together: the choices; the patient's ID (two wide, ehr.css) with From and To beside it; the flag
+     and Show. */
+  #audit-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* A date field left empty and out of focus shows no date, where WebKit draws today's in grey: its text and each of
+     its parts (WebKitGTK colours the month, day and year itself). Focused or filled, it shows as any field. Each part
+     in a rule of its own, so one an engine doesn't know can't drop the others. */
   .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit {
     color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-fields-wrapper {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-text {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-month-field {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-day-field {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-year-field {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  /* Booking and rescheduling (js/schedule/parts.js, whenFields): side by side, the fields line up by their tops, so a
+     field with a hint ("24-hour clock, as 14:30.") or a message under it doesn't push its box above its neighbour's; the
+     reason, the longest label, takes the form's width. */
+  .sc-form:has(> .sc-field > :is([id^="book-"], [id^="reschedule-"])[id$="-reason"]) {
+    align-items: start;
+  }
+
+  .sc-form > .sc-field:has(> :is([id^="book-"], [id^="reschedule-"])[id$="-reason"]) {
+    grid-column: 1 / -1;
   }
 
   /* The chart's ways on (js/patients/chart.js): links in the page head, as the web chart's panel heads carry theirs. */

@@ -85,6 +85,9 @@ function renderConflicts(conflicts) {
   const json = JSON.stringify(conflicts);
   if (json === shownConflicts) return;
   shownConflicts = json;
+  // The conflicts changed (a sync round, or a choice the person just made, whose answer is said after this): what was
+  // said above the phrases is about how things stood before.
+  byId('phrases-answer').replaceChildren();
   byId('conflicts').hidden = conflicts.length === 0;
   // How many, beside the view's link, as the web app's Inbox shows its count.
   const count = byId('conflict-count');
@@ -99,7 +102,8 @@ function renderConflicts(conflicts) {
 
 function conflictItem(conflict) {
   const { theirs } = conflict;
-  // Choosing answers above the phrases once the conflict is gone: "Saved." (mine, or theirs, kept) or "Discarded.".
+  // Choosing answers above the phrases once the conflict is gone: "Saved." (mine kept), "Kept theirs." (nothing of the
+  // person's was saved) or "Discarded.".
   const resolve = (keepMine, words = 'Saved.') => async () => {
     clearAnswers();
     const { problem } = await ask('resolve', { key: conflict.key, keepMine });
@@ -114,7 +118,7 @@ function conflictItem(conflict) {
     ? [
         notice('Not saved.', 'Someone else changed this phrase.'),
         bothVersions(theirs, conflict),
-        actions(button('Keep mine', resolve(true)), button('Keep theirs', resolve(false))),
+        actions(button('Keep mine', resolve(true)), button('Keep theirs', resolve(false, 'Kept theirs.'))),
       ]
     : [
         notice('Not saved.', theirs
@@ -277,7 +281,7 @@ async function saveEdit(li, id, version, mine) {
           { className: 'sc-conflict' },
           said,
           bothVersions(answer.current, mine),
-          actions(button('Keep mine', () => saveEdit(li, id, answer.current.version, mine)), button('Keep theirs', () => closeEdit(li, 'Saved.'))),
+          actions(button('Keep mine', () => saveEdit(li, id, answer.current.version, mine)), button('Keep theirs', () => closeEdit(li, 'Kept theirs.'))),
         ),
       );
       said.focus();
@@ -288,6 +292,7 @@ async function saveEdit(li, id, version, mine) {
 
 // Closes the phrase's form, or its conflict, and draws the phrases again; with `words`, they answer above them.
 async function closeEdit(li, words) {
+  clearAnswers();
   delete li.dataset.editing;
   shownPhrases = '';
   if (words) await saved(words);

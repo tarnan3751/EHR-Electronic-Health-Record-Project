@@ -124,8 +124,8 @@ function row(member) {
 }
 
 // The second step of an action that locks the person out until they act, in the row's place for its actions: the
-// action's button again, now the danger one, "Cancel", and what stops working under them. Cancelled, the row's actions
-// come back, the focus on the button that asked.
+// action's button again, now the danger one, "Cancel", and what stops working under them. Cancelled ("Cancel", or Escape
+// within the step, the safe choice, as a dialog's), the row's actions come back, the focus on the button that asked.
 function confirmStep(td, member, action, words, consequence, draw, run) {
   const id = `staff-${action}-${member.id}`;
   const go = el('button', { type: 'button', className: 'sc-btn sc-btn--compact sc-btn--danger', textContent: words });
@@ -137,12 +137,19 @@ function confirmStep(td, member, action, words, consequence, draw, run) {
     await run(member);
     if (go.isConnected) draw();
   }));
-  const cancel = link('Cancel', () => {
+  const back = () => {
     draw();
     td.querySelector(`[data-action="${action}"]`)?.focus();
-  });
+  };
+  const cancel = link('Cancel', back);
   cancel.setAttribute('aria-label', `Cancel: ${words}, ${member.displayName}`);
-  td.replaceChildren(actions(go, cancel), el('p', { className: 'sc-muted', id, textContent: consequence }));
+  const step = actions(go, cancel);
+  step.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || go.disabled) return;
+    event.preventDefault();
+    back();
+  });
+  td.replaceChildren(step, el('p', { className: 'sc-muted', id, textContent: consequence }));
   go.focus();
 }
 

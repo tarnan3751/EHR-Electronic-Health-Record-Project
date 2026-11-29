@@ -28,6 +28,14 @@ export function forgetAppointment() {
 
 const isCurrent = (context) => context.token === current;
 
+// The way back from a chart "Open chart" opened: the Schedule view on the day it showed, with this appointment over it
+// again. view.js gives it (setReturnToAppointment), as this module can't import it.
+let returnTo = async () => {};
+
+export function setReturnToAppointment(fn) {
+  returnTo = fn;
+}
+
 // Opens appointment `id` of `patient` over the day, unless another is still being opened.
 export async function openAppointment(screens, patient, id) {
   if (opening) return;
@@ -46,7 +54,10 @@ const title = () => el('h1', { tabIndex: -1, textContent: 'Appointment' });
 // chart beside it, with a list link's weight (docs/brand: sc-back).
 function head(context, patient = null) {
   const line = el('p', {}, backLink('Back to schedule', () => context.screens.back()));
-  if (patient) line.append(' · ', link('Open chart', () => openPatientChart(patient)));
+  if (patient) {
+    line.append(' · ', link('Open chart', () => openPatientChart(patient,
+      { words: 'Back to appointment', go: () => returnTo(context.patient, context.id) })));
+  }
   return el('div', { className: 'sc-pagehead' }, line);
 }
 
@@ -96,13 +107,12 @@ function render(screen, context, shown, notices) {
   else if (shown.note) panels.push(muted(shown.note));
 
   for (const each of notices) each.dataset.outcome = '';
-  // The line above, then the patient's banner over the title, as the Patients view's chart has them, then what a change
-  // came to and the panels two to a row, a stack apart (docs/brand). The banner has no allergy area when the answer says
-  // nothing of them.
+  // The patient's banner first, directly under the app bar, as on every screen about a patient (the Patients view's
+  // chart too), then the line with the ways back and on, the title, and what a change came to and the panels two to a
+  // row, a stack apart (docs/brand). The banner has no allergy area when the answer says nothing of them.
   const { shown: who, allergies } = bannerPatient(patient);
-  screen.replaceChildren(head(context, patient), el('div', { className: 'sc-stack' },
-    patientBanner(who, { level: 0, allergies: patient.allergyStatus ? allergies : null }), title(),
-    ...notices, el('div', { className: 'sc-split sc-split--even' }, ...panels)));
+  screen.replaceChildren(patientBanner(who, { level: 0, allergies: patient.allergyStatus ? allergies : null }),
+    head(context, patient), title(), el('div', { className: 'sc-stack' }, ...notices, el('div', { className: 'sc-split sc-split--even' }, ...panels)));
 }
 
 // Where a form says what its last submit came to.
