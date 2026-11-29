@@ -3,7 +3,7 @@
 // error. The server holds every rule and word (DesktopChartEditingApi); a field's message comes back by its LOINC code
 // and is shown beside it. Nothing is kept here.
 
-import { answerNotice, asAnswer, busy, el, failureNotice, field, focusAnswer, loading, muted, notice, showFields, title, trendFigure } from '../dom.js';
+import { answerNotice, asAnswer, busy, el, failureNotice, field, focusAnswer, loading, muted, notice, refuseFields, screenTitle, sheet, showFields, stated, tag, trendFigure } from '../dom.js';
 import { clinicTime } from '../time.js';
 import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
@@ -21,15 +21,12 @@ registerChartAction({
 
 let forms = 0;
 
-// A screen's heading, which takes the focus when it opens.
-const heading = (words) => title(2, words);
-
 // Where to look before recording or marking again, when a write wasn't confirmed.
 const CHECK_RECORDED = 'Check the flowsheet before recording again.';
 const CHECK_MARKED = 'Check the flowsheet before marking again.';
 
 async function drawFlowsheet(flow, options, notices) {
-  flow.element.replaceChildren(heading('Vital signs'), loading());
+  flow.element.replaceChildren(screenTitle('Vital signs'), loading());
   const { value: sheet, failed } = await ask('chart_vitals', {
     patient: flow.patient.id, earlier: !!options.earlier, showErrors: !!options.showErrors,
   });
@@ -37,7 +34,7 @@ async function drawFlowsheet(flow, options, notices) {
   if (failed) {
     const shown = failureNotice(failed, 'Not shown.', () => drawFlowsheet(flow, options, notices));
     // Stopped: the lock or the sign-in takes over, and nothing is left here.
-    if (shown) flow.show(flow.backLink('Back to chart'), heading('Vital signs'), ...notices, asAnswer(shown));
+    if (shown) flow.show(flow.backLink('Back to chart'), screenTitle('Vital signs'), ...notices, asAnswer(shown));
     else flow.element.replaceChildren();
     return;
   }
@@ -45,7 +42,7 @@ async function drawFlowsheet(flow, options, notices) {
   const again = (changed, toggle) => flow.toggle((more) => drawFlowsheet(flow, { ...options, ...changed }, more), `[data-toggle="${toggle}"]`);
   flow.show(
     flow.backLink('Back to chart'),
-    heading('Vital signs'),
+    screenTitle('Vital signs'),
     ...notices,
     ...recording(flow, sheet, options),
     el('h3', { textContent: 'Flowsheet' }),
@@ -56,16 +53,16 @@ async function drawFlowsheet(flow, options, notices) {
 }
 
 // The form, first, as on the page; or why there is none.
-function recording(flow, sheet, options) {
-  if (!sheet.onPanel) {
-    return [el('div', { className: 'sc-sheet' }, el('h3', { textContent: 'Record vital signs' }),
+function recording(flow, vitals, options) {
+  if (!vitals.onPanel) {
+    return [sheet('Record vital signs',
       muted('To record vital signs, add this patient to My patients.'))];
   }
-  if (!sheet.canRecord) return [notice('Read-only.', "Recording vital signs needs the clinic's server.", 'warning')];
+  if (!vitals.canRecord) return [notice('Read-only.', "Recording vital signs needs the clinic's server.", 'warning')];
   const id = `vitals-${++forms}`;
   const formNotice = el('div');
-  const inputs = sheet.fields.map((sign) => [sign, el('input', { inputMode: 'decimal', autocomplete: 'off' })]);
-  const taken = el('input', { type: 'datetime-local', value: sheet.takenAt });
+  const inputs = vitals.fields.map((sign) => [sign, el('input', { inputMode: 'decimal', autocomplete: 'off' })]);
+  const taken = el('input', { type: 'datetime-local', value: vitals.takenAt });
   // Each reading's field with its unit after the label, "Systolic (mmHg)", as "(required)" is drawn (dom.js field).
   const reading = (sign, input) => {
     const shown = field(sign.label, sign.code, input, { id: `${id}-${sign.code}` });
@@ -79,7 +76,7 @@ function recording(flow, sheet, options) {
   const form = el('form', { className: 'sc-form sc-form--wide', noValidate: true }, formNotice,
     el('div', { className: 'sc-vitals-fields' },
       ...inputs.map(([sign, input]) => reading(sign, input)),
-      field(`Taken (${sheet.clockName})`, 'takenAt', taken, { required: true, id: `${id}-taken` })),
+      field(`Taken (${vitals.clockName})`, 'takenAt', taken, { required: true, id: `${id}-taken` })),
     el('div', { className: 'sc-actions' }, submit));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -98,13 +95,10 @@ function recording(flow, sheet, options) {
     }
     const { failed } = answer;
     if (failed.kind === 'stopped') return;
-    if (failed.kind === 'refused' && Object.keys(failed.fields).length) {
-      // The page's words: the whole form's own, or "Fix the highlighted fields".
-      const rest = showFields(form, failed.fields);
+    // The first field that is wrong; the first field when what is wrong is the whole form.
+    if (failed.kind === 'refused' && refuseFields(form, formNotice, failed.fields, { say: stated, first: inputs[0][1] })) {
       flow.clearAnswers();
-      formNotice.replaceChildren(failureNotice({ ...failed, words: rest || 'Fix the highlighted fields and try again.' }, 'Not saved.'), ...earlier());
-      // The first field that is wrong; the first field when what is wrong is the whole form; the time when only it is.
-      (form.querySelector('[aria-invalid="true"]') ?? inputs[0][1]).focus();
+      formNotice.append(...earlier());
       return;
     }
     if (failed.kind === 'unknown') flow.wrote();
@@ -121,7 +115,7 @@ function recording(flow, sheet, options) {
     const uncertain = failed.kind === 'unknown' || !!options.uncertain;
     await flow.replace((notices) => drawFlowsheet(flow, { ...options, uncertain }, notices), [writeFailed(failed, 'Not saved.', CHECK_RECORDED)]);
   });
-  return [el('div', { className: 'sc-sheet' }, el('h3', { textContent: 'Record vital signs' }), form)];
+  return [sheet('Record vital signs', form)];
 }
 
 function flowsheet(flow, sheet) {
@@ -135,7 +129,7 @@ function flowsheet(flow, sheet) {
     ...row.cells.map((cell) => {
       const td = el('td', { className: 'sc-table__mono' });
       if (cell.shown) td.append(cell.shown);
-      for (const flag of cell.flags) td.append(' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: flag }));
+      for (const flag of cell.flags) td.append(' ', tag(flag, 'warning'));
       for (const wrong of cell.inError) {
         const struck = el('span', { className: 'sc-struck' }, el('s', { textContent: wrong.shown }), ' ',
           el('span', { className: 'sc-struck__reason', textContent: `entered in error: ${wrong.reason ?? ''}` }));
@@ -199,12 +193,12 @@ function trends(sheet) {
 // Marking readings of one set entered in error, with a reason.
 async function drawMark(flow, at, notices) {
   const title = 'Mark as entered in error';
-  flow.element.replaceChildren(heading(title), loading());
+  flow.element.replaceChildren(screenTitle(title), loading());
   const { value: set, failed } = await ask('chart_vital_set', { patient: flow.patient.id, at });
   if (!flow.isOpen()) return;
   if (failed) {
     const shown = failureNotice(failed, 'Not shown.', () => drawMark(flow, at, notices));
-    if (shown) flow.show(flow.backLink('Back to vital signs'), heading(title), ...notices, asAnswer(shown));
+    if (shown) flow.show(flow.backLink('Back to vital signs'), screenTitle(title), ...notices, asAnswer(shown));
     else flow.element.replaceChildren();
     return;
   }
@@ -260,7 +254,7 @@ async function drawMark(flow, at, notices) {
     // Not confirmed, or refused: the flowsheet as it is now, with why.
     await flow.back([writeFailed(failed, 'Not saved.', CHECK_MARKED)]);
   });
-  flow.show(flow.backLink('Back to vital signs'), heading(title), ...notices,
+  flow.show(flow.backLink('Back to vital signs'), screenTitle(title), ...notices,
     el('div', { className: 'sc-formcard sc-formcard--wide' },
       el('p', { className: 'sc-prose' }, 'Set taken ', el('strong', { textContent: clinicTime(set.takenAt, set.clinicTimeZone) }), '.'), form));
 }

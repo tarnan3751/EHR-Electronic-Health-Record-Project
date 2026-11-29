@@ -192,6 +192,7 @@ byId('sign-in-now').addEventListener('click', async () => applyLockAndRedraw(awa
 // starting again finishes it.
 export function showDeleted(problem) {
   deleted = true;
+  setLocked(true);
   closeWarning();
   for (const part of [byId('app-bar'), byId('page')]) part.inert = true;
   document.body.classList.add('desktop-locked');

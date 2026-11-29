@@ -15,13 +15,13 @@
 
 import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
-import { account, locked } from '../state.js';
+import { account } from '../state.js';
 import { clinicTime } from '../time.js';
 import {
-  actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, notice, pageHead, tag,
-  title,
+  actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted,
+  notice, pageHead, screenTitle, sensitiveNotice, sheet, tag,
 } from '../dom.js';
-import { editorScreen } from './editor.js';
+import { afterUnlock, editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
 import { reviewScreen } from './review.js';
 
@@ -142,20 +142,6 @@ function navigator(patient, screen) {
   return nav;
 }
 
-// A screen asked for while the window was locked (nothing drawn but its heading): drawn again once it opens, if it is
-// still the one shown.
-function whenUnlocked(nav) {
-  const check = () => {
-    if (!nav.isOpen()) return;
-    if (locked) setTimeout(check, 750);
-    else nav.redraw({});
-  };
-  setTimeout(check, 750);
-}
-
-// A screen's title over the chart (h2), its tags on its line.
-const heading = (words, ...tags) => title(2, words, ...tags);
-
 // A notice whose last words are a link ("Sensitive items hidden. 2 signed notes are not shown. Show sensitive items").
 const withLink = (shown, words, go) => {
   shown.append(' ', link(words, go));
@@ -174,7 +160,8 @@ function extraNotices({ done, warning } = {}) {
 // A read that didn't happen: its notice, "Try again" asking again.
 function unread(holder, failed, nav) {
   if (failed.kind === 'stopped') {
-    whenUnlocked(nav);
+    // Asked under the lock (nothing drawn but its heading): drawn again once it opens, if it is still the one shown.
+    afterUnlock(nav, () => nav.redraw({}));
     return;
   }
   const shown = failureNotice(failed, 'Not shown.', () => nav.redraw());
@@ -188,7 +175,7 @@ function listScreen({ sensitive = false } = {}) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_list', { patient: nav.patient.id, sensitive });
     if (answer.failed) {
-      holder.append(nav.backToChart(), heading('Clinical notes'), ...extraNotices(extra));
+      holder.append(nav.backToChart(), screenTitle('Clinical notes'), ...extraNotices(extra));
       return unread(holder, answer.failed, nav);
     }
     const list = answer.value;
@@ -196,22 +183,19 @@ function listScreen({ sensitive = false } = {}) {
     // Where "New note" answers when it couldn't start a draft: under the title.
     const place = el('div');
     const start = list.onPanel ? button('New note', () => newNote(nav, place, start), 'sc-btn sc-btn--compact') : null;
-    holder.append(start ? nav.backToChart(start) : nav.backToChart(), heading('Clinical notes'), ...extraNotices(extra), place);
+    holder.append(start ? nav.backToChart(start) : nav.backToChart(), screenTitle('Clinical notes'), ...extraNotices(extra), place);
     // "Sensitive items shown." only while a sensitive note is on the list: once none is (the only one unmarked), there
     // is nothing shown to log, and nothing to hide.
-    if (list.sensitiveShown && list.notes.some((note) => note.sensitive)) {
-      holder.append(withLink(notice('Sensitive items shown.', 'Your view is logged.', 'info'), 'Hide sensitive items', () => again(false)));
-    } else if (list.sensitiveHidden > 0) {
-      const n = list.sensitiveHidden;
-      holder.append(withLink(notice('Sensitive items hidden.', `${n} signed ${n === 1 ? 'note is' : 'notes are'} not shown.`, 'info'),
-        'Show sensitive items', () => again(true)));
-    }
+    holder.append(...sensitiveNotice({
+      shown: list.sensitiveShown && list.notes.some((note) => note.sensitive), hidden: list.sensitiveHidden, toggle: again,
+      hiddenWords: (n) => `${n} signed ${n === 1 ? 'note is' : 'notes are'} not shown.`,
+    }));
     if (!list.onPanel) holder.append(muted('To write a note, add this patient to My patients.'));
     if (list.drafts.length) {
-      holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Your drafts' }), el('ul', { className: 'sc-list' },
+      holder.append(sheet('Your drafts', el('ul', { className: 'sc-list' },
         ...list.drafts.map((draft) => el('li', {}, link('Open draft', () => nav.open(editor(nav, draft.id))), ' ', tag('Draft · unsigned', 'warning'))))));
     }
-    const signed = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Signed notes' }));
+    const signed = sheet('Signed notes');
     if (list.notes.length) {
       signed.append(el('ul', { className: 'sc-list' }, ...list.notes.map((note) => el('li', {},
         link(`Signed note · ${clinicTime(note.signedAt, list.clinicTimeZone)}`, () => nav.open(noteScreen(note.id, { sensitive }))),
@@ -255,7 +239,7 @@ function noteScreen(noteId, { sensitive = false } = {}) {
     const answer = await ask('notes_note', { patient: nav.patient.id, noteId, sensitive: sensitive || Boolean(extra.showSensitive) });
     holder.append(nav.backLink('Back to notes'));
     if (answer.failed) {
-      holder.append(heading('Clinical note'), ...extraNotices(extra));
+      holder.append(screenTitle('Clinical note'), ...extraNotices(extra));
       return unread(holder, answer.failed, nav);
     }
     const view = answer.value;
@@ -264,7 +248,7 @@ function noteScreen(noteId, { sensitive = false } = {}) {
     const offered = view.onPanel && view.canWrite;
     const shownAgain = (shown) => nav.replace(noteScreen(noteId, { sensitive: shown }));
     // A standing state is the tag beside the title; "Signed." is said only as the answer right after signing.
-    holder.append(heading('Clinical note', tag('Signed · read-only', 'success'), ...(note.sensitive ? [tag('Sensitive', 'warning')] : [])));
+    holder.append(screenTitle('Clinical note', tag('Signed · read-only', 'success'), ...(note.sensitive ? [tag('Sensitive', 'warning')] : [])));
     holder.append(...extraNotices(extra));
     if (view.waitingProposals > 0) {
       const one = view.waitingProposals === 1;
@@ -288,14 +272,13 @@ function noteScreen(noteId, { sensitive = false } = {}) {
     holder.append(doc);
 
     // Addenda: the note never changes; each addendum is a signed text after it, oldest first.
-    const addenda = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Addenda' }));
-    if (view.addenda.sensitiveHidden > 0) {
-      const n = view.addenda.sensitiveHidden;
-      addenda.append(withLink(notice('Sensitive addenda hidden.', `${n} ${n === 1 ? 'addendum is' : 'addenda are'} not shown.`, 'info'),
-        'Show sensitive addenda', () => shownAgain(true)));
-    } else if (view.addenda.sensitiveShown && !note.sensitive && view.addenda.shown.some((a) => a.sensitive)) {
-      addenda.append(withLink(notice('Sensitive addenda shown.', 'Your view is logged.', 'info'), 'Hide sensitive addenda', () => shownAgain(false)));
-    }
+    const addenda = sheet('Addenda');
+    // Hidden ones counted first; shown ones only on a note that isn't itself sensitive, and while one is listed.
+    addenda.append(...sensitiveNotice({
+      what: 'addenda', hidden: view.addenda.sensitiveHidden, toggle: shownAgain,
+      shown: !(view.addenda.sensitiveHidden > 0) && view.addenda.sensitiveShown && !note.sensitive && view.addenda.shown.some((a) => a.sensitive),
+      hiddenWords: (n) => `${n} ${n === 1 ? 'addendum is' : 'addenda are'} not shown.`,
+    }));
     if (!view.addenda.shown.length) {
       addenda.append(muted(view.addenda.sensitiveHidden > 0 ? 'No other addenda.' : 'No addenda.'));
     } else {
@@ -315,14 +298,12 @@ function noteScreen(noteId, { sensitive = false } = {}) {
     holder.append(addenda);
 
     // The visit summary: what the patient reads of this note, written for them.
-    const summary = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Visit summary' }));
-    if (view.summaries.sensitiveHidden > 0) {
-      const n = view.summaries.sensitiveHidden;
-      summary.append(withLink(notice('Sensitive summaries hidden.', `${n} ${n === 1 ? 'visit summary is' : 'visit summaries are'} not shown.`, 'info'),
-        'Show sensitive summaries', () => shownAgain(true)));
-    } else if (view.summaries.sensitiveShown && !note.sensitive && view.summaries.shown.some((s) => s.sensitive)) {
-      summary.append(withLink(notice('Sensitive summaries shown.', 'Your view is logged.', 'info'), 'Hide sensitive summaries', () => shownAgain(false)));
-    }
+    const summary = sheet('Visit summary');
+    summary.append(...sensitiveNotice({
+      what: 'summaries', hidden: view.summaries.sensitiveHidden, toggle: shownAgain,
+      shown: !(view.summaries.sensitiveHidden > 0) && view.summaries.sensitiveShown && !note.sensitive && view.summaries.shown.some((s) => s.sensitive),
+      hiddenWords: (n) => `${n} ${n === 1 ? 'visit summary is' : 'visit summaries are'} not shown.`,
+    }));
     if (!view.summaries.hasStanding) summary.append(muted('No visit summary released.'));
     for (const each of view.summaries.shown) {
       const sensitiveTag = each.sensitive ? [' ', tag(each.sensitiveInherited ? 'Sensitive with the note' : 'Sensitive', 'warning')] : [];
@@ -383,7 +364,7 @@ function summaryParts(summary) {
 function draftScreen(draftId) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });
-    holder.append(nav.backLink('Back to draft'), heading('Confirm signature'), ...extraNotices(extra));
+    holder.append(nav.backLink('Back to draft'), screenTitle('Confirm signature'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);
     const draft = answer.value;
     holder.append(el('div', { className: 'sc-notedoc' }, sectionsOf(draft.sections)));
@@ -401,7 +382,7 @@ function draftScreen(draftId) {
 function discardScreen(draftId) {
   const draw = async (holder, extra, nav) => {
     const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });
-    holder.append(nav.backLink('Back to draft'), heading('Discard draft'), ...extraNotices(extra));
+    holder.append(nav.backLink('Back to draft'), screenTitle('Discard draft'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);
     const draft = answer.value;
     holder.append(el('div', { className: 'sc-notedoc' }, sectionsOf(draft.sections)));

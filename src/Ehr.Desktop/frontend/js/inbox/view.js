@@ -13,10 +13,10 @@
 // ("Not saved. Offline.", with "Try again", the list left as it was); gone once a later try is answered. Done, the list
 // is drawn again with the focus on the next "Mark done".
 
-import { asAnswer, busy, button, byId, cell, dash, el, empty, failureNotice, focusAnswer, link, loading, muted, notice, stated, table } from '../dom.js';
+import { asAnswer, busy, button, byId, cell, dash, el, empty, failureNotice, focusAnswer, link, loading, muted, notice, stated, table, tag } from '../dom.js';
 import { clinicTime } from '../time.js';
 import { ask } from '../tauri.js';
-import { inboxView as administratorsInbox } from '../admin/inbox.js';
+import { administratorsInbox } from '../admin/inbox.js';
 import { openChartAction } from '../patients/actions.js';
 import { showChart } from '../patients/parts.js';
 import { showView } from '../state.js';
@@ -122,10 +122,10 @@ function opens(item) {
 }
 
 function row(item, zone) {
-  const what = cell('', el('span', { className: 'sc-tag', textContent: item.kindName }), ` ${item.summary}`);
+  const what = cell('', tag(item.kindName), ` ${item.summary}`);
   // A value outside its reference range, and a pre-visit form's answer to review: these come first.
-  if (item.abnormal) what.append(' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Abnormal' }));
-  if (item.needsReview) what.append(' ', el('span', { className: 'sc-tag sc-tag--danger', textContent: 'Needs review' }));
+  if (item.abnormal) what.append(' ', tag('Abnormal', 'warning'));
+  if (item.needsReview) what.append(' ', tag('Needs review', 'danger'));
   const patient = item.patientName
     ? cell('sc-table__fit', link(item.patientName, () => openPatient(item)), ' ', el('span', { className: 'sc-table__mono sc-table__muted', textContent: item.patientMrn ?? '' }))
     : item.patientId ? cell('sc-table__id', item.patientId) : dash();
@@ -174,6 +174,7 @@ for (const tab of tabs) {
     event.preventDefault();
     done = tab.dataset.done === 'true';
     showTabs();
+    if (roles.admin) administratorsInbox.showDone(done);
     clear();
     if (roles.clinician) load();
   });

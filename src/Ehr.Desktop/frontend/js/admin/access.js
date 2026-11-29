@@ -5,8 +5,8 @@
 // says why when it refuses; nothing is kept here.
 
 import {
-  actions, answerNotice, asAnswer, busy, cell, dash, el, empty, failureNotice, field, focusAnswer, muted, notice, showFields,
-  table, tag, title,
+  actions, answerNotice, asAnswer, busy, cell, dash, el, empty, failureNotice, field, focusAnswer, muted, notice,
+  refuseFields, table, tag, title,
 } from '../dom.js';
 import { utcTime } from '../time.js';
 import { ask } from '../tauri.js';
@@ -140,13 +140,12 @@ function reviewForm(screen, context) {
   // A form that comes back with mistakes: each beside its field (the outcome's on its group, which showFields can't mark
   // as one control), the notice above, and the cursor in the first field to fix.
   const refuse = (fields) => {
-    const rest = showFields(form, fields);
     for (const radio of radios) {
       if (fields.outcome) radio.setAttribute('aria-invalid', 'true');
       else radio.removeAttribute('aria-invalid');
     }
-    formSays(notice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
-    (fields.outcome ? radios[0] : note).focus();
+    refuseFields(form, formNotice, fields, { say: notice, first: note });
+    formNotice.hidden = false;
   };
 
   form.addEventListener('submit', async (event) => {

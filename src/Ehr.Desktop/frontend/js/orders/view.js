@@ -8,9 +8,9 @@
 // way back to it, beside the chart's. The server decides what is offered: change and discontinue only for a patient on
 // the clinician's panel while the clinic's server answers (OrdersAnswer.Writable).
 
-import { el, link, loading, muted } from '../dom.js';
+import { el, link, loading, muted, screenTitle, sheet, tag } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
-import { day, focusFirst, heading, navigator, read, sheet, when } from './common.js';
+import { day, focusFirst, navigator, read, when } from './common.js';
 import { orderForm } from './form.js';
 import { discontinueOrder, discontinuedOrders } from './discontinue.js';
 import { results } from './results.js';
@@ -56,7 +56,7 @@ registerChartAction({
 // The orders, as the chart's Orders and Results panels: "New order" on the line above the title, then the active orders
 // and the results, each a panel (sc-sheet).
 async function orders(place, nav, notice, mine) {
-  const head = heading('Orders');
+  const head = screenTitle('Orders');
   const body = el('div', {}, loading());
   place.replaceChildren(nav.pageHead(), head, body);
   focusFirst(head, notice);
@@ -96,8 +96,8 @@ async function orders(place, nav, notice, mine) {
     if (each.fullName) open.title = each.fullName;
     const item = el('li', {}, open);
     item.dataset.resulted = each.acknowledged ? 'acknowledged' : 'to-acknowledge';
-    if (each.abnormal > 0) item.append(' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Abnormal' }));
-    if (!each.acknowledged) item.append(' ', el('span', { className: 'sc-tag sc-tag--info', textContent: 'To acknowledge' }));
+    if (each.abnormal > 0) item.append(' ', tag('Abnormal', 'warning'));
+    if (!each.acknowledged) item.append(' ', tag('To acknowledge', 'info'));
     if (each.resultedAt) item.append(' ', el('span', { className: 'sc-muted', textContent: `· ${day(each.resultedAt)}` }));
     return item;
   }));

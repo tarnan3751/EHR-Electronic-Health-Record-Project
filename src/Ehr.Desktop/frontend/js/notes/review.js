@@ -8,7 +8,7 @@
 import { ask } from '../tauri.js';
 import { openChartAction } from '../patients/actions.js';
 import { clinicTime } from '../time.js';
-import { actions, answerNotice, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, muted, notice, tag, title } from '../dom.js';
+import { actions, answerNotice, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, muted, notice, sheet, tag, title } from '../dom.js';
 import { fieldNotes, highlightOnFocus, notCarriedOver, sortMessage, transcriptView, unproposedWords } from './transcript.js';
 // A random (version 4) UUID, from getRandomValues, which every web view has; randomUUID needs a secure context.
 function newKey() {
@@ -123,13 +123,13 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     // The proposed fields.
     const list = el('dl', { className: 'sc-proposals' });
     for (const field of review.fields) list.append(fieldItem(review, field, open, place, view));
-    holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Proposed fields' }), list));
+    holder.append(sheet('Proposed fields', list));
 
     if (review.chartProposals.length) {
-      holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Proposed orders and allergies' }),
+      holder.append(sheet('Proposed orders and allergies',
         el('ol', { className: 'sc-proposals' }, ...review.chartProposals.map((proposal) => chartItem(review, proposal, place, at)))));
     } else if (review.translated) {
-      holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Proposed orders and allergies' }),
+      holder.append(sheet('Proposed orders and allergies',
         el('p', { className: 'sc-prose', textContent: 'None from a Spanish dictation. Any you dictated are under “Not carried over”.' })));
     }
     holder.append(el('details', {}, el('summary', { textContent: 'Saved note' }), sectionsOf(review.saved)));

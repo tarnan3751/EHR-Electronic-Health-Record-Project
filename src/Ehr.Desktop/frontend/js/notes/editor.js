@@ -848,7 +848,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly, 
 }
 
 // `then()` once the window is unlocked, unless `gone()` says the editor has closed meanwhile.
-function afterUnlock(nav, then, gone = () => false) {
+export function afterUnlock(nav, then, gone = () => false) {
   const check = () => {
     if (gone() || !nav.isOpen()) return;
     if (locked) setTimeout(check, 750);

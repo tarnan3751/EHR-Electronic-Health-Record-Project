@@ -9,7 +9,7 @@
 // What a change came to is one notice, which takes the focus (dom.js answerNotice): under the title once the appointment
 // is drawn again, or in the form's place when what was typed stays to be sent again.
 
-import { actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, patientBanner, showFields } from '../dom.js';
+import { actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, patientBanner, refuseFields } from '../dom.js';
 import { ask } from '../tauri.js';
 import { bannerPatient, formPrefix, labeled, openPatientChart, statusTag, whenFields, whenValues } from './parts.js';
 
@@ -139,13 +139,7 @@ async function changed(screen, context, answer, form, formNotice) {
   }
   const { failed } = answer;
   if (failed.kind === 'stopped') return;
-  if (form && failed.kind === 'refused' && Object.keys(failed.fields).length) {
-    // One notice: the fields' messages beside them, any with no place on the form in it, and the cursor in the first.
-    const rest = showFields(form, failed.fields);
-    formNotice.replaceChildren(answerNotice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
-    form.querySelector('[aria-invalid="true"]')?.focus();
-    return;
-  }
+  if (form && failed.kind === 'refused' && refuseFields(form, formNotice, failed.fields)) return;
   // Never sent: what was typed stays, to send again once a server answers.
   if (failed.kind === 'unreachable') {
     formNotice.replaceChildren(asAnswer(failureNotice(failed, 'Not saved.')));

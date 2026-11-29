@@ -1,7 +1,7 @@
 // The Quick text view: the clinic's phrases, the form that adds one, editing one, and the changes the server refused.
 // Also what turns a shortcut typed in a draft into its phrase (expandTyped, used by charts/drafts.js and notes/editor.js).
 
-import { actions, answerNotice, asAnswer, button, byId, el, field, focusAnswer, link, notice, stated, version } from './dom.js';
+import { actions, answerNotice, asAnswer, button, byId, el, field, focusAnswer, link, notice, showFields, stated, version } from './dom.js';
 import { refresh } from './state.js';
 import { invoke } from './tauri.js';
 
@@ -47,10 +47,9 @@ async function saved(words = 'Saved.') {
 // A form the server refused: each field's message beside it, the notice above them, and the cursor in the first field
 // to fix (or, with none to fix, on the notice).
 function refused(form, problems) {
-  showProblems(form, problems);
+  // Each problem is one sentence (rules.rs); showFields takes a list per field.
+  const unplaced = showFields(form, Object.fromEntries(Object.entries(problems).map(([name, words]) => [name, words ? [words] : []])));
   const place = answerPlace(form);
-  const fields = [...form.querySelectorAll('[data-for]')].map((each) => each.dataset.for);
-  const unplaced = Object.entries(problems).filter(([name]) => !fields.includes(name)).map(([, words]) => words).join(' ');
   const first = form.querySelector('[aria-invalid="true"]');
   if (first) {
     place.replaceChildren(notice('Not saved.', unplaced || 'Fix the highlighted fields and try again.', 'danger'));
@@ -228,16 +227,6 @@ function formValues(form) {
   return { shortcut: form.elements.shortcut.value, body: form.elements.body.value };
 }
 
-function showProblems(form, problems) {
-  for (const span of form.querySelectorAll('[data-for]')) {
-    const problem = problems[span.dataset.for] ?? '';
-    span.textContent = problem;
-    const control = form.elements[span.dataset.for];
-    if (problem) control?.setAttribute('aria-invalid', 'true');
-    else control?.removeAttribute('aria-invalid');
-  }
-}
-
 // `version` is the phrase as the person saw it when they began; the save is refused if it has changed since.
 function showEditForm(li, id, version, values) {
   const form = phraseForm(values, 'Save phrase');
@@ -302,7 +291,7 @@ addForm.addEventListener('submit', async (event) => {
   clearAnswers();
   const { answer, problem } = await ask('add', formValues(addForm));
   if (problem != null) {
-    showProblems(addForm, {});
+    showFields(addForm);
     say(answerPlace(addForm), failed(problem));
     return;
   }
@@ -310,7 +299,7 @@ addForm.addEventListener('submit', async (event) => {
     refused(addForm, answer?.problems ?? {});
     return;
   }
-  showProblems(addForm, {});
+  showFields(addForm);
   addForm.reset();
   addForm.elements.shortcut.focus();
   await refresh();

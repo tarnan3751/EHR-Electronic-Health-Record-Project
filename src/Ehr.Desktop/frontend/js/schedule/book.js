@@ -5,7 +5,7 @@
 // registers the action. What a booking came to is one notice, which takes the focus (dom.js answerNotice); a form sent
 // back with mistakes puts the cursor in the first field to fix instead.
 
-import { actions, answerNotice, asAnswer, busy, el, failureNotice, focusAnswer, link, loading, showFields, title as heading } from '../dom.js';
+import { actions, answerNotice, asAnswer, busy, el, failureNotice, focusAnswer, link, loading, refuseFields, showFields, title as heading } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
 import { ask } from '../tauri.js';
 import { confirmed, formPrefix, isUnconfirmed, labeled, markUnconfirmed, whenFields, whenValues } from './parts.js';
@@ -65,10 +65,7 @@ function draw(patient, screen, offered, notices = []) {
       // A time already booked, after a booking for this patient that wasn't confirmed, may be that booking.
       const fields = { ...failed.fields };
       if (fields.time && isUnconfirmed(patient.id)) fields.time = [...fields.time, MAY_BE_SAVED];
-      // One notice: the fields' messages beside them, any with no place on the form in it, and the cursor in the first.
-      const rest = showFields(form, fields);
-      formNotice.replaceChildren(answerNotice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
-      form.querySelector('[aria-invalid="true"]')?.focus();
+      refuseFields(form, formNotice, fields);
       return;
     }
     // Not confirmed: never sent again; the Schedule view shows that clinician's day, which lists it if it was booked,

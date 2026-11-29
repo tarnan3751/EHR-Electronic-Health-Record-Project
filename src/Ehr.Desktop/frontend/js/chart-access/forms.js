@@ -4,10 +4,10 @@
 // clinician asks, and the server records the asking. Asked of the server each time it's shown; nothing is kept.
 
 import { ask } from '../tauri.js';
-import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, pageHead, showFields, tag, title, trendFigure } from '../dom.js';
+import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, pageHead, sensitiveNotice, sheet, showFields, tag, title, trendFigure } from '../dom.js';
 import { clinicTime } from '../time.js';
 import { chartChanged } from '../chart-editing/flow.js';
-import { draw, head, select, sheet } from './common.js';
+import { draw, head, select } from './common.js';
 
 const WHY_NOT = {
   'not-on-panel': 'To ask for a pre-visit form, add this patient to My patients.',
@@ -37,34 +37,17 @@ async function drawForms(patient, screen, state) {
   const again = (next) => drawForms(patient, screen, next);
   const content = [...head(screen, 'Pre-visit forms')];
   if (state.notice) content.push(state.notice);
-  content.push(...sensitiveNotice(forms, state, again));
+  // The toggle keeps the focus once the screen is drawn again.
+  content.push(...sensitiveNotice({
+    shown: forms.sensitiveShown, hidden: forms.hidden, mark: true,
+    hiddenWords: (n) => `${n} pre-visit ${n === 1 ? 'form is' : 'forms are'} not shown.`,
+    toggle: (sensitive) => again({ sensitive, focus: '[data-toggle="sensitive"]' }),
+  }));
   content.push(askSheet(patient, screen, forms, state, again));
   if (forms.sensitiveShown) content.push(...shownForms(patient, screen, forms, zone, state));
   // Nothing asked for yet: the list's one empty line, as when the forms are shown and there are none.
   else if (!(forms.hidden > 0)) content.push(el('h3', { textContent: 'Forms by visit' }), empty('No pre-visit forms.'));
   draw(screen, content, state.focus ?? true);
-}
-
-// The toggle is a link, as on the web's page and the lists screen, and keeps the focus once the screen is drawn again.
-function sensitiveNotice(forms, state, again) {
-  const toggle = (words, sensitive) => {
-    const control = link(words, () => again({ sensitive, focus: '[data-toggle="sensitive"]' }));
-    control.dataset.toggle = 'sensitive';
-    return control;
-  };
-  if (forms.sensitiveShown) {
-    const shown = notice('Sensitive items shown.', 'Your view is logged. ', 'info');
-    shown.dataset.sensitive = 'shown';
-    shown.append(toggle('Hide sensitive items', false));
-    return [shown];
-  }
-  if (forms.hidden > 0) {
-    const hidden = notice('Sensitive items hidden.', `${forms.hidden} pre-visit ${forms.hidden === 1 ? 'form is' : 'forms are'} not shown. `, 'info');
-    hidden.dataset.sensitive = 'hidden';
-    hidden.append(toggle('Show sensitive items', true));
-    return [hidden];
-  }
-  return [];
 }
 
 // "Ask for a form": the form, or why it isn't offered, in the page's words.
@@ -198,7 +181,7 @@ async function openAnswers(patient, screen, response, state) {
     notice('Sensitive items shown.', 'Your view is logged.', 'info'),
     ...form.needsReview.map((question) => notice('Needs review.', `Question ${question.number}, "${question.text}".`, 'danger')),
     section,
-    el('div', { className: 'sc-sheet' }, el('h3', { textContent: 'Answers' }), el('p', { textContent: form.prompt }), answers,
+    sheet('Answers', el('p', { textContent: form.prompt }), answers,
       ...(form.attribution ? [muted(form.attribution)] : [])),
   ]);
 }

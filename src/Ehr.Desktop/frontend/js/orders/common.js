@@ -4,7 +4,7 @@
 // kept on this computer, so with no server a screen says it needs one. The words on screen are the web pages' and the
 // server's; nothing here works out a warning, a flag or a rule. Imports only modules after it (main.js).
 
-import { answerNotice, asAnswer, backLink, el, failureNotice, field, focusAnswer, pageHead, showFields, title } from '../dom.js';
+import { answerNotice, asAnswer, backLink, el, failureNotice, field, focusAnswer, pageHead, refuseFields, showFields } from '../dom.js';
 import { clinicDay, clinicTime } from '../time.js';
 import { ask } from '../tauri.js';
 
@@ -65,12 +65,8 @@ export function navigator(patient, screen, { inbox = null } = {}) {
   return nav;
 }
 
-// A screen's heading, which takes the focus when the screen opens (patients/actions.js: an h2, under the banner's h1).
-export const heading = (words) => title(2, words);
-
-// A part of a screen, as a panel opened from the chart is (docs/brand: sc-sheet): its title over a hairline, then what
-// is in it.
-export const sheet = (words, ...content) => el('section', { className: 'sc-sheet' }, el('h3', { textContent: words }), ...content);
+// The orders' kinds, as the web's order pages name them.
+export const typeNames = { lab: 'Lab', imaging: 'Imaging', medication: 'Medication', referral: 'Referral' };
 
 // What was just done, or why it wasn't, at the top of a screen: the answer to the person's action (dom.js
 // answerNotice), so it takes the focus and isn't also announced. `notice` is { state, words, tone } or a failure from
@@ -92,16 +88,12 @@ export function focusFirst(head, notice) {
 // of any field with no place on the form, or else `fix`, the messages beside their fields (dom.js showFields) and the
 // cursor in the first field to fix; with none, the failure's own notice, which takes the focus. Returns whether it drew
 // anything.
-export function refusal(form, place, failed, fix = 'Fix the highlighted fields and try again.') {
-  const fields = failed.kind === 'refused' ? failed.fields ?? {} : {};
-  const elsewhere = showFields(form, fields);
-  const words = Object.keys(fields).length > 0
-    ? answerNotice('Not saved.', elsewhere || fix, 'danger')
-    : asAnswer(failureNotice(failed, 'Not saved.'));
+export function refusal(form, place, failed, fix) {
+  if (refuseFields(form, place, failed.kind === 'refused' ? failed.fields : null, { fix, orAnswer: true })) return true;
+  showFields(form, {});
+  const words = asAnswer(failureNotice(failed, 'Not saved.'));
   place.replaceChildren(...(words ? [words] : []));
-  const invalid = form.querySelector('[aria-invalid="true"]');
-  if (invalid) invalid.focus();
-  else focusAnswer(words);
+  focusAnswer(words);
   return Boolean(words);
 }
 

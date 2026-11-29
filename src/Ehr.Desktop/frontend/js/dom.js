@@ -5,10 +5,11 @@
 // What to use (each is described where it is defined):
 //   elements       byId, el, button, link, show, setText, replaceChanged
 //   notices        notice (standing), answerNotice (answers an action: takes the focus), liveNotice (a passive update:
-//                  announced, never focused), asAnswer, asLive, focusAnswer, fillNotice, stated, failureNotice
-//   page head      backLink, pageHead, title
-//   forms          field, showFields, actions, busy
-//   the rest       tag, empty, muted, loading, table, cell, dash, version, patientBanner, trendFigure
+//                  announced, never focused), asAnswer, asLive, focusAnswer, fillNotice, stated, failureNotice,
+//                  sensitiveNotice
+//   page head      backLink, pageHead, title, screenTitle
+//   forms          field, showFields, refuseFields, actions, busy
+//   the rest       tag, sheet, empty, muted, loading, table, cell, dash, version, patientBanner, trendFigure
 
 // ---- Elements -------------------------------------------------------------------------------------------------------
 
@@ -125,6 +126,24 @@ export function focusAnswer(scope) {
   return true;
 }
 
+// The standing notice over a list with sensitive items: shown, "Sensitive items shown. Your view is logged." and "Hide
+// sensitive items"; else, with `hidden` of them left out, "Sensitive items hidden.", `hiddenWords(hidden)` and "Show
+// sensitive items"; else none. `what` names them ('items', 'addenda', 'summaries'). The link (data-toggle="sensitive")
+// calls `toggle(showing)`; `mark` puts data-sensitive="shown" or "hidden" on the notice. Returns [] or [notice].
+export function sensitiveNotice({ shown, hidden, hiddenWords, toggle, what = 'items', mark = false }) {
+  const say = (state, words, showing) => {
+    const said = notice(`Sensitive ${what} ${state}.`, `${words} `, 'info');
+    if (mark) said.dataset.sensitive = state;
+    const control = link(`${showing ? 'Show' : 'Hide'} sensitive ${what}`, () => toggle(showing));
+    control.dataset.toggle = 'sensitive';
+    said.append(control);
+    return [said];
+  };
+  if (shown) return say('shown', 'Your view is logged.', false);
+  if (hidden > 0) return say('hidden', hiddenWords(hidden), true);
+  return [];
+}
+
 // [state, sentence] for words that may start with a state of their own: "Not saved. The order changed." keeps "Not
 // saved." (a first sentence of at most three words); other words take `state`.
 function ownState(state, words) {
@@ -197,7 +216,7 @@ export function pageHead(backs, ...pageActions) {
 }
 
 // A view's or a screen's title, which takes the focus when it opens: level 1 for a view, 2 for a screen drawn over the
-// chart (under the banner's h1). Tags (tag()) sit on its line, inside sc-title.
+// chart (under the banner's h1; screenTitle). Tags (tag()) sit on its line, inside sc-title.
 export function title(level, words, ...tags) {
   const heading = el(`h${level}`, { tabIndex: -1, textContent: words });
   if (tags.length) {
@@ -206,6 +225,8 @@ export function title(level, words, ...tags) {
   }
   return heading;
 }
+
+export const screenTitle = (words, ...tags) => title(2, words, ...tags);
 
 // ---- Forms (docs/brand: TextField, sc-actions) ----------------------------------------------------------------------
 
@@ -254,6 +275,22 @@ export function showFields(form, fields = {}) {
   return Object.entries(fields).filter(([name]) => !placed.has(name)).flatMap(([, messages]) => messages).join(' ');
 }
 
+// A form refused field by field: each message beside its field (showFields), one notice in `place`, "Not saved." (or
+// `state`) and the words of any field with no place on the form, else `fix`, and the cursor in the first field to fix,
+// else in `first`. `say` builds the notice as the form's other answers are said: answerNotice, notice or stated. With
+// `orAnswer`, a notice with no field to focus is the answer and takes the focus. Returns false, changing nothing, when
+// `fields` names none.
+export function refuseFields(form, place, fields, { state = 'Not saved.', fix = 'Fix the highlighted fields and try again.', say = answerNotice, first = null, orAnswer = false } = {}) {
+  if (!fields || !Object.keys(fields).length) return false;
+  const rest = showFields(form, fields);
+  const target = form.querySelector('[aria-invalid="true"]') ?? first;
+  const shown = say(state, rest || fix, 'danger');
+  place.replaceChildren(!target && orAnswer ? asAnswer(shown) : shown);
+  if (target) target.focus();
+  else if (orAnswer) focusAnswer(shown);
+  return true;
+}
+
 // A row of actions: the primary first, then the secondary, then "Cancel" as a quiet link (link('Cancel', …)).
 export function actions(...items) {
   return el('div', { className: 'sc-actions' }, ...items);
@@ -273,6 +310,9 @@ export async function busy(control, work) {
 
 // A tag (docs/brand: Tag): neutral, or in a tone ('success', 'warning', 'danger', 'info').
 export const tag = (text, tone) => el('span', { className: tone ? `sc-tag sc-tag--${tone}` : 'sc-tag', textContent: text });
+
+// A part of a screen (docs/brand: Sheet): its title (h3) over a hairline, then what is in it.
+export const sheet = (words, ...content) => el('section', { className: 'sc-sheet' }, el('h3', { textContent: words }), ...content);
 
 // A list or table with nothing in it: one quiet framed line ("No results."). Inside a chart panel, use muted() instead.
 export const empty = (text) => el('p', { className: 'sc-empty', textContent: text });

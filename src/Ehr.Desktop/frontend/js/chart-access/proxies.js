@@ -3,10 +3,10 @@
 // server each time it's shown; nothing is kept.
 
 import { ask } from '../tauri.js';
-import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, loading, muted, showFields, table, tag } from '../dom.js';
+import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, loading, muted, refuseFields, sheet, showFields, stated, table, tag } from '../dom.js';
 import { clinicDay } from '../time.js';
 import { chartChanged } from '../chart-editing/flow.js';
-import { draw, head, select, sheet } from './common.js';
+import { draw, head, select } from './common.js';
 
 const TITLE = 'People who can see this record';
 
@@ -109,14 +109,9 @@ function giveSheet(patient, screen, people, again) {
       await again({ notice: answerNotice(answer.value.message) });
       return;
     }
-    const fields = answer.failed.kind === 'refused' ? answer.failed.fields : {};
-    const rest = showFields(form, fields);
-    if (Object.keys(fields).length) {
-      // The page's notice above the form, and each field's words beside it.
-      notices.replaceChildren(failureNotice({ ...answer.failed, words: rest || 'Fix the highlighted fields and try again.' }, 'Not saved.'));
-      (form.querySelector('[aria-invalid="true"]') ?? email).focus();
-      return;
-    }
+    // The page's notice above the form, and each field's words beside it.
+    if (refuseFields(form, notices, answer.failed.kind === 'refused' ? answer.failed.fields : null, { say: stated, first: email })) return;
+    showFields(form, {});
     const why = notDone(patient, answer.failed, 'Check the list before giving access again.');
     if (!why) return;
     if (answer.failed.kind === 'unknown') {

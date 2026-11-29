@@ -7,9 +7,8 @@
 
 import { ask } from '../tauri.js';
 import { clinicTime } from '../time.js';
-import { actions, asAnswer, busy, el, failureNotice, field, focusAnswer, link, muted, notice, showFields, title } from '../dom.js';
+import { actions, asAnswer, busy, el, failureNotice, field, focusAnswer, link, muted, notice, refuseFields, screenTitle, showFields, stated } from '../dom.js';
 
-const heading = (text) => title(2, text);
 const prose = (...content) => el('p', { className: 'sc-prose' }, ...content);
 const more = (summary, items) => el('details', {}, el('summary', { textContent: summary }), el('ul', {}, ...items.map((text) => el('li', { textContent: text }))));
 
@@ -44,16 +43,12 @@ function formCard(nav, { fields, words, button: label, state, send, danger = fal
       }
       if (done.value) return nav.back({ done: done.value.done, showSensitive: done.value.showSensitive });
       if (done.failed.kind === 'unknown') return nav.back({ warning: failureNotice(done.failed, state) });
-      const unplaced = showFields(form, done.failed.fields ?? {});
-      const shown = done.failed.kind === 'refused'
-        ? failureNotice({ ...done.failed, words: unplaced || (Object.keys(done.failed.fields ?? {}).length ? 'Fix the highlighted fields and try again.' : done.failed.words) }, state)
-        : failureNotice(done.failed, state);
       // Mistakes in the fields: the cursor in the first to fix, the notice announced. Anything else: the notice is the
       // answer, with the focus.
-      const fix = form.querySelector('[aria-invalid="true"]');
-      place.replaceChildren((fix ? shown : asAnswer(shown)) ?? '');
-      if (fix) fix.focus();
-      else focusAnswer(place);
+      if (done.failed.kind === 'refused' && refuseFields(form, place, done.failed.fields, { state, say: stated, orAnswer: true })) return;
+      showFields(form, done.failed.fields ?? {});
+      place.replaceChildren(asAnswer(failureNotice(done.failed, state)) ?? '');
+      focusAnswer(place);
     });
   });
   return el('div', { className: 'sc-formcard sc-formcard--wide' }, form);
@@ -72,7 +67,7 @@ export function addendumForm(nav, view) {
   return async (holder) => {
     const text = textArea(8, 16000);
     const tick = sensitiveTick();
-    holder.append(nav.backLink('Back to note'), heading('Add addendum'), formCard(nav, {
+    holder.append(nav.backLink('Back to note'), screenTitle('Add addendum'), formCard(nav, {
       fields: [field('Addendum', 'text', text, { required: true })],
       words: [...(view.note.sensitive ? [muted('Sensitive, as the note is.')] : tick.parts), muted("This can't be undone.")],
       button: 'Sign addendum',
@@ -90,7 +85,7 @@ export function sensitivityForm(nav, view, { kind, item }) {
     const sensitive = target.sensitive;
     const what = kind === 'addendum' ? 'addendum' : kind === 'summary' ? 'visit summary' : 'note';
     const title = sensitive ? `Unmark this ${what} as sensitive` : `Mark this ${what} sensitive`;
-    holder.append(nav.backLink('Back to note'), heading(title));
+    holder.append(nav.backLink('Back to note'), screenTitle(title));
     const card = el('div', { className: 'sc-formcard sc-formcard--wide' });
     card.append(kind === 'addendum'
       ? prose('Addendum by ', el('strong', { textContent: item.author }), `, signed ${at(item.signedAt)}.`)
@@ -148,7 +143,7 @@ export function summaryForm(nav, view) {
       ['What happens next (shown to the patient)', 'nextSteps']]
       .map(([label, name]) => ({ name, area: textArea(5, 4000), label }));
     const tick = sensitiveTick();
-    holder.append(nav.backLink('Back to note'), heading('Write visit summary'));
+    holder.append(nav.backLink('Back to note'), screenTitle('Write visit summary'));
     if (view.sourcesSensitive) holder.append(notice('Sensitive summary.', 'Proxies see it only if the patient allows sensitive items.', 'info'));
     holder.append(formCard(nav, {
       fields: parts.map((part) => field(part.label, part.name, part.area, { required: true })),
@@ -169,7 +164,7 @@ export function summaryForm(nav, view) {
 export function withdrawForm(nav, view, summary) {
   return async (holder) => {
     const reason = reasonInput(500);
-    holder.append(nav.backLink('Back to note'), heading('Withdraw visit summary'),
+    holder.append(nav.backLink('Back to note'), screenTitle('Withdraw visit summary'),
       prose('Released by ', el('strong', { textContent: summary.releasedBy }), `, ${clinicTime(summary.releasedAt, view.clinicTimeZone)}.`),
       formCard(nav, {
         fields: [field('Reason', 'reason', reason, { required: true })],

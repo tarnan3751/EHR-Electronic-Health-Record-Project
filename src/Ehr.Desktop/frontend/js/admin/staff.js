@@ -10,8 +10,8 @@
 // page's do.
 
 import {
-  actions, answerNotice, asAnswer, busy, byId, cell, el, failureNotice, focusAnswer, link, loading, notice, showFields, table,
-  title,
+  actions, answerNotice, asAnswer, busy, byId, cell, el, failureNotice, focusAnswer, link, loading, notice,
+  refuseFields, showFields, table, title,
 } from '../dom.js';
 import { screens } from '../screens.js';
 import { ask } from '../tauri.js';
@@ -192,10 +192,9 @@ function check({ email: address, displayName, clinician, admin }) {
 // A form that comes back with mistakes: each beside its field, the notice above, and the cursor in the first field to
 // fix (the roles' first box for the roles).
 function refuse(fields) {
-  const rest = showFields(form, fields);
-  formSays(notice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
   const { email: address, clinician } = form.elements;
-  (form.querySelector('[aria-invalid="true"]') ?? (fields.roles ? clinician : address)).focus();
+  refuseFields(form, formNotice, fields, { say: notice, first: fields.roles ? clinician : address });
+  formNotice.hidden = false;
 }
 
 form.addEventListener('submit', async (event) => {

@@ -5,6 +5,7 @@
 import { asAnswer, busy, button, el, failureNotice, focusAnswer, muted } from '../dom.js';
 import { ask, listen } from '../tauri.js';
 import { chartChanged } from '../chart-editing/flow.js';
+import { onLockChange } from '../state.js';
 import { draw, head } from './common.js';
 
 // The screen's title; the chart's action is "Issue an enrollment code" (index.js).
@@ -16,9 +17,9 @@ listen('lock', ({ payload }) => {
   if ((payload?.state === 'locked' || payload?.state === 'signedOut') && shown?.isOpen()) shown.close();
 });
 // And at once when the page itself covers the window ("Lock now", lock.js).
-new MutationObserver(() => {
-  if (document.body.classList.contains('desktop-locked') && shown?.isOpen()) shown.close();
-}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+onLockChange((now) => {
+  if (now && shown?.isOpen()) shown.close();
+});
 
 export function openEnrollment(patient, screen) {
   shown = screen;

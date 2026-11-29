@@ -3,8 +3,17 @@
 // Whether the lock covers the window (lock.js sets it). Nothing under the lock redraws or reads a chart.
 export let locked = false;
 
+// Called with true as the lock (or the remote wipe's screen) covers the window, with false as the lock opens: what must
+// not stay under it goes at once, before any event from the Rust side.
+const lockWatchers = [];
+
+export function onLockChange(fn) {
+  lockWatchers.push(fn);
+}
+
 export function setLocked(value) {
   locked = value;
+  for (const watcher of lockWatchers) watcher(value);
 }
 
 // Who is signed in, as the app bar names them (status.js sets it), or null.

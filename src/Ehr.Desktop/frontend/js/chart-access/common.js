@@ -30,6 +30,3 @@ export function select(options, chosen) {
   for (const [value, words] of options) control.append(el('option', { value: String(value), textContent: words, selected: String(value) === String(chosen) }));
   return control;
 }
-
-// A sheet (docs/brand: Sheet) with its heading.
-export const sheet = (title, ...content) => el('div', { className: 'sc-sheet' }, el('h3', { textContent: title }), ...content);

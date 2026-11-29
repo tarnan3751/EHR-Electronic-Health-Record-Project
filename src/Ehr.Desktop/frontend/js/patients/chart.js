@@ -9,7 +9,7 @@ import {
   actions, answerNotice, asAnswer, byId, cell, el, failureNotice, focusAnswer, liveNotice, link, muted, notice as standing,
   patientBanner, table, tag,
 } from '../dom.js';
-import { locked } from '../state.js';
+import { locked, onLockChange } from '../state.js';
 import { ask, call, listen } from '../tauri.js';
 import { clinicDay, clinicTime } from '../time.js';
 import { chartActions, closeChartAction, setChartHost } from './actions.js';
@@ -477,8 +477,8 @@ listen('lock', ({ payload }) => {
   if (payload?.state === 'locked' || payload?.state === 'signedOut') endEmergency('locked');
 });
 // And at once when the page itself covers the window ("Lock now", lock.js), before Rust's event comes.
-new MutationObserver(() => {
-  if (document.body.classList.contains('desktop-locked')) {
+onLockChange((now) => {
+  if (now) {
     endEmergency('locked');
     return;
   }
@@ -489,7 +489,7 @@ new MutationObserver(() => {
     if (pane === 'closed') byId('patient-chart').querySelector('.sc-actions a')?.focus();
     else if (!pane && !byId('patient-screen').hidden) byId('patient-name').focus();
   });
-}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+});
 
 byId('patient-refresh').addEventListener('click', () => refreshChart({ person: true }));
 // The patient as the actions see them: off the panel while the chart is open only under emergency access.

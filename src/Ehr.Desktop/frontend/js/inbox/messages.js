@@ -15,7 +15,7 @@
 // drawn, or a request for it set off, the place's `moves` goes on, and an answer that arrives once the person has gone
 // elsewhere in it is dropped, never drawn over what they chose since.
 
-import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, pageHead, showFields, title } from '../dom.js';
+import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, pageHead, refuseFields, screenTitle, showFields, tag } from '../dom.js';
 import { clinicTime } from '../time.js';
 import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
@@ -40,9 +40,6 @@ registerChartAction({
 const move = (context) => ++context.moves;
 const current = (context, mine) => context.screen.isOpen() && context.moves === mine;
 
-// The heading each screen starts with, which takes the focus once the screen is drawn.
-const heading = (text) => title(2, text);
-
 // Once a screen is drawn: the focus on the answer to what the person just did, if it shows one, or on its heading.
 function focusScreen(screen) {
   if (!focusAnswer(screen.element)) screen.element.querySelector('h2')?.focus();
@@ -54,7 +51,7 @@ const required = (control, label, name) => field(label, name, control, { require
 
 // While a screen waits for the server: its head and heading, and Loading….
 function waiting({ screen }, words, head) {
-  screen.element.replaceChildren(head, heading(words), loading());
+  screen.element.replaceChildren(head, screenTitle(words), loading());
 }
 
 // A send the server didn't confirm: the state, and where to check before sending again, said here rather than in the
@@ -83,11 +80,11 @@ async function drawList(context, shown = null) {
     parts.push(list.threads.length
       ? el('div', { className: 'sc-panel' }, el('ul', { className: 'sc-list' }, ...list.threads.map((thread) => el('li', {},
         link(thread.subject, () => drawThread(context, thread.id)),
-        ...(thread.new ? [' ', el('span', { className: 'sc-tag sc-tag--info', textContent: 'New' })] : []),
+        ...(thread.new ? [' ', tag('New', 'info')] : []),
         ' ', el('span', { className: 'sc-muted', textContent: `· ${clinicTime(thread.lastMessageAt, list.clinicTimeZone, false)}` })))))
       : empty('No messages.'));
   }
-  screen.element.replaceChildren(head, heading('Messages'), ...parts);
+  screen.element.replaceChildren(head, screenTitle('Messages'), ...parts);
   focusScreen(screen);
 }
 
@@ -111,7 +108,7 @@ async function drawThread(context, thread, shown = null, typed = '') {
   if (failed) {
     const said = failureNotice(failed, 'Not shown.', () => drawThread(context, thread, shown, typed));
     if (!said) return;
-    screen.element.replaceChildren(threadHead(context), heading('Conversation'), ...(shown ? [shown] : []), said);
+    screen.element.replaceChildren(threadHead(context), screenTitle('Conversation'), ...(shown ? [shown] : []), said);
     focusScreen(screen);
     return;
   }
@@ -124,7 +121,7 @@ async function drawThread(context, thread, shown = null, typed = '') {
     return item;
   }));
   messages.setAttribute('aria-label', 'Messages');
-  const parts = [threadHead(context), heading(conversation.subject), ...(shown ? [shown] : []), messages];
+  const parts = [threadHead(context), screenTitle(conversation.subject), ...(shown ? [shown] : []), messages];
   parts.push(conversation.mayReply ? replyForm(context, thread, mine, typed) : muted(conversation.cannotReply));
   screen.element.replaceChildren(...parts);
   focusScreen(screen);
@@ -134,16 +131,11 @@ async function drawThread(context, thread, shown = null, typed = '') {
 // place on the form), each message beside its field and the cursor in the first; otherwise the failure's notice, which
 // takes the focus. Nothing typed is cleared.
 function showProblem(form, problem, failed, fixWords) {
-  const fields = failed.kind === 'refused' ? failed.fields ?? {} : {};
-  const others = showFields(form, fields);
-  if (Object.keys(fields).length) {
-    problem.replaceChildren(answerNotice('Not sent.', others || fixWords, 'danger'));
-    form.querySelector('[aria-invalid="true"]')?.focus();
-  } else {
-    const said = asAnswer(failureNotice(failed, 'Not sent.'));
-    problem.replaceChildren(...(said ? [said] : []));
-    focusAnswer(problem);
-  }
+  if (refuseFields(form, problem, failed.kind === 'refused' ? failed.fields : null, { state: 'Not sent.', fix: fixWords })) return;
+  showFields(form, {});
+  const said = asAnswer(failureNotice(failed, 'Not sent.'));
+  problem.replaceChildren(...(said ? [said] : []));
+  focusAnswer(problem);
 }
 
 function replyForm(context, thread, shownAt, typed) {
@@ -198,6 +190,6 @@ function drawNew(context) {
       }
     });
   });
-  screen.element.replaceChildren(screen.backLink(), heading('New message'), form);
+  screen.element.replaceChildren(screen.backLink(), screenTitle('New message'), form);
   focusScreen(screen);
 }

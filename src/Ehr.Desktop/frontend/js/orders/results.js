@@ -3,9 +3,9 @@
 // results, entering the values the lab reported. Every flag, range and unit is the server's (ResultsAnswer), and so is
 // every place on the trends' charts: they are drawn here as the page draws them (_Trend.cshtml, sc-trend), in SVG.
 
-import { busy, el, empty, loading, muted, notice as standing, table, trendFigure } from '../dom.js';
+import { busy, el, empty, loading, muted, notice as standing, screenTitle, sheet, table, tag, trendFigure } from '../dom.js';
 import { clockInput } from '../schedule/parts.js';
-import { focusFirst, heading, read, refusal, sheet, textField, when } from './common.js';
+import { focusFirst, read, refusal, textField, when } from './common.js';
 import { ask } from '../tauri.js';
 
 export function results(orderId) {
@@ -15,7 +15,7 @@ export function results(orderId) {
 }
 
 async function drawResults(place, nav, notice, mine, orderId) {
-  const head = heading('Results');
+  const head = screenTitle('Results');
   // The screen's parts a stack apart (docs/brand: sc-stack), the trends and the acknowledgment included.
   const body = el('div', { className: 'sc-stack' }, loading());
   place.replaceChildren(nav.pageHead(), head, body);
@@ -39,7 +39,7 @@ async function drawResults(place, nav, notice, mine, orderId) {
         if (test.fullName) name.title = test.fullName;
         const row = el('tr', { className: test.flag ? 'sc-table__flagged' : '' }, name,
           el('td', { className: 'sc-table__mono', textContent: test.value }),
-          el('td', {}, ...(test.flag ? [el('span', { className: 'sc-tag sc-tag--warning', textContent: test.flag })] : [])),
+          el('td', {}, ...(test.flag ? [tag(test.flag, 'warning')] : [])),
           el('td', { className: 'sc-table__mono', textContent: test.range }),
           el('td', { className: 'sc-table__mono', textContent: when(test.collectedAt) }));
         row.dataset.result = test.flag ? 'abnormal' : 'normal';
