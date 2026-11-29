@@ -5,12 +5,11 @@
 // a write that wasn't confirmed goes back to the note with the warning, so the clinician sees whether it was applied.
 // Imports only what is after it in main.js's list.
 
-import { ask, busy, failureNotice, showFields } from '../admin/common.js';
-import { el, field, notice } from '../dom.js';
-import { clinicTime } from '../patients/parts.js';
+import { ask } from '../admin/common.js';
+import { clinicTime } from '../time.js';
+import { actions, asAnswer, busy, el, failureNotice, field, focusAnswer, link, muted, notice, showFields, title } from '../dom.js';
 
-const heading = (text) => el('h2', { tabIndex: -1, textContent: text });
-const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
+const heading = (text) => title(2, text);
 const prose = (...content) => el('p', { className: 'sc-prose' }, ...content);
 const more = (summary, items) => el('details', {}, el('summary', { textContent: summary }), el('ul', {}, ...items.map((text) => el('li', { textContent: text }))));
 
@@ -24,15 +23,14 @@ function sensitiveTick() {
   return { input, parts: [el('label', { className: 'sc-check' }, input, ' Sensitive'), el('p', { className: 'sc-field__hint', id, textContent: 'Views are logged.' })] };
 }
 
-// A form card: the notice place, then the fields, then the primary button and Cancel. `send` makes the request from the
-// form's values; `state` is the word a refusal starts with ("Not signed.").
-function formCard(nav, { fields, words, button: label, state, send }) {
+// A form card: the notice place, then the fields, then the button and Cancel, a quiet link. `send` makes the request from
+// the form's values; `state` is the word a refusal starts with ("Not signed."); `danger`: the button is the danger one,
+// which names a destructive action ("Withdraw visit summary").
+function formCard(nav, { fields, words, button: label, state, send, danger = false }) {
   const form = el('form', { className: 'sc-form sc-form--wide', noValidate: true });
   const place = el('div');
-  const submit = el('button', { type: 'submit', className: 'sc-btn sc-btn--primary', textContent: label });
-  const cancel = el('button', { type: 'button', className: 'sc-btn', textContent: 'Cancel' });
-  cancel.addEventListener('click', () => nav.back());
-  form.append(place, ...fields, ...words, el('div', { className: 'sc-actions' }, submit, cancel));
+  const submit = el('button', { type: 'submit', className: danger ? 'sc-btn sc-btn--danger' : 'sc-btn sc-btn--primary', textContent: label });
+  form.append(place, ...fields, ...words, actions(submit, link('Cancel', () => nav.back())));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void busy(submit, async () => {
@@ -48,10 +46,14 @@ function formCard(nav, { fields, words, button: label, state, send }) {
       if (done.failed.kind === 'unknown') return nav.back({ warning: failureNotice(done.failed, state) });
       const unplaced = showFields(form, done.failed.fields ?? {});
       const shown = done.failed.kind === 'refused'
-        ? failureNotice({ ...done.failed, words: unplaced || (Object.keys(done.failed.fields ?? {}).length ? 'Check the fields below.' : done.failed.words) }, state)
+        ? failureNotice({ ...done.failed, words: unplaced || (Object.keys(done.failed.fields ?? {}).length ? 'Fix the highlighted fields and try again.' : done.failed.words) }, state)
         : failureNotice(done.failed, state);
-      place.replaceChildren(shown ?? '');
-      form.querySelector('[aria-invalid="true"]')?.focus();
+      // Mistakes in the fields: the cursor in the first to fix, the notice announced. Anything else: the notice is the
+      // answer, with the focus.
+      const fix = form.querySelector('[aria-invalid="true"]');
+      place.replaceChildren((fix ? shown : asAnswer(shown)) ?? '');
+      if (fix) fix.focus();
+      else focusAnswer(place);
     });
   });
   return el('div', { className: 'sc-formcard sc-formcard--wide' }, form);
@@ -72,7 +74,7 @@ export function addendumForm(nav, view) {
     const text = textArea(8, 16000);
     const tick = sensitiveTick();
     holder.append(nav.backLink('Back to note'), heading('Add addendum'), formCard(nav, {
-      fields: [field('Addendum (required)', 'text', text)],
+      fields: [field('Addendum', 'text', text, { required: true })],
       words: [...(view.note.sensitive ? [muted('Sensitive, as the note is.')] : tick.parts), muted("This can't be undone.")],
       button: 'Sign addendum',
       state: 'Not signed.',
@@ -124,7 +126,7 @@ export function sensitivityForm(nav, view, { kind, item }) {
     } else {
       const reason = reasonInput(500);
       const form = formCard(nav, {
-        fields: [field('Reason (required)', 'reason', reason)],
+        fields: [field('Reason', 'reason', reason, { required: true })],
         words: [],
         button: sensitive ? 'Unmark as sensitive' : 'Mark sensitive',
         state: 'Not saved.',
@@ -142,14 +144,16 @@ export function sensitivityForm(nav, view, { kind, item }) {
 // Write visit summary: the three parts and "Sensitive", unless the note or an addendum is sensitive, when it is too.
 export function summaryForm(nav, view) {
   return async (holder) => {
-    const parts = [['What we talked about (required)', 'talkedAbout'], ['What we found (required)', 'found'], ['What happens next (required)', 'nextSteps']]
+    // Each label says the patient reads it (docs/brand: "Reason (shown to the patient)").
+    const parts = [['What we talked about (shown to the patient)', 'talkedAbout'], ['What we found (shown to the patient)', 'found'],
+      ['What happens next (shown to the patient)', 'nextSteps']]
       .map(([label, name]) => ({ name, area: textArea(5, 4000), label }));
     const tick = sensitiveTick();
     holder.append(nav.backLink('Back to note'), heading('Write visit summary'));
     if (view.sourcesSensitive) holder.append(notice('Sensitive summary.', 'Proxies see it only if the patient allows sensitive items.', 'info'));
     holder.append(formCard(nav, {
-      fields: parts.map((part) => field(part.label, part.name, part.area)),
-      words: [...(view.sourcesSensitive ? [] : tick.parts), muted("The patient sees it in the portal as written. It can't be edited after release."),
+      fields: parts.map((part) => field(part.label, part.name, part.area, { required: true })),
+      words: [...(view.sourcesSensitive ? [] : tick.parts), muted("This can't be undone."),
         more('More about visit summaries', ['Proxies see it too; a sensitive one only if the patient allows sensitive items.',
           'Leave out codes and record numbers.', 'To correct a released summary, withdraw it and write a new one.'])],
       button: 'Release visit summary',
@@ -169,11 +173,12 @@ export function withdrawForm(nav, view, summary) {
     holder.append(nav.backLink('Back to note'), heading('Withdraw visit summary'),
       prose('Released by ', el('strong', { textContent: summary.releasedBy }), `, ${clinicTime(summary.releasedAt, view.clinicTimeZone)}.`),
       formCard(nav, {
-        fields: [field('Reason (required)', 'reason', reason)],
+        fields: [field('Reason', 'reason', reason, { required: true })],
         words: [muted('The patient and proxies will no longer see it in the portal.'),
           more('More about withdrawing', ['The portal says a summary from that date was withdrawn by the care team.',
             'It stays on the note, struck through, with your reason.', 'If the patient viewed it, they\'re emailed that there\'s something new, with no details.'])],
-        button: 'Withdraw summary',
+        button: 'Withdraw visit summary',
+        danger: true,
         state: 'Not withdrawn.',
         send: () => ask('notes_withdraw_summary', { patient: nav.patient.id, noteId: view.note.id, summaryId: summary.id, reason: reason.value }),
       }));

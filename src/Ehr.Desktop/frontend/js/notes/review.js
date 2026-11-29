@@ -5,14 +5,11 @@
 // change not confirmed reloads the review. Nothing of it is kept on this computer. Retrieving a dictation still being
 // processed is the web app's. Imports only what is after it in main.js's list.
 
-import { ask, announced, busy, failureNotice } from '../admin/common.js';
-import { button, el, notice } from '../dom.js';
+import { ask } from '../admin/common.js';
 import { openChartAction } from '../patients/actions.js';
-import { clinicTime } from '../patients/parts.js';
+import { clinicTime } from '../time.js';
+import { actions, answerNotice, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, muted, notice, tag, title } from '../dom.js';
 import { fieldNotes, highlightOnFocus, notCarriedOver, sortMessage, transcriptView, unproposedWords } from './transcript.js';
-
-const tag = (text, tone = '') => el('span', { className: `sc-tag${tone ? ` sc-tag--${tone}` : ''}`, textContent: text });
-const muted = (text) => el('p', { className: 'sc-muted', textContent: text });
 // A random (version 4) UUID, from getRandomValues, which every web view has; randomUUID needs a secure context.
 function newKey() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -22,7 +19,7 @@ function newKey() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-const tone = (state) => (state === 'pending' ? 'warning' : state === 'accepted' || state === 'edited' ? 'success' : '');
+const tone = (state) => (state === 'pending' ? 'warning' : state === 'accepted' || state === 'edited' ? 'success' : undefined);
 
 // The review of `reviewId` on `draftId`, in the notes screens' navigator. `sectionsOf` draws the saved note (notes.js).
 export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back to draft' }) {
@@ -36,7 +33,7 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     if (!review) {
       const answer = await ask('notes_review', ids);
       if (answer.failed) {
-        holder.append(nav.backLink(back), el('h2', { tabIndex: -1, textContent: 'Review dictated fields' }), ...(extra.warning ? [extra.warning] : []));
+        holder.append(nav.backLink(back), title(2, 'Review dictated fields'), ...(extra.warning ? [asAnswer(extra.warning)] : []));
         const shown = failureNotice(answer.failed, 'Not shown.', () => nav.redraw());
         if (shown) holder.append(shown);
         return;
@@ -47,25 +44,26 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     draw(holder, review, extra);
   };
 
-  // A change's answer: finished, back to the draft, drawn again; otherwise the review as it now stands, from the answer.
+  // A change's answer: finished, back to the draft, drawn again, saying so (`finished`: "Review finished." and the
+  // rest); otherwise the review as it now stands, from the answer, with `done` said when given ("Proposal dismissed.").
   // Only for this review still shown and not being left (its ticket): an answer after "Back to draft" does nothing. A
-  // recorded visit's answer has no transcript, as the page's decision answers have none: the one shown stays.
-  async function change(command, args, place, state) {
+  // recorded visit's answer has no transcript, as the page's decision answers have none: the one shown stays. The
+  // answer takes the focus (the navigator's show, or here for a refusal).
+  async function change(command, args, place, state, { finished = null, done: doneWords = null } = {}) {
     const fresh = nav.ticket();
     const done = await ask(command, { patient: nav.patient.id, draftId, reviewId, ...args });
     if (!fresh()) return undefined;
-    if (done.value?.finished) return nav.back({});
+    if (done.value?.finished) return nav.back(finished ? { done: finished } : {});
     if (done.value) {
       const next = done.value.review;
       given = next.ambient && shown?.ambient && next.transcript == null && next.transcriptKept && !next.decideAtTheClinic
         ? { ...next, transcript: shown.transcript, conversation: shown.conversation }
         : next;
-      return nav.redraw({});
+      return nav.redraw(doneWords ? { done: doneWords } : {});
     }
     if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, state) });
-    place.replaceChildren(failureNotice(done.failed, state) ?? '');
-    place.querySelector('p')?.setAttribute('tabindex', '-1');
-    place.querySelector('p')?.focus();
+    place.replaceChildren(asAnswer(failureNotice(done.failed, state)) ?? '');
+    focusAnswer(place);
   }
 
   function draw(holder, review, extra) {
@@ -73,11 +71,12 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     const at = (moment) => clinicTime(moment, review.clinicTimeZone);
     const open = review.state === 'pending' && !review.signed && !review.decideAtTheClinic && review.canWrite;
     holder.append(nav.backLink(back),
-      el('h2', { tabIndex: -1, textContent: review.ambient ? 'Review the note drafted from the visit' : 'Review dictated fields' }),
-      ...(extra.warning ? [extra.warning] : []), place);
+      title(2, review.ambient ? 'Review the note drafted from the visit' : 'Review dictated fields'),
+      ...(extra.done ? [answerNotice(extra.done, '', 'success')] : []),
+      ...(extra.warning ? [asAnswer(extra.warning)] : []), place);
     if (review.ambient) {
       holder.append(notice("Patient's own words.", 'Reword Subjective as your note before accepting it.', 'info'));
-      if (review.decideAtTheClinic) holder.append(notice('Read-only here.', 'Finish this review at the clinic.', 'warning'));
+      if (review.decideAtTheClinic) holder.append(notice('Read-only.', 'Finish this review at the clinic.', 'warning'));
     }
     if (review.state === 'recording' && !review.signed) {
       holder.append(review.ambient
@@ -85,8 +84,9 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
         : notice('Not ready for review.', 'Retrieve the dictation in the web app, or discard it.', 'warning'));
       if (review.canWrite) {
         const discard = button(review.ambient ? 'Discard the visit' : 'Discard dictation',
-          () => busy(discard, () => change('notes_discard_review', {}, place, 'Not discarded.')), 'sc-btn sc-btn--danger');
-        holder.append(el('div', { className: 'sc-actions' }, discard));
+          () => busy(discard, () => change('notes_discard_review', {}, place, 'Not discarded.',
+            { finished: review.ambient ? 'Visit discarded.' : 'Dictation discarded.' })), 'sc-btn sc-btn--danger');
+        holder.append(actions(discard));
       }
     }
     if (review.signed) {
@@ -136,17 +136,19 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
 
     if (open && review.ambient && proposals.some((f) => f.state === 'pending')) {
       const rejectAll = button('Reject every proposal and delete the conversation',
-        () => busy(rejectAll, () => change('notes_finish_review', { how: 'reject-all', version: review.version, append: false }, place, 'Not saved.')),
+        () => busy(rejectAll, () => change('notes_finish_review', { how: 'reject-all', version: review.version, append: false }, place, 'Not saved.',
+          { finished: 'Proposals rejected.' })),
         'sc-btn sc-btn--danger sc-btn--wraps');
-      holder.append(el('div', { className: 'sc-actions' }, rejectAll));
+      holder.append(actions(rejectAll));
     }
     if (open) {
       const append = el('input', { type: 'checkbox', name: 'append' });
       const complete = el('button', { type: 'button', className: 'sc-btn sc-btn--primary', textContent: 'Add approved fields and continue to note',
         disabled: proposals.some((f) => f.state === 'pending') });
       complete.addEventListener('click', () => busy(complete,
-        () => change('notes_finish_review', { how: 'complete', version: review.version, append: append.checked }, place, 'Not saved.')));
-      holder.append(el('div', { className: 'sc-form sc-form--wide sc-formcard sc-formcard--wide' },
+        () => change('notes_finish_review', { how: 'complete', version: review.version, append: append.checked }, place, 'Not saved.',
+          { finished: 'Review finished.' })));
+      holder.append(el('div', { className: 'sc-form sc-formcard sc-formcard--wide' },
         el('label', { className: 'sc-check' }, append, ' Add approved values after existing text'), complete));
     } else if (review.state !== 'recording' || review.signed) {
       holder.append(el('p', {}, button('Continue to note', () => nav.back({}), 'sc-btn')));
@@ -204,7 +206,7 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
       item.append(controls);
     }
     item.append(el('dd', { className: 'sc-proposal__approved',
-      textContent: field.state === 'rejected' ? 'Rejected.' : field.approvedValue ? `Approved value: ${field.approvedValue}` : '' }));
+      textContent: field.state === 'rejected' ? 'Rejected.' : field.approvedValue ?? '' }));
     return item;
   }
 
@@ -228,10 +230,11 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
         const opened = proposal.isOrder
           ? openChartAction('order-from-proposal', { proposal: proposal.id })
           : openChartAction('entry-from-proposal', { proposal: proposal.id, list: 'allergies' });
-        if (!opened) where.replaceChildren(announced(muted(`Open it in the web app's ${proposal.isOrder ? 'order' : 'allergy'} form.`), 'info'));
+        if (!opened) where.replaceChildren(asLive(muted(`Open it in the web app's ${proposal.isOrder ? 'order' : 'allergy'} form.`), 'info'));
       });
-      const dismiss = button('Dismiss proposal', () => busy(dismiss, () => change('notes_dismiss_proposal', { proposalId: proposal.id }, place, 'Not saved.')), 'sc-btn sc-btn--quiet');
-      item.append(el('div', { className: 'sc-actions' }, openIt, dismiss), where);
+      const dismiss = button('Dismiss proposal', () => busy(dismiss, () => change('notes_dismiss_proposal', { proposalId: proposal.id }, place, 'Not saved.',
+        { done: 'Proposal dismissed.' })), 'sc-btn sc-btn--quiet');
+      item.append(actions(openIt, dismiss), where);
     }
     return item;
   }
