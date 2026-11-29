@@ -48,10 +48,12 @@ public static class DesktopApi
         desktop.MapDesktopUpdates();
         // The desktop's patient data, a clinician's only, and refused to a build older than the minimum
         // (DesktopVersionFilter).
-        var data = desktop.MapGroup("").RequireAuthorization(EhrPolicies.DesktopClinician).AddEndpointFilter<DesktopVersionFilter>();
+        var data = desktop.MapGroup("").RequireAuthorization(EhrPolicies.DesktopClinician).RequireDesktopVersion();
         data.MapPost("/offline-panel", OfflinePanelAsync);
         data.MapDraftSync();
         data.MapOfflineDictation();
+        // The panel, search and one chart, read-only (DesktopPatientsApi.cs): under this group, so a clinician's only.
+        data.MapDesktopPatients();
         // What the web's admin pages offer, an administrator's only (DesktopAdminApi).
         desktop.MapDesktopAdmin();
         return endpoints;
@@ -105,7 +107,12 @@ public static class DesktopApi
         var charts = await phi.OfflinePanelAsync(limit: 25, visits: 5, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return Results.Ok(charts.Select(chart => new CachedChart(
+        return Results.Ok(charts.Select(chart => Cached(chart, clinic.Id)).ToList());
+    }
+
+    // A chart as the desktop app keeps it, for the offline copy and the patients route's chart (DesktopPatientsApi).
+    internal static CachedChart Cached(PatientChart chart, string clinicTimeZone) =>
+        new(
             chart.Patient.Id, $"{chart.Patient.GivenName} {chart.Patient.FamilyName}", chart.Patient.Mrn,
             chart.Patient.BirthDate, chart.Patient.Gender,
             chart.Allergies.Where(a => a.Code != AllergyIntolerance.NoKnownAllergy).Select(a => new CachedAllergy(a.Display, a.Reaction, a.Criticality)).ToList(),
@@ -126,8 +133,7 @@ public static class DesktopApi
                 n.Addenda.Select(a => new CachedAddendum(a.SignedAt, a.AuthorName, a.Text, !a.ByNoteAuthor)).ToList(), n.SensitiveAddendaNotKept,
                 n.Note.Subjective, n.Note.Objective)).ToList(),
             // The zone the desktop shows these times in (step 10d).
-            clinic.Id)).ToList());
-    }
+            clinicTimeZone);
 
     // A vital sign as the desktop app's contract carries it: a whole number.
     static short? Whole(decimal? value) => value is { } v ? (short)Math.Round(v) : null;

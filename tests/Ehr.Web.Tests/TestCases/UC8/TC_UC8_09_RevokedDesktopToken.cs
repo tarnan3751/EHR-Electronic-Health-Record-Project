@@ -19,7 +19,8 @@ namespace Ehr.Web.Tests.TestCases.UC8;
 // Preconditions: Dr. Revoked Desktop signed in to the desktop app three times on the on-site app; one of those sessions
 //   signed out. The Desktop scheme's clock (ShiftedClock) starts with nothing passed.
 // Inputs and system conditions: the revocation, as an administrator makes it (DesktopSessions.RevokeAllAsync); GET
-//   /api/sync/quick-texts and POST /api/desktop/offline-panel and /api/desktop/unlock with each token, on both sites.
+//   /api/sync/quick-texts and POST /api/desktop/offline-panel and /api/desktop/unlock with each token, and GET
+//   /api/desktop/patients/panel and /{id}/chart, on both sites.
 // Test data: none beyond the accounts.
 // Steps:
 //   1. Revoke the account's desktop sign-ins; use each token on both sites.
@@ -62,6 +63,8 @@ public class TC_UC8_09_RevokedDesktopToken(WebApps apps) : IClassFixture<WebApps
         {
             (apps.OnPrem, HttpMethod.Get, "/api/sync/quick-texts?since=0"), (apps.Cloud, HttpMethod.Get, "/api/sync/quick-texts?since=0"),
             (apps.Cloud, HttpMethod.Post, "/api/desktop/offline-panel"), (apps.OnPrem, HttpMethod.Post, "/api/desktop/unlock"),
+            (apps.OnPrem, HttpMethod.Get, "/api/desktop/patients/panel"), (apps.Cloud, HttpMethod.Get, "/api/desktop/patients/panel"),
+            (apps.Cloud, HttpMethod.Get, $"/api/desktop/patients/{Guid.Empty}/chart"),
         };
         foreach (var (site, method, path) in requests)
         {

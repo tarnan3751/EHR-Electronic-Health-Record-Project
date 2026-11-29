@@ -262,8 +262,9 @@ app.MapRazorPages().WithStaticAssets();
 // data takes DesktopClinician too, a clinician's only (Api/Desktop, Api/Sync). Quick text is open to an administrator's
 // token as the Quick text page is to an administrator's cookie.
 app.MapDesktopApi();
-// Both refuse the desktop's data to a build older than Ehr:Desktop:MinimumVersion (DesktopUpdates.cs, step 20).
-app.MapQuickTextSync().RequireAuthorization(EhrPolicies.Desktop).AddEndpointFilter<DesktopVersionFilter>();
+// Both refuse the desktop's data to a build older than Ehr:Desktop:MinimumVersion (DesktopUpdates.cs, step 20). Quick
+// text's group takes the Desktop policy and the minimum where it is mapped (QuickTextSync.MapQuickTextSync).
+app.MapQuickTextSync();
 // The cloud app ships its audit events here, with the key both apps share. Without a key (an on-prem app run on its
 // own, as in "Running the apps") there's no cloud app and no door.
 if (site == Site.OnPrem && builder.Configuration["Ehr:CloudAudit:Key"] is { Length: > 0 })

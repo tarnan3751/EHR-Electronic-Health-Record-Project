@@ -585,4 +585,24 @@ public class AuditPartTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.OK, offline.StatusCode);
         Assert.Equal(["clinical_notes offline", "patients offline"], await ReadsAsync(patient.Patient, clinician.Id, since));
     }
+
+    // The desktop app's patients (Api/Desktop/DesktopPatientsApi.cs): its panel and search as the web's, and its chart,
+    // kept on that computer, as the offline copy, with the notes it sends.
+    [Theory]
+    [InlineData("/api/desktop/patients/panel", "patients panel")]
+    [InlineData("/api/desktop/patients/search?mrn={1}&live=true", "patients search")]
+    [InlineData("/api/desktop/patients/{0}/chart", "clinical_notes offline", "patients offline")]
+    public async Task The_desktop_patients_routes_record_their_part(string path, params string[] reads)
+    {
+        var (clinician, session, patient) = await PatientAsync();
+        await NoteAddendumTests.SignedNoteAsync(session.Client, patient.Patient);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        var since = DateTimeOffset.UtcNow;
+
+        using var response = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get,
+            string.Format(System.Globalization.CultureInfo.InvariantCulture, path, patient.Patient, WebApps.MrnOf(patient.Patient)), token);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(reads, await ReadsAsync(patient.Patient, clinician.Id, since));
+    }
 }

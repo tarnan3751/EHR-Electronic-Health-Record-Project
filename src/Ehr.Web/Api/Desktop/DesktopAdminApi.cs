@@ -49,7 +49,7 @@ public static class DesktopAdminApi
     public static void MapDesktopAdmin(this RouteGroupBuilder desktop)
     {
         var admin = desktop.MapGroup("/admin").RequireAuthorization(EhrPolicies.DesktopAdmin)
-            .AddEndpointFilter<DesktopVersionFilter>().AddEndpointFilter(AsTheAdministratorAsync);
+            .RequireDesktopVersion().AddEndpointFilter(AsTheAdministratorAsync);
         admin.MapGet("/staff", StaffAsync);
         admin.MapPost("/staff", CreateAsync);
         admin.MapPost("/staff/{id:guid}/disable", DisableAsync);

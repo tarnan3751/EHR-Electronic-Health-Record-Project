@@ -58,9 +58,18 @@ public sealed class DesktopVersionFilter(IOptionsMonitor<DesktopUpdateOptions> o
     }
 }
 
+// Marks an endpoint that DesktopVersionFilter guards: RequireDesktopVersion adds the two together, so the endpoints can
+// be checked to hold the desktop's data back from an older build (Ehr.Architecture.Tests).
+public sealed class DesktopVersionRequired;
+
 public static class DesktopUpdates
 {
     const string Manifest = "latest.json";
+
+    // The desktop's data: refused to a build older than the minimum (DesktopVersionFilter), and marked so.
+    public static TBuilder RequireDesktopVersion<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder =>
+        builder.AddEndpointFilter<TBuilder, DesktopVersionFilter>().WithMetadata(new DesktopVersionRequired());
 
     public static void MapDesktopUpdates(this RouteGroupBuilder desktop)
     {

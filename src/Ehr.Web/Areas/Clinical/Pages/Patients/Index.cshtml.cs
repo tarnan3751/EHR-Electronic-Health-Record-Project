@@ -1,4 +1,3 @@
-using System.Globalization;
 using Ehr.Data.Patients;
 using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
@@ -15,17 +14,12 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients;
 // patients exist for this clinician.
 public class IndexModel(PhiReader phi, PatientAssignments assignments) : PageModel
 {
-    // A search can be narrowed, and each patient it lists is a recorded read, most of a broad search's time (NFR-01).
-    public const int Limit = 50;
+    // The limits, as the shared criteria have them (PatientSearchCriteria): the desktop app's search lists as many.
+    public const int Limit = PatientSearchCriteria.Limit;
 
-    // As the clinician types, each pause lists patients again, and each one listed is a recorded read: so fewer.
-    public const int LiveLimit = 20;
+    public const int LiveLimit = PatientSearchCriteria.LiveLimit;
 
-    // A panel can't be narrowed, so it lists more: a lower cap would hide the clinician's own patients.
-    public const int PanelLimit = 100;
-
-    // The longest a name can be (PatientConfiguration); an MRN's is PhiReader's.
-    const int MaximumNameLength = 100;
+    public const int PanelLimit = PatientSearchCriteria.PanelLimit;
 
     [BindProperty(SupportsGet = true)]
     public SearchQuery Search { get; set; } = SearchQuery.None;
@@ -52,8 +46,8 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments) : PageMod
     // Who is on the panel, to mark in the results.
     public IReadOnlySet<Guid> Panel { get; private set; } = new HashSet<Guid>();
 
-    // The latest date of birth a search takes: today, with a day's slack for the clinic's time zone.
-    public static DateOnly LatestBirthDate => DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1);
+    // The latest date of birth a search takes (PatientSearchCriteria), for the form's date field.
+    public static DateOnly LatestBirthDate => PatientSearchCriteria.LatestBirthDate;
 
     public Task OnGetAsync() => LoadAsync(Limit);
 
@@ -80,7 +74,7 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments) : PageMod
 
             if (Request.Query.ContainsKey("name") || Request.Query.ContainsKey("birthdate") || Request.Query.ContainsKey("mrn"))
             {
-                Problems = ["Enter a name, date of birth or MRN."];
+                Problems = [PatientSearchCriteria.NothingToSearch];
                 return;
             }
 
@@ -88,54 +82,15 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments) : PageMod
             return;
         }
 
-        var name = Search.Name?.Trim() is { Length: > 0 } givenName ? givenName : null;
-        var mrn = Search.Mrn?.Trim() is { Length: > 0 } givenMrn ? givenMrn : null;
-        DateOnly? birthDate = null;
-        var problems = new List<string>();
-        if (name is { Length: < PhiReader.MinimumNameLength })
-        {
-            problems.Add($"Name must be at least {PhiReader.MinimumNameLength} letters.");
-        }
-        else if (name is { Length: > MaximumNameLength })
-        {
-            problems.Add($"Name must be {MaximumNameLength} characters or fewer.");
-        }
-        else if (name?.Any(char.IsControl) == true)
-        {
-            // Such as a NUL, which PostgreSQL refuses in text.
-            problems.Add("Name contains an unsupported character.");
-        }
-
-        if (Search.Birthdate?.Trim() is { Length: > 0 } text)
-        {
-            if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-            {
-                problems.Add("Date of birth must be a full date, such as 1980-05-02.");
-            }
-            else if (date > LatestBirthDate)
-            {
-                problems.Add("Date of birth must be in the past.");
-            }
-            else
-            {
-                birthDate = date;
-            }
-        }
-
-        if (mrn is not null && !PhiReader.CouldBeMrn(mrn))
-        {
-            problems.Add(mrn.Length > PhiReader.MaximumMrnLength
-                ? $"MRN must be {PhiReader.MaximumMrnLength} characters or fewer."
-                : "MRN contains an unsupported character.");
-        }
-
-        Problems = problems;
-        if (problems.Count > 0)
+        // The criteria are checked as the desktop app's search checks them (PatientSearchCriteria), before anything is read.
+        var (criteria, problems) = PatientSearchCriteria.Check(Search.Name, Search.Birthdate, Search.Mrn);
+        Problems = [.. problems.Select(problem => problem.Message)];
+        if (criteria is null)
         {
             return;
         }
 
-        var found = await phi.SearchPatientsAsync(name, birthDate, mrn, limit, HttpContext.RequestAborted);
+        var found = await phi.SearchPatientsAsync(criteria.Name, criteria.BirthDate, criteria.Mrn, limit, HttpContext.RequestAborted);
         (Searched, Results, More) = (true, found.Patients, found.More);
         Panel = await assignments.PanelIdsAsync(HttpContext.RequestAborted);
     }

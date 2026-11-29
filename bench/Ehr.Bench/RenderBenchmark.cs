@@ -291,6 +291,13 @@ internal static partial class RenderBenchmark
                     // A staff member's own passkeys (step 19): the clinician has none, so the page is its list read and
                     // the add form.
                     results.Add(await MeasureAsync(client, times, "Passkeys, the staff member's own", typing: false, () => "/passkeys"));
+                    // The desktop app's patients, with its session token: signed in once, as the app does, and used off-site too.
+                    var desktopToken = await DesktopSignInAsync(app, email, password, key);
+                    using (var desktop = DesktopClient(app, desktopToken))
+                    {
+                        results.AddRange(await MeasureDesktopAsync(desktop, times, "", panel, patients));
+                    }
+
                     // Reviewing emergency access (step 18): the clinician's year of emergency accesses (FillPanelHistoryAsync),
                     // half of them reviewed. The review page of any of them, and the audit page's list of those waiting. A
                     // generator of its own.
@@ -325,7 +332,7 @@ internal static partial class RenderBenchmark
                     {
                         await SettleAsync(database);
                         var (offSite, reviewed) = await MeasureOffSiteAsync(app, database, session, panel, labOrders, patients, scheduleDay, appointments, noted, summarized, portalSession, largestSession,
-                            refills, forms, drafted, proposed, visits, adminSession, accesses, () => StageReviewsAsync(app, clinicianId, noted));
+                            refills, forms, drafted, proposed, visits, adminSession, accesses, desktopToken, () => StageReviewsAsync(app, clinicianId, noted));
                         results.AddRange(offSite);
                         results.AddRange(await MeasureReviewsAsync(client, times, "", reviewed));
                         // The lab's door (step 12), last, so every row before it makes the requests it always did.
@@ -513,6 +520,45 @@ internal static partial class RenderBenchmark
         ];
     }
 
+    // The desktop app's patients (Api/Desktop/DesktopPatientsApi.cs), with its session token, with generators of their
+    // own, so the rows around them make the requests they always did: the panel, each of its patients a recorded read; a
+    // search as the clinician types, up to 20 recorded reads; and a chart of the panel's, as the desktop keeps it.
+    static async Task<List<Result>> MeasureDesktopAsync(HttpClient desktop, DatabaseTimes times, string prefix, List<Guid> panel, int patients)
+    {
+        var searched = new Random(20261129);
+        var charted = new Random(20261130);
+        return
+        [
+            await MeasureAsync(desktop, times, prefix + $"Desktop panel, {PanelSize} patients", typing: false, () => "/api/desktop/patients/panel"),
+            await MeasureAsync(desktop, times, prefix + "Desktop search as you type, first 3 letters", typing: false,
+                () => $"/api/desktop/patients/search?name={SyntheticClinic.Chart(searched.Next(patients)).Patient.FamilyName[..3]}&live=true"),
+            await MeasureAsync(desktop, times, prefix + "Desktop chart, a patient on the panel", typing: false,
+                () => $"/api/desktop/patients/{panel[charted.Next(panel.Count)]}/chart"),
+        ];
+    }
+
+    // Signs in as the desktop app does, password and authenticator code together, and returns the session token.
+    static async Task<string> DesktopSignInAsync(BenchApp app, string email, string password, string key)
+    {
+        using var client = app.CreateDefaultClient(Base);
+        using var response = await client.PostAsJsonAsync("/api/desktop/sign-in", new { email, password, code = Totp.Code(key), device = "benchmark" });
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"The desktop sign-in answered {(int)response.StatusCode}.");
+        }
+
+        using var signedIn = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return signedIn.RootElement.GetProperty("token").GetString()!;
+    }
+
+    // A client that sends the desktop app's token, and no cookies.
+    static HttpClient DesktopClient(WebApplicationFactory<Program> app, string token)
+    {
+        var client = app.CreateDefaultClient(Base);
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
     // A session ends 15 minutes after its last request (step 18): each session given, which the run keeps for rows to come,
     // asks for its session page once, unmeasured, so it isn't ended as idle while other rows run.
     static async Task KeepAliveAsync(WebApplicationFactory<Program> app, params (CookieContainer Session, string Path)[] sessions)
@@ -540,7 +586,7 @@ internal static partial class RenderBenchmark
         string scheduleDay, List<Guid> appointments, List<(Guid Patient, Guid Note)> noted, List<(Guid Patient, Guid Note, Guid Summary)> summarized,
         CookieContainer portalSession, CookieContainer largestSession, List<(Guid Patient, Guid Request, bool Waiting)> refills, FormRows forms,
         List<(Guid Patient, Guid Draft)> drafted, List<Proposed> proposed, List<Listened> visits, CookieContainer adminSession, List<Guid> accesses,
-        Func<Task<List<Reviewed>>> stageReviews)
+        string desktopToken, Func<Task<List<Reviewed>>> stageReviews)
     {
         var queue = Path.Combine(Path.GetTempPath(), $"ehr-bench-cloud-audit-{Guid.NewGuid():N}");
         try
@@ -638,6 +684,12 @@ internal static partial class RenderBenchmark
             var auditRandom = new Random(20261125);
             results.Add(await MeasureAsync(admin, times, "Off-site, Audit, a patient with a signed note", typing: false,
                 () => $"/admin/audit?Patient={noted[auditRandom.Next(noted.Count)].Patient}"));
+            // The desktop app's patients, answered from the cloud copy with the token signed in on-site.
+            using (var desktop = DesktopClient(cloud, desktopToken))
+            {
+                results.AddRange(await MeasureDesktopAsync(desktop, times, "Off-site, ", panel, patients));
+            }
+
             // Last: the dictation reviews, staged now, after every row that reads those patients' drafts.
             var reviewed = await stageReviews();
             results.AddRange(await MeasureReviewsAsync(client, times, "Off-site, ", reviewed));
