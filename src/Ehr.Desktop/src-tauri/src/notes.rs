@@ -220,6 +220,10 @@ pub struct EditorAnswer {
     /// The dictation waiting on it, to resume its review.
     #[serde(default)]
     pub active_review_id: Option<Uuid>,
+    /// Dictation can be taken, as the server decides it (the Dictate page's rule): the editor offers "Dictate into this
+    /// draft" only then. A server that doesn't say reads as no.
+    #[serde(default)]
+    pub can_dictate: bool,
 }
 
 /// A visit type with its prompts for the four sections, as the page shows them.
@@ -1469,7 +1473,8 @@ mod tests {
                         "objective": "Acute visit: O.", "assessment": "Acute visit: A.", "plan": "Acute visit: P." }],
                     "definitions": { "Subjective": "What the patient reports." },
                     "saved": [{ "title": "Draft text", "text": "Typed offline." }], "dictationWaiting": false,
-                    "waitingProposals": 0, "canWrite": true, "copy": copy(), "clinicTimeZone": "UTC" })
+                    "waitingProposals": 0, "canWrite": true, "copy": copy(), "clinicTimeZone": "UTC",
+                    "canDictate": true })
             } else if path.ends_with("/save") {
                 json!({ "version": 4, "problems": ["Objective is required."] })
             } else if path.ends_with("/vitals") {
@@ -1486,6 +1491,9 @@ mod tests {
         let opened = editor(&sync, patient, draft_id).await.unwrap();
         assert_eq!((opened.origin.as_str(), opened.version), ("body", 3));
         assert_eq!(opened.visit_types[0].subjective, "Acute visit: S.");
+        // Whether dictation can be taken reaches the page as the server said it, under the name the editor reads.
+        assert!(opened.can_dictate);
+        assert_eq!(serde_json::to_value(&opened).unwrap()["canDictate"], true);
         let written = Written {
             subjective: "S.".to_owned(),
             objective: "".to_owned(),

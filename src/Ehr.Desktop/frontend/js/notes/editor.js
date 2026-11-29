@@ -440,7 +440,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
       });
       stay.addEventListener('click', () => {
         done(false);
-        areas.subjective.focus();
+        // Back in the section the person was in, as after a conflict's choice.
+        (lastArea ?? areas.subjective).focus();
       });
       leave.addEventListener('click', () => {
         abandoned = true;
