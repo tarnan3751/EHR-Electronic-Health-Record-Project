@@ -9,7 +9,7 @@ One PostgreSQL 18 primary at the clinic owns every write. A cloud server serves 
 - **Clinicians** search the clinic's patients, keep a panel, and work from a chart with allergies, medications, diagnoses, vital signs, results, notes and appointments. They sign orders with allergy and interaction checks, write and sign SOAP notes, dictate into a draft they review field by field, and work through the inbox, messages and refill requests.
 - **Patients** register with a code from the clinic, then see their results, appointments and visit summaries, message the care team, request refills, fill in pre-visit forms, download their record, see who viewed it, and share access with a family member or carer.
 - **Administrators** manage staff accounts, read the audit log and review every break-the-glass access.
-- **The desktop app** keeps quick text and offline charts in an encrypted local database, synced with the servers.
+- **The desktop app** keeps quick text and, for clinicians, offline charts in an encrypted local database, synced with the servers. Clinicians and administrators sign in to it.
 
 [docs/features.md](docs/features.md) lists what is built and what isn't. Each use case has its own document (see [Documentation](#documentation)).
 

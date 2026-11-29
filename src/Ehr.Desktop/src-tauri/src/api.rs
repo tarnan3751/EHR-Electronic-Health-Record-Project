@@ -68,7 +68,7 @@ pub enum Outcome {
     Invalid,
 }
 
-/// A sign-in. `code` is from the clinician's authenticator app, or one of their recovery codes; `device` is a label the
+/// A sign-in. `code` is from the person's authenticator app, or one of their recovery codes; `device` is a label the
 /// server keeps with the session: "macos desktop".
 #[derive(Serialize)]
 pub struct SignIn<'a> {
@@ -90,6 +90,10 @@ pub struct Session {
     // Older servers and previously saved sessions lack this data. Quick text still works.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offline_access: Option<OfflineAccess>,
+    /// The account's roles ("Clinician", "Admin"). Older servers and previously saved sessions lack them: those signed in
+    /// clinicians only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roles: Option<Vec<String>>,
     /// The server refused the token, without saying an administrator revoked it (the account disabled, its password or
     /// authenticator changed, the 30 days over): the session opens nothing here any more, but the token is kept and
     /// presented now and then, so that a revocation made afterwards still reaches this computer (the expansion plan's
@@ -98,10 +102,22 @@ pub struct Session {
     pub ended: bool,
 }
 
+impl Session {
+    /// Whether the account is a clinician's, one with both roles included: only a clinician has offline charts, drafts
+    /// and recordings. A session that doesn't say is one, since only clinicians could sign in before roles were sent.
+    pub fn is_clinician(&self) -> bool {
+        self.roles
+            .as_ref()
+            .is_none_or(|roles| roles.iter().any(|role| role == "Clinician"))
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// Whose the offline copy and the lock are, and until when the lock may open without a server. `clinician_id` is the
+/// account's id, an administrator's too: the lock's record is kept under it, and a clinician's offline charts and drafts.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OfflineAccess {

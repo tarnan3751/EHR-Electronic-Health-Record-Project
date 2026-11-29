@@ -93,6 +93,18 @@ lock is against someone at an unattended computer, not encryption.
   check on a Windows PC.
 - After the lock's last control, Tab can reach the window itself before coming back round; nothing of the page.
 
+## An administrator in the desktop app
+
+Administrators sign in to the desktop app too (`docs/UC11.md`). An administrator's sign-in has no offline charts: the app
+offers them, and their link in the app bar, only to an account whose sign-in names the Clinician role, one with both
+roles included, or names no roles, as a sign-in from a server older than this doesn't; an administrator's opens on
+**Quick text**. The lock is the same as a clinician's: it locks after 15 idle minutes, at the sign-in's 12-hour end and
+at every launch, opens with the password, checked by the servers or, with none, against the hash on this computer, and
+after the 12 hours asks for a full sign-in; the sign-in's 30 days, its `offlineAccess`, are how long the password alone
+opens it without a server. Offline, the password alone then opens Quick text, which holds nothing of a patient's. The
+lock's record is kept under the account's id, which `offlineAccess` carries for an administrator too, so the remote wipe
+reaches an administrator's computer as it does a clinician's.
+
 ## The server's check of the lock's password (the plan's step 19a)
 
 `POST /api/desktop/unlock`, with the desktop session's token and `{"password": …}`, checks the password the app's lock
@@ -137,7 +149,7 @@ lock (the decision log, step 19a); changing the clock needs the computer's admin
 
 ## The remote wipe (the plan's step 20)
 
-When an administrator revokes a clinician's desktop sign-ins (`docs/UC11.md`), every server refuses their tokens
+When an administrator revokes an account's desktop sign-ins (`docs/UC11.md`), every server refuses their tokens
 saying so (`Ehr-Sign-In: revoked`, `docs/UC8.md`), and the next time the app on each of their computers reaches a
 server, by its sync every 10 seconds, a chart download or the lock's check of the password, it deletes everything it
 keeps there (`src-tauri/src/wipe.rs`, proposed FR-69), and so does signing out on it while the server says so. Nothing

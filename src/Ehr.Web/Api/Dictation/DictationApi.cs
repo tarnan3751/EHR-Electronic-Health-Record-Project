@@ -142,8 +142,8 @@ public static partial class DictationApi
         return sessions;
     }
 
-    // The enclosing Desktop group authenticates a revocable bearer session. Web staff cookies and
-    // their form tokens stay on the original routes. Every desktop call checks the current panel.
+    // The enclosing desktop group authenticates a revocable bearer session, a clinician's only (DesktopClinician). Web
+    // staff cookies and their form tokens stay on the original routes. Every desktop call checks the current panel.
     public static void MapOfflineDictation(this RouteGroupBuilder desktop)
     {
         var sessions = desktop.MapGroup("/offline-dictation").AddEndpointFilter(RequireAssignedPatientAsync);
