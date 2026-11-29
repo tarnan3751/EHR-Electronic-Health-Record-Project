@@ -37,6 +37,10 @@ public class ClinicalCode
     // Other words clinicians type for a ranked code, "; " between them ("htn; high blood pressure"): abbreviations,
     // brand names, plain words. Empty for most. From the same curated list.
     public string SearchKeys { get; set; } = "";
+
+    // For a ranked code only, its name's and search keys' words, kept by the database so the search needn't work them
+    // out for every ranked code on every keystroke. Null for the rest.
+    public NpgsqlTypes.NpgsqlTsVector? SearchWords { get; set; }
 }
 
 public static class ClinicalCodeKind
@@ -91,6 +95,8 @@ public sealed class ClinicalCodeConfiguration : IEntityTypeConfiguration<Clinica
         code.HasIndex(c => new { c.Kind, c.Code }).HasOperators(null!, "text_pattern_ops");
         code.HasIndex(c => c.Display).HasMethod("GIN").IsTsVectorExpressionIndex("simple");
         code.Property(c => c.SearchKeys).HasMaxLength(300);
+        code.Property(c => c.SearchWords)
+            .HasComputedColumnSql("CASE WHEN commonness > 0 THEN to_tsvector('simple'::regconfig, display::text || ' ' || search_keys::text) END", stored: true);
         // The ranked codes of a kind, a few hundred, which the search reads first, their search keys included.
         code.HasIndex(c => new { c.Kind, c.Commonness }).HasFilter("commonness > 0");
     }

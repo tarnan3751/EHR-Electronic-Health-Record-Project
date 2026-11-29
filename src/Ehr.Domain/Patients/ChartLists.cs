@@ -39,12 +39,11 @@ public sealed partial class ChartLists(EhrDbContext db)
     // Names of one kind that match what was typed, the ones a clinician most likely means first. A name matches when it
     // starts with what was typed; or each word typed starts a word of the name or of its search keys ("diab mell" finds
     // "Type 2 diabetes mellitus ...", "htn" finds "Essential (primary) hypertension"); or, for a diagnosis, its code
-    // starts with it. They are offered in this order (CodeRanking): a name or key that is exactly what was typed; then
-    // the ranked codes (the few hundred a primary-care clinic picks most, db/reference/15-code-ranks.sql), then the
-    // rest; within each, a name that starts with what was typed before one that only has its words; then the more
-    // common; then the plainer and shorter. Each query is an index lookup that stops at its first matches
-    // (ClinicalCodeConfiguration): there are about a hundred thousand names, but only a few hundred ranked ones. Nothing
-    // for fewer than two characters.
+    // starts with it. CodeRanking orders them: broadly, a name or key that is exactly what was typed, then the ranked
+    // codes (the few hundred a primary-care clinic picks most, db/reference/15-code-ranks.sql) that are common or start
+    // with it, then the rest by how well they match, the plainer and shorter first. Each part of the search is an index
+    // lookup that stops at its first matches (ClinicalCodeConfiguration): there are about a hundred thousand names, but
+    // only a few hundred ranked ones. Nothing for fewer than two characters.
     public async Task<IReadOnlyList<ClinicalCode>> SearchAsync(string kind, string? typed, CancellationToken cancellationToken)
     {
         var key = typed?.Trim().ToLowerInvariant() ?? "";
@@ -70,7 +69,7 @@ public sealed partial class ChartLists(EhrDbContext db)
         ranked = query is null
             ? ranked.Where(c => EF.Functions.Like(c.DisplayKey, starts) || (byCode && EF.Functions.Like(c.Code, code)))
             : ranked.Where(c => EF.Functions.Like(c.DisplayKey, starts) || (byCode && EF.Functions.Like(c.Code, code))
-                || EF.Functions.ToTsVector("simple", c.Display + " " + c.SearchKeys).Matches(EF.Functions.ToTsQuery("simple", query)));
+                || c.SearchWords!.Matches(EF.Functions.ToTsQuery("simple", query)));
         var candidates = ranked.OrderByDescending(c => c.Commonness).ThenBy(c => c.DisplayKey).Take(RankedCandidates)
             // Then any name that starts with it.
             .Concat(codes.Where(c => EF.Functions.Like(c.DisplayKey, starts)).OrderBy(c => c.DisplayKey).ThenBy(c => c.Code).Take(Suggestions));

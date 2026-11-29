@@ -45,8 +45,8 @@ public static class CodeRanking
     // ICD-10-CM's plain form of some diagnoses: "Unspecified glaucoma" starts, for this, with "glaucoma".
     const string Unspecified = "unspecified ";
 
-    // How well it matches: 0 when the name (after any leading "Unspecified") or a diagnosis's code (with or without its dot) starts with what was typed;
-    // 1 when one of its search keys does; 2 when it only has the words typed.
+    // How well it matches: 0 when the name (after any leading "Unspecified") or a diagnosis's code (with or without its
+    // dot) starts with what was typed; 1 when one of its search keys does; 2 when it only has the words typed.
     static int Match(ClinicalCode code, string key, string upper) =>
         code.DisplayKey.StartsWith(key, StringComparison.Ordinal) || code.DisplayKey.StartsWith(Unspecified + key, StringComparison.Ordinal)
         || (code.Kind == ClinicalCodeKind.Condition && (code.Code.StartsWith(upper, StringComparison.Ordinal)

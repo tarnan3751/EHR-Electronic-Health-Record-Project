@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore.Migrations;
+using NpgsqlTypes;
 
 #nullable disable
 
@@ -27,6 +28,15 @@ namespace Ehr.Migrations
                 nullable: false,
                 defaultValue: "");
 
+            migrationBuilder.AddColumn<NpgsqlTsVector>(
+                name: "search_words",
+                schema: "ehr",
+                table: "clinical_codes",
+                type: "tsvector",
+                nullable: true,
+                computedColumnSql: "CASE WHEN commonness > 0 THEN to_tsvector('simple'::regconfig, display::text || ' ' || search_keys::text) END",
+                stored: true);
+
             migrationBuilder.CreateIndex(
                 name: "ix_clinical_codes_kind_commonness",
                 schema: "ehr",
@@ -40,6 +50,11 @@ namespace Ehr.Migrations
         {
             migrationBuilder.DropIndex(
                 name: "ix_clinical_codes_kind_commonness",
+                schema: "ehr",
+                table: "clinical_codes");
+
+            migrationBuilder.DropColumn(
+                name: "search_words",
                 schema: "ehr",
                 table: "clinical_codes");
 
