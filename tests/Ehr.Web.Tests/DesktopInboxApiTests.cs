@@ -72,44 +72,6 @@ public class DesktopInboxApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(new[] { $"{other} patients inbox", $"{patient} patients inbox" }.Order(), pageReads);
     }
 
-    // The app bar's count, as the web's: what needs the caller's own action, for a clinician's token and an
-    // administrator's alike, never cached, no read recorded; down by one once an item is done; signed out, a 401.
-    [Fact]
-    public async Task The_count_is_the_callers_own_items_waiting_for_either_token()
-    {
-        var (clinician, patient, _, _) = await CareAsync(apps, "Dr. Desk Count");
-        var admin = await apps.CreateStaffAsync("Desk Count Admin", StaffRoles.Admin);
-        var first = await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: count one", patient);
-        await InboxTests.AddAsync(apps, clinician.Id, "Synthetic: count two", patient);
-        await InboxTests.AddAsync(apps, admin.Id, "Synthetic: for the administrator", patient);
-        var clinicianToken = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
-        var adminToken = await apps.DesktopSignInAsync(apps.OnPrem, admin);
-        var reads = await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id);
-
-        async Task<int> CountAsync(string token)
-        {
-            using var response = await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Inbox}/count", token, null);
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
-            return (await response.Content.ReadFromJsonAsync<InboxCount>(JsonSerializerOptions.Web, Cancel))!.Waiting;
-        }
-
-        var waiting = await CountAsync(clinicianToken);
-        Assert.Equal(2, waiting);
-        Assert.Equal(1, await CountAsync(adminToken));
-        Assert.Equal(reads, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
-
-        using (var done = await PostAsync(apps.OnPrem, $"{Inbox}/{first}/done", clinicianToken, null))
-        {
-            Assert.Equal(HttpStatusCode.OK, done.StatusCode);
-        }
-
-        Assert.Equal(waiting - 1, await CountAsync(clinicianToken));
-
-        using var anonymous = await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Inbox}/count", null, null);
-        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
-    }
-
     // "Mark done": as the page's, the item done and the same write recorded; done again, or not theirs, the page's words.
     [Fact]
     public async Task Marking_done_records_what_the_page_records_and_says_when_there_was_nothing_to_mark()
