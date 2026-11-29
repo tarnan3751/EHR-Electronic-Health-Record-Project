@@ -46,7 +46,7 @@ public class TC_UC16_07_ScheduleInClinicTime(WebApps apps) : IClassFixture<WebAp
         var label = clock.Label(start);
 
         var form = await session.Client.GetStringAsync(NewPath(patient), Cancel);
-        Assert.Contains("Time, clinic time <span>(required)</span>", form);
+        Assert.Contains("Time (clinic time) <span>(required)</span>", form);
         using var booked = await BookAsync(session.Client, patient, clinician.Id, Day(7), "23:30", "Synthetic: late clinic");
         Assert.Equal(HttpStatusCode.OK, booked.StatusCode);
         Assert.Contains($"<strong>{day:MMM d, yyyy} 23:30 {label}</strong> · 20 minutes · Dr. Schedule Central", await ReadAsync(booked));

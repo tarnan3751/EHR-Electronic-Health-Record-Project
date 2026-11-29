@@ -216,7 +216,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
 
         await AssertFieldAsync(
             await PostAsync(Note(clinic.Desktop, deskNote) + "/summaries", clinic.Token, new { talkedAbout = "", found = VisitSummaryTests.Found, nextSteps = VisitSummaryTests.NextSteps }),
-            "talkedAbout", "“What we talked about” is required.");
+            "talkedAbout", "What we talked about is required.");
 
         var since = DateTimeOffset.UtcNow;
         using (var web = await VisitSummaryTests.ReleaseAsync(clinic.Session.Client, clinic.Web, webNote))

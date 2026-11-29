@@ -17,7 +17,6 @@ use crate::sync::request::Failure;
 /// What a command answers for a session that isn't an administrator's, or a clinician's, without asking the server.
 pub const NOT_ADMIN: &str = "Only an administrator can do this.";
 pub const NOT_CLINICIAN: &str = "Only a clinician can do this.";
-pub const NOT_STAFF: &str = "Only a clinician or an administrator can do this.";
 
 /// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
 pub const SIGNED_OUT: &str = "Signed out.";
@@ -64,8 +63,6 @@ impl From<Failure> for Failed {
 pub enum Role {
     Clinician,
     Admin,
-    /// Either: a request about the account's own work, such as the inbox's count.
-    Staff,
 }
 
 /// Only a session with the role is sent: signed out, the sign-in takes over; anyone else is refused here.
@@ -78,7 +75,6 @@ pub(crate) fn has(sync: &Sync, role: Role, doing: &str) -> Result<(), Failed> {
     let (allowed, words) = match role {
         Role::Clinician => (sync.is_clinician(), NOT_CLINICIAN),
         Role::Admin => (sync.is_admin(), NOT_ADMIN),
-        Role::Staff => (sync.is_clinician() || sync.is_admin(), NOT_STAFF),
     };
     if !allowed {
         return Err(Failed::Refused {
@@ -240,16 +236,13 @@ mod tests {
             })
         };
         let both: &[&str] = &["Admin", "Clinician"];
-        let cases: [(Role, &[&str], Result<(), Failed>); 9] = [
+        let cases: [(Role, &[&str], Result<(), Failed>); 6] = [
             (Role::Clinician, &["Clinician"], Ok(())),
             (Role::Clinician, &["Admin"], refused(NOT_CLINICIAN)),
             (Role::Clinician, both, Ok(())),
             (Role::Admin, &["Admin"], Ok(())),
             (Role::Admin, &["Clinician"], refused(NOT_ADMIN)),
             (Role::Admin, both, Ok(())),
-            (Role::Staff, &["Clinician"], Ok(())),
-            (Role::Staff, &["Admin"], Ok(())),
-            (Role::Staff, &[], refused(NOT_STAFF)),
         ];
         for (role, roles, expected) in cases {
             for kind in KINDS {

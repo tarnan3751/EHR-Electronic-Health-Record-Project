@@ -47,12 +47,12 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
         {
             if (parts[i].Length == 0)
             {
-                errors.Add($"“{Parts[i]}” is required.");
+                errors.Add($"{Parts[i]} is required.");
                 errorParts.Add(i);
             }
             else if (parts[i].Length > MaxLength)
             {
-                errors.Add($"“{Parts[i]}” can be up to {MaxLength:N0} characters. It has {parts[i].Length:N0}.");
+                errors.Add($"{Parts[i]} can be up to {MaxLength:N0} characters. It has {parts[i].Length:N0}.");
                 errorParts.Add(i);
             }
         }

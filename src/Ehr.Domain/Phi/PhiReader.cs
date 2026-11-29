@@ -665,7 +665,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         var proxyNames = asPatient || proxyPatients.Count == 0
             ? []
             : await db.Patients.AsNoTracking().Where(p => proxyPatients.Contains(p.Id))
-                .ToDictionaryAsync(p => p.Id, p => $"{p.GivenName} {p.FamilyName}", cancellationToken);
+                .ToDictionaryAsync(p => p.Id, p => $"{p.FamilyName}, {p.GivenName}", cancellationToken);
         string FromPatientSide(Guid sender)
         {
             var byPatient = !accounts.TryGetValue(sender, out var account) || account.PatientId == patientId;
@@ -674,9 +674,10 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
                 return sender == user.UserId ? "You" : byPatient ? patient.GivenName : "A proxy";
             }
 
+            // Charted "Family, Given", as clinician views name patients.
             if (byPatient)
             {
-                return $"{patient.GivenName} {patient.FamilyName}";
+                return $"{patient.FamilyName}, {patient.GivenName}";
             }
 
             var name = account.PatientId is { } own ? proxyNames.GetValueOrDefault(own) : account.DisplayName;
@@ -1836,12 +1837,13 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
             return null;
         }
 
-        var askedBy = $"{patient.GivenName} {patient.FamilyName}";
+        // Charted "Family, Given", as clinician views name patients.
+        var askedBy = $"{patient.FamilyName}, {patient.GivenName}";
         if (row.AskerPatient != patient.Id)
         {
             // A proxy who is a patient here is named by their own record; a proxy-only account by the name it gave.
             var name = row.AskerPatient is { } own
-                ? await db.Patients.AsNoTracking().Where(p => p.Id == own).Select(p => p.GivenName + " " + p.FamilyName).SingleOrDefaultAsync(cancellationToken)
+                ? await db.Patients.AsNoTracking().Where(p => p.Id == own).Select(p => p.FamilyName + ", " + p.GivenName).SingleOrDefaultAsync(cancellationToken)
                 : row.AskerName;
             askedBy = $"{(string.IsNullOrWhiteSpace(name) ? "Someone" : name)} (proxy)";
         }

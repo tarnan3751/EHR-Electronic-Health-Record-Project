@@ -443,7 +443,7 @@ mod tests {
     }
 
     fn form() -> Value {
-        json!({ "lengths": [10, 15, 20, 30, 45, 60], "timeLabel": "Time, clinic time", "reasonMaxLength": 200,
+        json!({ "lengths": [10, 15, 20, 30, 45, 60], "timeLabel": "Time (clinic time)", "reasonMaxLength": 200,
             "cancelReasonMaxLength": 500 })
     }
 

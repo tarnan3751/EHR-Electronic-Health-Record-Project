@@ -66,13 +66,13 @@ public class TC_UC14_19_VisitSummaryInvalidInput(WebApps apps) : IClassFixture<W
         using (var empty = await ReleaseAsync(session.Client, patient, note, nextSteps: "   "))
         {
             Assert.Equal(HttpStatusCode.UnprocessableEntity, empty.StatusCode);
-            Assert.Contains("Not released. “What happens next” is required.", Words(await empty.Content.ReadAsStringAsync(Cancel)));
+            Assert.Contains("Not released. What happens next is required.", Words(await empty.Content.ReadAsStringAsync(Cancel)));
         }
 
         using (var tooLong = await ReleaseAsync(session.Client, patient, note, talkedAbout: new string('a', 4001)))
         {
             Assert.Equal(HttpStatusCode.UnprocessableEntity, tooLong.StatusCode);
-            Assert.Contains("Not released. “What we talked about” can be up to 4,000 characters. It has 4,001.", Words(await tooLong.Content.ReadAsStringAsync(Cancel)));
+            Assert.Contains("Not released. What we talked about can be up to 4,000 characters. It has 4,001.", Words(await tooLong.Content.ReadAsStringAsync(Cancel)));
         }
 
         Assert.Empty(await SummariesAsync(apps, patient));

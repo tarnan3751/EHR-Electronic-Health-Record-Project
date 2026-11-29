@@ -551,7 +551,7 @@ static class DesktopOrdersApi
                 $"{test.Value!.Value.ToString("0.####", CultureInfo.InvariantCulture)} {Units.Shown(test.Unit)}".TrimEnd(), test.Flag,
                 test.Range.Length > 0 ? $"{test.Range} {Units.Shown(test.Unit)}".TrimEnd() : "", test.CollectedAt!.Value))],
             [.. waiting.Select(test => new WaitingTest(test.Code, TestNames.Short(test.Code, test.Display), TestNames.Full(test.Code, test.Display),
-                $"({(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))}{(test.Range.Length > 0 ? $"; reference {test.Range}" : null)})"))],
+                $"({(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))}{(test.Range.Length > 0 ? $"; reference range {test.Range}" : null)})"))],
             filed.Count(test => test.Flag is not null), order.AcknowledgedBy, order.AcknowledgedAt, order.Seen, onPanel,
             writable && order.HasResults && order.AcknowledgedAt is null,
             order.OpenToResults, writable && order.OpenToResults, labConnected, clinic.ClockName,
