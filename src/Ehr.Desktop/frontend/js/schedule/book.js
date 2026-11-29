@@ -8,6 +8,7 @@ import { actions, el, notice } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
 import { announced, ask, busy, failureNotice, link, loading, showFields } from '../admin/common.js';
 import { formPrefix, labeled, whenFields, whenValues } from './parts.js';
+import { openScheduleDay } from './view.js';
 
 const title = () => el('h2', { tabIndex: -1, textContent: 'Book appointment' });
 
@@ -59,8 +60,12 @@ function draw(patient, screen, offered, notices = []) {
       form.querySelector('[aria-invalid="true"]')?.focus();
       return;
     }
-    // Never sent, refused for a rule (off the panel), not confirmed, or a problem: what was typed stays, with why. Not
-    // sent again: when it wasn't confirmed, the chart's appointments in the web app or the schedule say whether it was.
+    // Not confirmed: never sent again; the Schedule view shows that clinician's day, which lists it if it was booked.
+    if (failed.kind === 'unknown') {
+      openScheduleDay(sent.clinician, sent.day, failureNotice(failed, 'Not confirmed.'));
+      return;
+    }
+    // Never sent, refused for a rule (off the panel), or a problem: what was typed stays, with why.
     showFields(form, {});
     formNotice.replaceChildren(failureNotice(failed, 'Not saved.'));
     const shown = formNotice.querySelector('.sc-notice');

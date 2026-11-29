@@ -26,6 +26,8 @@ const shown = screens(section, (name) => {
 let asked = { clinician: null, day: null };
 // Moves on with each load, so an answer overtaken by a later one isn't drawn.
 let loads = 0;
+// A notice to draw above the next day drawn, once (openScheduleDay).
+let carried = null;
 
 async function load(focus) {
   const mine = ++loads;
@@ -37,11 +39,18 @@ async function load(focus) {
       await load();
       place.querySelector('h2, .sc-notice')?.focus();
     });
-    if (notice) place.replaceChildren(notice);
+    if (notice) place.replaceChildren(...take(), notice);
     return;
   }
   draw(day);
   if (focus) focus();
+}
+
+// The notice carried to this day, if any, once.
+function take() {
+  const notice = carried;
+  carried = null;
+  return notice ? [notice] : [];
 }
 
 function draw(day) {
@@ -61,22 +70,24 @@ function draw(day) {
   const heading = el('div', { className: 'sc-sectionhead' }, el('h2', { tabIndex: -1, textContent: day.heading }), nav);
 
   if (!day.appointments.length) {
-    place.replaceChildren(heading, el('p', { className: 'sc-empty', textContent: 'No appointments on this day.' }));
+    place.replaceChildren(...take(), heading, el('p', { className: 'sc-empty', textContent: 'No appointments on this day.' }));
     return;
   }
   const rows = day.appointments.map((appointment) => {
-    const open = link('Open', () => openAppointment(shown, appointment.patientId, appointment.id));
+    const opening = () => openAppointment(shown, appointment.patientId, appointment.id);
+    const open = link('Open', opening);
     open.setAttribute('aria-label', `Open appointment: ${appointment.patientName}, ${appointment.time}`);
     const row = el('tr', {},
       cell('sc-table__mono', appointment.time),
-      cell('sc-table__fit', appointment.patientName, ' ', el('span', { className: 'sc-table__mono sc-table__muted', textContent: appointment.patientMrn })),
+      // The patient's name opens the appointment too, as the web day's links lead to the patient.
+      cell('sc-table__fit', link(appointment.patientName, opening), ' ', el('span', { className: 'sc-table__mono sc-table__muted', textContent: appointment.patientMrn })),
       appointment.reason == null ? cell('sc-table__muted', 'Not one of your patients') : cell('', appointment.reason),
       cell('', statusTag(appointment.status, appointment.statusName)),
       cell('sc-table__actions', open));
     row.dataset.appointment = appointment.status;
     return row;
   });
-  place.replaceChildren(heading, table('', [['Time', 'sc-table__fit'], ['Patient', 'sc-table__fit'], ['Reason'], ['Status', 'sc-table__fit'], ['', 'sc-table__actions']], rows));
+  place.replaceChildren(...take(), heading, table('', [['Time', 'sc-table__fit'], ['Patient', 'sc-table__fit'], ['Reason'], ['Status', 'sc-table__fit'], ['', 'sc-table__actions']], rows));
 }
 
 // The day before or after: its button keeps the focus once the day is drawn again, as on the web page's link.
@@ -95,11 +106,22 @@ form.addEventListener('submit', (event) => {
 // Signed out, nothing of the day stays on the page.
 function clear() {
   loads++;
+  carried = null;
   asked = { clinician: null, day: null };
   place.replaceChildren();
   form.elements.clinician.replaceChildren();
   form.elements.day.value = '';
   section.querySelector('[data-screen="appointment"]').replaceChildren();
+}
+
+// The Schedule view on `day` for `clinician` (null for the server's defaults), chosen as in the app bar, with `notice`
+// above the day: how a booking whose outcome wasn't confirmed shows whether it was made.
+export function openScheduleDay(clinician, day, notice = null) {
+  asked = { clinician, day: day || null };
+  carried = notice;
+  const viewLink = document.querySelector('#views a[data-view="schedule"]');
+  if (viewLink?.getAttribute('aria-current') === 'page') load(() => place.querySelector('h2')?.focus());
+  else viewLink?.click();
 }
 
 export const scheduleView = {
