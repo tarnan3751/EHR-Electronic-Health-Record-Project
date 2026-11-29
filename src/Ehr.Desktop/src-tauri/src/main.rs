@@ -19,6 +19,7 @@
 mod admin;
 mod api;
 mod capture;
+mod chart_editing;
 mod key;
 mod patients;
 mod rules;
@@ -1251,6 +1252,16 @@ fn main() {
             admin::admin_emergency_access,
             admin::admin_review,
             admin::admin_inbox,
+            chart_editing::chart_vitals,
+            chart_editing::chart_record_vitals,
+            chart_editing::chart_vital_set,
+            chart_editing::chart_mark_in_error,
+            chart_editing::chart_lists,
+            chart_editing::chart_entry,
+            chart_editing::chart_save_entry,
+            chart_editing::chart_no_known_allergies,
+            chart_editing::chart_list_history,
+            chart_editing::chart_codes,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");
