@@ -49,6 +49,7 @@ builder.Services.AddScoped<Ehr.Domain.Orders.ClinicalOrders>();
 builder.Services.AddScoped<Ehr.Domain.Patients.ChartLists>();
 // Secure messages (Ehr.Domain.Messaging).
 builder.Services.AddScoped<Ehr.Domain.Messaging.SecureMessages>();
+builder.Services.AddScoped<Ehr.Domain.Messaging.ClinicianMessages>();
 builder.Services.AddScoped<Ehr.Domain.Proxies.ProxyAccess>();
 builder.Services.AddScoped<Ehr.Domain.Results.LabResults>();
 builder.Services.AddScoped<Ehr.Domain.Results.VitalSigns>();
@@ -262,7 +263,8 @@ app.MapRazorPages().WithStaticAssets();
 // take the Desktop policy: a clinician's or an administrator's session token, and nothing else; the desktop's patient
 // data takes DesktopClinician too, a clinician's only (Api/Desktop, Api/Sync). Quick text is open to an administrator's
 // token as the Quick text page is to an administrator's cookie.
-app.MapDesktopApi();
+// Only the on-prem app reports its WAL position after a write, as for the pages (DesktopApi).
+app.MapDesktopApi(reportWalPosition: site == Site.OnPrem);
 // Both refuse the desktop's data to a build older than Ehr:Desktop:MinimumVersion (DesktopUpdates.cs, step 20). Quick
 // text's group takes the Desktop policy and the minimum where it is mapped (QuickTextSync.MapQuickTextSync).
 app.MapQuickTextSync();
