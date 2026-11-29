@@ -1,7 +1,7 @@
 // The app bar's connection status and account, the foot of the page, and the update notices.
 
 import { byId, el, fillNotice, replaceChanged, setText } from './dom.js';
-import { refresh } from './state.js';
+import { refresh, setAccount } from './state.js';
 import { clinicClock, clinicZone } from './time.js';
 import { call } from './tauri.js';
 import { openViews } from './views.js';
@@ -111,6 +111,7 @@ byId('update-restart').addEventListener('click', () => call('restart_for_update'
 // account's roles as the lock's view gives them (views.js).
 export function renderAccount(account, lock) {
   const signedIn = account != null;
+  setAccount(account);
   byId('account').hidden = !signedIn;
   byId('account-name').textContent = account ?? '';
   byId('sign-in').hidden = signedIn;

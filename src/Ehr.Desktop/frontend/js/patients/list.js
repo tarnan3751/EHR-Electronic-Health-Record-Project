@@ -81,8 +81,9 @@ export async function refreshPanel() {
   const refresh = byId('patients-refresh');
   const hadFocus = document.activeElement === refresh;
   refresh.disabled = true;
+  let answer;
   try {
-    const answer = await call('refresh_patients_panel');
+    answer = await call('refresh_patients_panel');
     if (asked !== generation) return;
     if (answer) {
       panelNotice = answer.notice;
@@ -101,7 +102,9 @@ export async function refreshPanel() {
     // Disabled, it lost the focus; it gets it back unless the person has moved it since.
     if (hadFocus && (!document.activeElement || document.activeElement === document.body)) refresh.focus();
   }
-  await drawPanel();
+  // Unchanged, the store holds the list drawn: only the notice is drawn again.
+  if (answer.changed || !shownPanel) await drawPanel();
+  else if (!locked && !signingOut && !searching) showNotice(byId('patients-notice'), panelNotice, panelZone);
 }
 
 function showPanel() {

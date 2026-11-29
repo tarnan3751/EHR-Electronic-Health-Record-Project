@@ -15,8 +15,7 @@
 
 import { ask } from '../admin/common.js';
 import { registerChartAction } from '../patients/actions.js';
-import { locked } from '../state.js';
-import { call } from '../tauri.js';
+import { account, locked } from '../state.js';
 import { clinicTime } from '../time.js';
 import {
   actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, notice, pageHead, tag,
@@ -387,7 +386,7 @@ export function summaryParts(summary) {
 // A draft as the server has it, to sign: Confirm signature, with the page's words.
 export function draftScreen(draftId) {
   const draw = async (holder, extra, nav) => {
-    const [answer, view] = await Promise.all([ask('notes_draft', { patient: nav.patient.id, draftId }), call('view')]);
+    const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });
     holder.append(nav.backLink('Back to draft'), heading('Confirm signature'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);
     const draft = answer.value;
@@ -396,7 +395,7 @@ export function draftScreen(draftId) {
     if (draft.signingProblems.length) {
       holder.append(notice('Not ready to sign.', draft.signingProblems.join(' '), 'danger'));
     } else if (draft.canWrite) {
-      holder.append(signForm(nav, draft, view?.status?.account));
+      holder.append(signForm(nav, draft, account));
     }
   };
   return draw;

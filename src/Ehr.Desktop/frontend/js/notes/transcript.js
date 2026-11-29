@@ -48,11 +48,16 @@ export function transcriptView(transcript, spanish) {
     const paragraphs = [];
     let paragraph = el('p');
     let speaker = null;
+    // The segments are in order and apart: the one a slice is in, if any, is the first that doesn't end before it.
+    let k = 0;
     for (let i = 0; i + 1 < sorted.length; i++) {
       const [from, to] = [sorted[i], sorted[i + 1]];
-      const segment = segments.find((s) => s.start <= from && to <= s.end);
+      while (k < segments.length && segments[k].end <= from) k++;
+      const segment = segments[k]?.start <= from && to <= segments[k].end ? segments[k] : undefined;
       if (turns && !segment && !text.slice(from, to).trim()) {
-        if (speaker !== null && segments.find((s) => s.start >= to)?.speaker === speaker) paragraph.append(' ');
+        let next = k;
+        while (next < segments.length && segments[next].start < to) next++;
+        if (speaker !== null && segments[next]?.speaker === speaker) paragraph.append(' ');
         continue;
       }
       if (turns && segment && segment.speaker !== speaker) {

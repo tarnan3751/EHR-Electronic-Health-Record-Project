@@ -11,6 +11,7 @@
 //        open()         called as the view comes into sight: shown by a sign-in or the lock opening after one, chosen
 //                       in the app bar, or chosen again there, which shows its own screen again; never by a redraw
 //                       (optional)
+//        shown()        called as the view comes into sight, as open() is, but not when it is chosen again (optional)
 //        close()        called when the views close, at sign-out, to forget what it showed (optional)
 //        leave()        called whenever the view shown changes, whichever it was, to stop what mustn't run out of
 //                       sight (optional)
@@ -80,7 +81,10 @@ function renderViews() {
   const showing = viewsOpen && !signingOut ? currentView : null;
   if (showing !== shownView) {
     shownView = showing;
-    if (showing) byViewId(showing).open?.();
+    if (showing) {
+      byViewId(showing).open?.();
+      byViewId(showing).shown?.();
+    }
   }
 }
 

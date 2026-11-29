@@ -430,8 +430,9 @@ export async function refreshChart({ person = false } = {}) {
   const refresh = byId('patient-refresh');
   const hadFocus = document.activeElement === refresh;
   refresh.disabled = true;
+  let answered;
   try {
-    const answered = await call('refresh_patient_chart', { patient: patient.id });
+    answered = await call('refresh_patient_chart', { patient: patient.id });
     if (mine !== request || open !== patient) return;
     if (answered) {
       notice = answered.notice;
@@ -465,7 +466,9 @@ export async function refreshChart({ person = false } = {}) {
     // takes it from there).
     if (hadFocus && (!document.activeElement || document.activeElement === document.body)) refresh.focus();
   }
-  await drawChart();
+  // Unchanged, the store holds the chart drawn: only the notice is drawn again.
+  if (answered.changed || !chartShown || emergency) await drawChart();
+  else if (!locked && !signingOut && !pane) drawNotice(patient);
   if (person && open === patient && !pane) drawNotice(patient, true);
 }
 

@@ -17,6 +17,8 @@ export const chartsView = {
     byId('download-answer').replaceChildren();
     byId('draft-answer').replaceChildren();
   },
+  // The open chart is read again only while it is in sight: as the view comes into sight, and on each redraw then.
+  shown: refreshChart,
   render(view, signedIn) {
     // Only a clinician is told the offline charts can't be opened: no one else is offered them.
     renderOfflineAccess(view.offlineAvailable, signedIn && view.lock.clinician);
@@ -27,6 +29,6 @@ export const chartsView = {
     setText(byId('clinical-waiting'), view.clinicalWaiting
       ? `${view.clinicalWaiting} ${view.clinicalWaiting === 1 ? 'draft or recording' : 'drafts or recordings'} waiting.`
       : '');
-    refreshChart();
+    if (!byId('charts-view').hidden) refreshChart();
   },
 };

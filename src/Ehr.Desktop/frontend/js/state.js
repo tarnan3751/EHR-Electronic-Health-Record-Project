@@ -7,6 +7,13 @@ export function setLocked(value) {
   locked = value;
 }
 
+// Who is signed in, as the app bar names them (status.js sets it), or null.
+export let account = null;
+
+export function setAccount(value) {
+  account = value;
+}
+
 // Redraws the page from the Rust side's view. main.js gives the redraw at start; anything below it that changed
 // something asks for one here, so no module imports main.js.
 let redraw = async () => {};

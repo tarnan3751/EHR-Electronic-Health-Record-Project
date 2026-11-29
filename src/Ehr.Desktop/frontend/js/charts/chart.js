@@ -11,6 +11,9 @@ import { cancelRecording } from './recording.js';
 import { offlineAvailable, selectedPatient, setReopenChart, setSelectedPatient } from './state.js';
 
 let chartRequest = 0;
+// The answer the open chart was drawn from: a redraw with the same answer leaves the chart as it is, notes open and the
+// focus where it was.
+let drawnKey = '';
 
 // The patient as the list and the chart name them: "Family, Given" when the kept chart has the names apart, otherwise its
 // `name` as it came (a chart kept by an older build, or from an older server).
@@ -18,6 +21,7 @@ export const listedName = (patient) => (patient.familyName && patient.givenName 
 
 export function clearChart() {
   chartRequest++;
+  drawnKey = '';
   setSelectedPatient(null);
   byId('offline-chart').hidden = true;
   byId('charts-list').hidden = false;
@@ -76,6 +80,9 @@ export async function openChart(patient, reset = true) {
   byId('download-answer').replaceChildren();
   byId('charts-list').hidden = true;
   byId('offline-chart').hidden = false;
+  const key = JSON.stringify(result);
+  if (key === drawnKey) return;
+  drawnKey = key;
   // The patient banner, as the web's (_PatientBanner.cshtml): the name, MRN, date of birth and gender, and the
   // allergies, high-criticality ones as a danger chip.
   const banner = patientBanner(
