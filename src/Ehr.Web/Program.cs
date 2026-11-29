@@ -49,6 +49,7 @@ builder.Services.AddScoped<Ehr.Domain.Orders.ClinicalOrders>();
 builder.Services.AddScoped<Ehr.Domain.Patients.ChartLists>();
 // Secure messages (Ehr.Domain.Messaging).
 builder.Services.AddScoped<Ehr.Domain.Messaging.SecureMessages>();
+builder.Services.AddScoped<Ehr.Domain.Messaging.ClinicianMessages>();
 builder.Services.AddScoped<Ehr.Domain.Proxies.ProxyAccess>();
 builder.Services.AddScoped<Ehr.Domain.Results.LabResults>();
 builder.Services.AddScoped<Ehr.Domain.Results.VitalSigns>();

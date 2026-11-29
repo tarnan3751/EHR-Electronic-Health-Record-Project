@@ -16,7 +16,7 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients.Messages;
 // does that), and tells the patient by email that there is a message, with no detail.
 [ShownIfNotSaved(nameof(Body))]
 public class ThreadModel(
-    PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, SecureMessages messages, IOptions<SiteAddresses> addresses, SiteKind site)
+    PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, ClinicianMessages clinician, IOptions<SiteAddresses> addresses, SiteKind site)
     : MessagePage(assignments, breakGlass)
 {
     [BindProperty]
@@ -37,11 +37,7 @@ public class ThreadModel(
         }
 
         // Only where there is a database to write to, and only by the care team (the database refuses anyone else).
-        if (site.TakesWrites && OnPanel && Thread.Unread.Count > 0)
-        {
-            await messages.MarkReadAsync(Thread.Unread, HttpContext.RequestAborted);
-        }
-
+        await clinician.MarkOpenedAsync(Thread, Gate, site.TakesWrites, HttpContext.RequestAborted);
         return Page();
     }
 
@@ -52,14 +48,13 @@ public class ThreadModel(
             return refused;
         }
 
-        var errors = SecureMessages.Check(subject: null, Body, reply: true);
-        if (errors.Count == 0 && await messages.ReplyAsync(threadId, patientId, MessageSender.Staff, Body!, HttpContext.RequestAborted) == SendResult.Sent)
+        var sent = await clinician.ReplyAsync(patientId, threadId, Body, Links.Build(addresses.Value.PortalBaseUrl, "/portal/messages"), HttpContext.RequestAborted);
+        if (sent.Sent)
         {
-            await messages.NotifyPatientAsync(patientId, await phi.UnreadFromStaffAsync(patientId, HttpContext.RequestAborted), Links.Build(addresses.Value.PortalBaseUrl, "/portal/messages"), HttpContext.RequestAborted);
             return RedirectToPage(new { patientId, threadId, sent = true });
         }
 
-        Error = errors.GetValueOrDefault("Body") ?? "Reload the page and try again.";
+        Error = sent.Errors.GetValueOrDefault("Body") ?? ClinicianMessages.ReloadAndTryAgain;
         Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
         return Page();
     }

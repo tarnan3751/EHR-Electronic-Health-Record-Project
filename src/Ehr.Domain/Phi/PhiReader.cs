@@ -950,7 +950,14 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     public Task<InboxPage> AdministratorInboxAsync(bool done, int limit, CancellationToken cancellationToken) =>
         ReadInboxAsync(done, limit, administrator: true, cancellationToken);
 
-    async Task<InboxPage> ReadInboxAsync(bool done, int limit, bool administrator, CancellationToken cancellationToken)
+    // The signed-in clinician's inbox, for the desktop app: the inbox page's items but the kinds an administrator is given
+    // as one, which the desktop's administration lists (AdministratorInboxAsync), so an account with both roles has every
+    // item once. In the inbox's order, with the limit and whether there are more counted among these alone, and each
+    // patient named recorded as the page records it.
+    public Task<InboxPage> ClinicianInboxAsync(bool done, int limit, CancellationToken cancellationToken) =>
+        ReadInboxAsync(done, limit, administrator: false, cancellationToken, clinician: true);
+
+    async Task<InboxPage> ReadInboxAsync(bool done, int limit, bool administrator, CancellationToken cancellationToken, bool clinician = false)
     {
         // Two plain conditions, not one compared with a parameter: each matches its own partial index whatever the plan.
         var mine = db.InboxItems.AsNoTracking().Where(i => i.RecipientId == user.UserId);
@@ -958,6 +965,10 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         if (administrator)
         {
             mine = mine.Where(i => Ehr.Data.Inbox.InboxItemKind.ForAdministrators.Contains(i.Kind));
+        }
+        else if (clinician)
+        {
+            mine = mine.Where(i => !Ehr.Data.Inbox.InboxItemKind.ForAdministrators.Contains(i.Kind));
         }
         // Still to do: results with a value outside its reference range come first (step 7), then the oldest. Which
         // of the waiting result items are abnormal is worked out first, from those orders' results alone (an index
