@@ -1542,7 +1542,7 @@ pub(crate) mod tests {
                     head.push_str(&line.to_ascii_lowercase());
                 }
                 seen.lock().unwrap().push(head);
-                let body = r#"{"problem":"Update needed. The clinic's server syncs only with SwiftChart 0.3.0 or later."}"#;
+                let body = r#"{"problem":"Update needed. Install SwiftChart 0.3.0 or later."}"#;
                 write!(
                     stream,
                     "HTTP/1.1 426 Upgrade Required\r\nEhr-Desktop-Minimum: 0.3.0\r\nContent-Type: application/json\r\n\
@@ -1557,8 +1557,7 @@ pub(crate) mod tests {
         let client = client_with(&[&url], &credentials);
 
         let report = client.round(&store).await;
-        let problem =
-            "Update needed. The clinic's server syncs only with SwiftChart 0.3.0 or later.";
+        let problem = "Update needed. Install SwiftChart 0.3.0 or later.";
         assert_eq!(report.problem.as_deref(), Some(problem));
         assert!(client.take_update_required());
         assert!(!client.take_update_required(), "once");

@@ -2943,7 +2943,7 @@ mod tests {
             } else {
                 (
                     403,
-                    json!({ "problem": "Not one of your patients. Break the glass to open their chart.", "code": "not-on-panel" })
+                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
                         .to_string(),
                 )
             }

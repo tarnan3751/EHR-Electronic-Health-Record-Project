@@ -30,7 +30,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Book(Guid patient) => $"/api/desktop/patients/{patient}/appointments";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     // The day as the schedule page shows it: its heading, its neighbours, each row's clinic-clock time, patient, reason and
     // status; every patient named one recorded read with the schedule's part, the same rows the page records.

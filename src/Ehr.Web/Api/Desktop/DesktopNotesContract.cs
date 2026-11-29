@@ -71,7 +71,7 @@ public sealed record NoteSummaryEntry(
 // SigningProblems: what stands in the way of signing it now, in the Confirm page's words (none: it can be signed).
 // DiscardProblems: what stands in the way of discarding it, in the Discard page's words. OpenDictation: a dictation
 // waiting on it is discarded with it. DiscardAtTheClinic: a recorded visit's review is open on it with its transcript
-// kept, and this request isn't at the clinic: it is discarded only there ("Finish this review at the clinic."), and the
+// kept, and this request isn't at the clinic: it is discarded only there ("Discard this draft at the clinic."), and the
 // page offers no button. CanWrite: the clinic's server can be reached.
 public sealed record DraftAnswer(
     Guid Id, long Version, IReadOnlyList<NoteSectionText> Sections, IReadOnlyList<string> SigningProblems, IReadOnlyList<string> DiscardProblems,

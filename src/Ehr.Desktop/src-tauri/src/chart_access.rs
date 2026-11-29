@@ -658,7 +658,7 @@ mod tests {
             } else if request.0.ends_with("/proxies") {
                 (
                     403,
-                    json!({ "problem": "Not one of your patients. Break the glass to open their chart.", "code": "not-on-panel" })
+                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
                         .to_string(),
                 )
             } else {
@@ -701,7 +701,7 @@ mod tests {
         assert_eq!(
             proxies(&sync, patient()).await.unwrap_err(),
             Failed::Refused {
-                words: "Not one of your patients. Break the glass to open their chart.".to_owned(),
+                words: "Not one of your patients.".to_owned(),
                 fields: BTreeMap::new(),
             }
         );

@@ -28,7 +28,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Draft(Guid patient, Guid draft) => $"{Notes(patient)}/drafts/{draft}";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     sealed record Clinic(StaffAccount Clinician, Session Session, string Token, Guid Web, Guid Desktop);
 
@@ -297,7 +297,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         webEvents = await WritesSinceAsync(clinic.Clinician.Id, clinic.Web, since);
         // Saved since the version shown: nothing is discarded, in the Discard page's words.
         await AssertRefusedAsync(await PostAsync(Draft(clinic.Desktop, deskDiscard) + "/discard", clinic.Token, new { version = 1 }), HttpStatusCode.Conflict,
-            "This draft changed elsewhere. It's shown here as it is now. Check it before discarding it.");
+            "This draft changed while the page was open. Check it before discarding.");
         since = DateTimeOffset.UtcNow;
         var discarded = await AnswerAsync<NoteChanged>(await PostAsync(Draft(clinic.Desktop, deskDiscard) + "/discard", clinic.Token, new { version = 2 }));
         Assert.Equal("Draft discarded.", discarded.Done);

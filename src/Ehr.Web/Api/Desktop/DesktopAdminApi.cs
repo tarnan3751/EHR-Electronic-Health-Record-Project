@@ -165,7 +165,7 @@ public static class DesktopAdminApi
     // The desktop sign-ins page's words (Admin/DesktopSignIns.cshtml), which DesktopAdminApiTests holds to the page.
     const string WhatIsLost = "Each computer deletes its SwiftChart data the next time it connects. Unsent drafts and recordings are lost.";
 
-    const string RevokeNow = "Revoke now. A computer signed out first is out of reach.";
+    const string RevokeNow = "Revoke now: a computer that signs out first keeps its data.";
 
     const string RevokingNeedsTheClinic = "Revoking needs the clinic's server.";
 
