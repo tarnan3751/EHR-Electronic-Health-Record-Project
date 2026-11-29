@@ -5,19 +5,20 @@
 // which asks the server each time: nothing of a note is kept on this computer, so with no server a screen says it needs
 // one. The words are the web pages'.
 //
-// A note is typed in the desktop's own draft editor, in Offline charts ("New note" goes there), whose drafts reach the
-// server through the draft sync; these screens act on the drafts the server has.
+// A note is typed in the editor (editor.js), online, as on the web's Edit page; the offline draft box in Offline charts
+// is another thing, and a draft it last saved opens in the editor with its text in Subjective, as on the web.
 //
 // The screens are drawn one at a time in the chart action's place (patients/actions.js), each with a way back to the
-// one it was opened from: the list back to the chart, a note or a draft back to the list, a form back to its note.
+// one it was opened from: the list back to the chart, a note or the editor back to the list, a form back to its note, the
+// sign screen back to the editor.
 // Imports only what is after it in main.js's list.
 
 import { ask, announced, busy, failureNotice, link, loading } from '../admin/common.js';
-import { openChart } from '../charts/chart.js';
 import { button, el, notice } from '../dom.js';
 import { registerChartAction } from '../patients/actions.js';
 import { clinicTime } from '../patients/parts.js';
 import { call } from '../tauri.js';
+import { editorScreen } from './editor.js';
 import { addendumForm, sensitivityForm, summaryForm, withdrawForm } from './forms.js';
 
 registerChartAction({ id: 'notes', label: 'Notes', panel: 'notes', open: (patient, screen) => navigator(patient, screen).open(listScreen()) });
@@ -44,6 +45,13 @@ function navigator(patient, screen) {
     replace(draw, extra) {
       stack[stack.length - 1] = draw;
       return show(draw, extra);
+    },
+    // The list again, with `draw` over it when given: once a draft is signed or discarded, the screens that showed it
+    // as a draft are gone from the way back.
+    fromList(draw, extra) {
+      stack.length = 1;
+      if (draw) stack.push(draw);
+      return show(stack.at(-1), extra);
     },
     // Back to the screen this one was opened from, drawn again with `extra`; from the first, back to the chart.
     back(extra) {
@@ -110,12 +118,16 @@ export function listScreen({ sensitive = false } = {}) {
       holder.append(el('p', { className: 'sc-notice sc-notice--info' }, el('span', { className: 'sc-notice__state', textContent: 'Sensitive items hidden.' }),
         ` ${n} signed ${n === 1 ? 'note is' : 'notes are'} not shown. `, link('Show sensitive items', () => again(true))));
     }
-    holder.append(list.onPanel
-      ? el('div', { className: 'sc-actions' }, button('New note', () => newNote(nav.patient), 'sc-btn sc-btn--compact'))
-      : muted('To write a note, add this patient to My patients.'));
+    if (list.onPanel) {
+      const place = el('div');
+      const start = button('New note', () => newNote(nav, place, start), 'sc-btn sc-btn--compact');
+      holder.append(place, el('div', { className: 'sc-actions' }, start));
+    } else {
+      holder.append(muted('To write a note, add this patient to My patients.'));
+    }
     if (list.drafts.length) {
       holder.append(el('h3', { textContent: 'Your drafts' }), el('ul', { className: 'sc-list' },
-        ...list.drafts.map((draft) => el('li', {}, link('Open draft', () => nav.open(draftScreen(draft.id))), ' · unsigned'))));
+        ...list.drafts.map((draft) => el('li', {}, link('Open draft', () => nav.open(editor(nav, draft.id))), ' · unsigned'))));
     }
     if (list.notes.length) {
       holder.append(el('h3', { textContent: 'Signed notes' }), el('ul', { className: 'sc-list' }, ...list.notes.map((note) => el('li', {},
@@ -129,11 +141,20 @@ export function listScreen({ sensitive = false } = {}) {
   return draw;
 }
 
-// "New note": the draft editor in Offline charts, on this patient's chart, kept there for the clinician on the panel.
-function newNote(patient) {
-  document.querySelector('a[data-view="charts-view"]')?.click();
-  void openChart(patient.id);
+// "New note": a draft of the clinician's own, on the server, opened in the editor (editor.js).
+async function newNote(nav, place, control) {
+  control.disabled = true;
+  try {
+    const started = await ask('notes_start', { patient: nav.patient.id });
+    if (started.value) return nav.open(editor(nav, started.value.id));
+    place.replaceChildren(failureNotice(started.failed, 'Not started.') ?? '');
+  } finally {
+    control.disabled = false;
+  }
 }
+
+// The editor for a draft, its "Sign note…" and "Discard draft…" opening the draft's sign screen over it.
+const editor = (nav, draftId) => editorScreen(nav, draftId, { openSign: () => nav.open(draftScreen(draftId)), openDiscard: () => nav.open(draftScreen(draftId)), sectionsOf });
 
 // A signed note, read-only, with its addenda and its visit summaries (the View page).
 export function noteScreen(noteId, { sensitive = false } = {}) {
@@ -266,7 +287,7 @@ export function draftScreen(draftId) {
   const draw = async (holder, extra) => {
     const nav = current;
     const [answer, view] = await Promise.all([ask('notes_draft', { patient: nav.patient.id, draftId }), call('view')]);
-    holder.append(nav.backLink('Back to notes'), heading('Confirm signature'), ...extraNotices(extra));
+    holder.append(nav.backLink('Back to draft'), heading('Confirm signature'), ...extraNotices(extra));
     if (answer.failed) return unread(holder, answer.failed, nav);
     const draft = answer.value;
     nav.zone = draft.clinicTimeZone;
@@ -291,7 +312,7 @@ export function draftScreen(draftId) {
       const place = el('div');
       const discarding = button('Discard draft', () => busy(discarding, async () => {
         const done = await ask('notes_discard', { patient: nav.patient.id, draftId, version: draft.version });
-        if (done.value) return nav.back({ done: done.value.done });
+        if (done.value) return nav.fromList(null, { done: done.value.done });
         if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not discarded.') });
         place.replaceChildren(failureNotice(done.failed, "Can't be discarded.") ?? '');
       }), 'sc-btn sc-btn--danger');
@@ -322,7 +343,7 @@ function signForm(nav, draft, signer) {
       if (done.value || done.failed.kind === 'unknown') {
         for (const control of form.elements) control.disabled = true;
       }
-      if (done.value) return nav.replace(noteScreen(done.value.noteId, { sensitive: sensitive.checked }), { done: 'Signed.' });
+      if (done.value) return nav.fromList(noteScreen(done.value.noteId, { sensitive: sensitive.checked }), { done: 'Signed.' });
       if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not signed.') });
       place.replaceChildren(failureNotice(done.failed, 'Not signed.') ?? '');
       if (done.failed.fields?.confirmed) confirmed.focus();

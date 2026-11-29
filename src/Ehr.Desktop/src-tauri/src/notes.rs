@@ -194,6 +194,85 @@ pub struct NoteChanged {
     pub show_sensitive: bool,
 }
 
+/// A draft as the note editor opens it (the Edit page).
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorAnswer {
+    pub id: Uuid,
+    pub version: i64,
+    pub subjective: String,
+    pub objective: String,
+    pub assessment: String,
+    pub plan: String,
+    pub origin: String,
+    pub note_template_code: Option<String>,
+    pub visit_types: Vec<VisitType>,
+    pub definitions: std::collections::BTreeMap<String, String>,
+    pub saved: Vec<Section>,
+    pub dictation_waiting: bool,
+    pub waiting_proposals: u32,
+    pub can_write: bool,
+    pub copy: CopyOf,
+    pub clinic_time_zone: String,
+}
+
+/// A visit type with its prompts for the four sections, as the page shows them.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VisitType {
+    pub code: String,
+    pub title: String,
+    pub subjective: String,
+    pub objective: String,
+    pub assessment: String,
+    pub plan: String,
+}
+
+/// "New note": the new draft.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftStarted {
+    pub id: Uuid,
+    pub version: i64,
+}
+
+/// Saved, at `version`; for "Sign note…", what holds the signature.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSaved {
+    pub version: i64,
+    pub problems: Vec<String>,
+}
+
+/// The latest day's vital signs for Objective.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VitalsOffer {
+    pub text: Option<String>,
+    pub day: Option<String>,
+    pub today: bool,
+}
+
+/// What the editor saves: the four sections and the visit type.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Written {
+    pub subjective: String,
+    pub objective: String,
+    pub assessment: String,
+    pub plan: String,
+    pub note_template_code: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct SaveDraft<'a> {
+    version: i64,
+    #[serde(flatten)]
+    written: &'a Written,
+    review: bool,
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 struct SignDraft {
@@ -381,6 +460,45 @@ async fn withdraw_summary(
     post(sync, "withdraw the visit summary", &path, &body).await
 }
 
+async fn start(sync: &Sync, patient: Uuid) -> Result<DraftStarted, Failed> {
+    let path = format!("{}/drafts", notes_path(patient));
+    asking::post(
+        sync,
+        Role::Clinician,
+        "start the note",
+        &path,
+        crate::sync::request::NO_BODY,
+    )
+    .await
+}
+
+async fn editor(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<EditorAnswer, Failed> {
+    let path = format!("{}/drafts/{draft}/edit", notes_path(patient));
+    get(sync, "open the draft", &path).await
+}
+
+async fn save(
+    sync: &Sync,
+    patient: Uuid,
+    draft: Uuid,
+    version: i64,
+    written: &Written,
+    review: bool,
+) -> Result<DraftSaved, Failed> {
+    let path = format!("{}/drafts/{draft}/save", notes_path(patient));
+    let body = SaveDraft {
+        version,
+        written,
+        review,
+    };
+    post(sync, "save the draft", &path, &body).await
+}
+
+async fn vitals(sync: &Sync, patient: Uuid, draft: Uuid) -> Result<VitalsOffer, Failed> {
+    let path = format!("{}/drafts/{draft}/vitals", notes_path(patient));
+    get(sync, "load the vital signs", &path).await
+}
+
 // The commands, one per request, each through `asked!` (asking.rs): the lock checked before and after, the answer only
 // for the session that asked.
 
@@ -507,6 +625,50 @@ pub async fn notes_withdraw_summary(
     asked!(app, handle, |sync| withdraw_summary(
         sync, patient, note_id, summary_id, &reason
     ))
+}
+
+#[tauri::command]
+pub async fn notes_start(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+) -> Result<DraftStarted, Failed> {
+    asked!(app, handle, |sync| start(sync, patient))
+}
+
+#[tauri::command]
+pub async fn notes_editor(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+) -> Result<EditorAnswer, Failed> {
+    asked!(app, handle, |sync| editor(sync, patient, draft_id))
+}
+
+#[tauri::command]
+pub async fn notes_save(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    version: i64,
+    written: Written,
+    review: bool,
+) -> Result<DraftSaved, Failed> {
+    asked!(app, handle, |sync| save(
+        sync, patient, draft_id, version, &written, review
+    ))
+}
+
+#[tauri::command]
+pub async fn notes_vitals(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+) -> Result<VitalsOffer, Failed> {
+    asked!(app, handle, |sync| vitals(sync, patient, draft_id))
 }
 
 #[cfg(test)]
@@ -753,6 +915,106 @@ mod tests {
                 (!request.2.is_empty()).then(|| serde_json::from_str(&request.2).unwrap());
             assert_eq!(sent, body, "{path}");
         }
+    }
+
+    /// The editor's requests: New note, opening a draft, saving it (and "Sign note…") with the version and the four
+    /// sections, and the vital signs, each as the API expects, the answers read.
+    #[tokio::test]
+    async fn the_editors_requests_are_the_ones_the_api_expects() {
+        let server = FakeServer::start(|request| {
+            let path = request.0.split_once(' ').unwrap().1;
+            let answer = if path.ends_with("/edit") {
+                json!({ "id": DRAFT, "version": 3, "subjective": "Typed offline.", "objective": "", "assessment": "",
+                    "plan": "", "origin": "body", "noteTemplateCode": null,
+                    "visitTypes": [{ "code": "acute", "title": "Acute visit", "subjective": "Acute visit: S.",
+                        "objective": "Acute visit: O.", "assessment": "Acute visit: A.", "plan": "Acute visit: P." }],
+                    "definitions": { "Subjective": "What the patient reports." },
+                    "saved": [{ "title": "Draft text", "text": "Typed offline." }], "dictationWaiting": false,
+                    "waitingProposals": 0, "canWrite": true, "copy": copy(), "clinicTimeZone": "UTC" })
+            } else if path.ends_with("/save") {
+                json!({ "version": 4, "problems": ["Objective is required."] })
+            } else if path.ends_with("/vitals") {
+                json!({ "text": "BP 124/78 mmHg", "day": "Nov 29, 2026", "today": true })
+            } else {
+                json!({ "id": DRAFT, "version": 1 })
+            };
+            (200, answer.to_string())
+        });
+        let sync = clinician(&[&server.url]);
+        let (patient, draft_id) = (uuid(PATIENT), uuid(DRAFT));
+
+        assert_eq!(start(&sync, patient).await.unwrap().version, 1);
+        let opened = editor(&sync, patient, draft_id).await.unwrap();
+        assert_eq!((opened.origin.as_str(), opened.version), ("body", 3));
+        assert_eq!(opened.visit_types[0].subjective, "Acute visit: S.");
+        let written = Written {
+            subjective: "S.".to_owned(),
+            objective: "".to_owned(),
+            assessment: "A.".to_owned(),
+            plan: "P.".to_owned(),
+            note_template_code: Some("acute".to_owned()),
+        };
+        let saved = save(&sync, patient, draft_id, 3, &written, true)
+            .await
+            .unwrap();
+        assert_eq!(saved.problems, ["Objective is required."]);
+        assert!(vitals(&sync, patient, draft_id).await.unwrap().today);
+
+        let notes = format!("/api/desktop/patients/{PATIENT}/notes");
+        let expected = [
+            (format!("POST {notes}/drafts"), None),
+            (format!("GET {notes}/drafts/{DRAFT}/edit"), None),
+            (
+                format!("POST {notes}/drafts/{DRAFT}/save"),
+                Some(
+                    json!({ "version": 3, "subjective": "S.", "objective": "", "assessment": "A.",
+                    "plan": "P.", "noteTemplateCode": "acute", "review": true }),
+                ),
+            ),
+            (format!("GET {notes}/drafts/{DRAFT}/vitals"), None),
+        ];
+        let requests = server.requests();
+        assert_eq!(requests.len(), expected.len());
+        for (request, (path, body)) in requests.iter().zip(expected) {
+            assert_eq!(request.0, path);
+            let sent: Option<Value> =
+                (!request.2.is_empty()).then(|| serde_json::from_str(&request.2).unwrap());
+            assert_eq!(sent, body, "{path}");
+        }
+
+        // A save the server refused for its version, in the page's words; one never confirmed is unknown, sent once.
+        let conflict = FakeServer::start(|_| {
+            (
+                409,
+                json!({ "problem": "This draft changed elsewhere. Open the saved draft in another tab and compare before saving again." })
+                    .to_string(),
+            )
+        });
+        assert_eq!(
+            save(&clinician(&[&conflict.url]), patient, draft_id, 2, &written, false)
+                .await
+                .unwrap_err(),
+            Failed::Refused {
+                words: "This draft changed elsewhere. Open the saved draft in another tab and compare before saving again."
+                    .to_owned(),
+                fields: BTreeMap::new(),
+            }
+        );
+        let lost = FakeServer::start(|_| (HANG_UP, String::new()));
+        assert!(matches!(
+            save(
+                &clinician(&[&lost.url]),
+                patient,
+                draft_id,
+                2,
+                &written,
+                false
+            )
+            .await
+            .unwrap_err(),
+            Failed::Unknown { .. }
+        ));
+        assert_eq!(lost.requests().len(), 1, "sent once");
     }
 
     /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in

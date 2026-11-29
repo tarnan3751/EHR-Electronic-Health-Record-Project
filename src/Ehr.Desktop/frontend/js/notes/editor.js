@@ -1,0 +1,262 @@
+// The note editor, online: a draft as the web's Edit page opens it, its four sections saved on the server as the
+// clinician types (src/Ehr.Design/wwwroot/js/note-editor.js does the same on the web), with the visit type's prompts,
+// the vital signs for Objective, quick text in each section, and "Sign note…", which saves, checks the draft for
+// signing and opens the sign screen (notes.js). Nothing of it is kept on this computer: the text is in the page and on
+// the server. The offline draft box in Offline charts is another thing, unchanged; a draft it last saved opens here with
+// all its text in Subjective, as on the web. Imports only what is after it in main.js's list.
+
+import { ask, announced, failureNotice } from '../admin/common.js';
+import { el, notice } from '../dom.js';
+import { expandTyped } from '../quick-text.js';
+
+const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5], ['Assessment', 'assessment', 5], ['Plan', 'plan', 5]];
+
+// The editor for `draftId`, in the notes screens' navigator. `openSign()` opens the sign screen once "Sign note…" finds
+// nothing in the way; `openDiscard()` the screen that discards it; `sectionsOf` draws a draft as saved (notes.js).
+export function editorScreen(nav, draftId, { openSign, openDiscard, sectionsOf }) {
+  return async (holder, extra) => {
+    const answer = await ask('notes_editor', { patient: nav.patient.id, draftId });
+    const heading = el('h2', { tabIndex: -1 }, 'Clinical note ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Draft · unsigned' }));
+    holder.append(nav.backLink('Back to notes'), heading);
+    if (extra.warning) holder.append(extra.warning);
+    if (answer.failed) {
+      const shown = failureNotice(answer.failed, 'Not shown.', () => nav.redraw());
+      if (shown) holder.append(shown);
+      return;
+    }
+    const draft = answer.value;
+    nav.zone = draft.clinicTimeZone;
+    // With the clinic's server out of reach, the draft as last saved, and no editor: nothing could be saved.
+    if (!draft.canWrite) {
+      holder.append(notice('Read-only.', 'Saving needs the clinic\'s server.', 'warning'), sectionsOf(draft.saved));
+      return;
+    }
+    if (draft.dictationWaiting) holder.append(notice('Dictation not reviewed.', 'Review it in the web app before signing.', 'warning'));
+    if (draft.waitingProposals > 0) {
+      const one = draft.waitingProposals === 1;
+      holder.append(notice('Awaiting review.', `${one ? 'An order or allergy' : `${draft.waitingProposals} orders or allergies`} proposed from dictation.`, 'warning'));
+    }
+    if (draft.origin === 'history') {
+      holder.append(notice('Check before signing.', 'The History is in Subjective. Move today\'s vital signs, examination findings and reviewed results to Objective.', 'warning'));
+    } else if (draft.origin === 'body') {
+      holder.append(notice('Check before signing.', 'All the text from the desktop app is in Subjective. Sort it into the four sections.', 'warning'));
+    }
+    holder.append(editorForm(nav, draft, { openSign, openDiscard }));
+  };
+}
+
+function editorForm(nav, draft, { openSign, openDiscard }) {
+  const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
+  const errors = el('div', { className: 'sc-notice sc-notice--danger', hidden: true, tabIndex: -1 });
+  errors.setAttribute('role', 'alert');
+  const status = el('p', { className: 'sc-status' });
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+
+  // The visit type: guidance shown under each section, saved with the draft, never put in the note.
+  const visitType = el('select', { className: 'sc-field__input', id: `note-visit-type-${draft.id}`, name: 'noteTemplateCode' },
+    el('option', { value: '', textContent: 'No visit type' }),
+    ...draft.visitTypes.map((type) => el('option', { value: type.code, textContent: type.title, selected: type.code === draft.noteTemplateCode })));
+  form.append(errors, el('div', { className: 'sc-field' },
+    el('label', { className: 'sc-field__label', htmlFor: visitType.id, textContent: 'Visit type' }), visitType));
+
+  const areas = {};
+  const prompts = {};
+  for (const [title, key, rows] of SECTIONS) {
+    const id = `note-${key}-${draft.id}`;
+    const definition = el('p', { className: 'sc-field__hint', id: `${id}-definition`, textContent: draft.definitions[title] ?? '' });
+    const prompt = el('p', { className: 'sc-field__hint', id: `${id}-prompt`, hidden: true });
+    const area = el('textarea', { className: 'sc-field__input', id, name: key, rows, value: draft[key] });
+    area.setAttribute('aria-describedby', `${definition.id} ${prompt.id}`);
+    area.addEventListener('input', expandTyped);
+    areas[key] = area;
+    prompts[key] = prompt;
+    const field = el('div', { className: 'sc-field sc-field--wide' }, el('label', { className: 'sc-field__label', htmlFor: id, textContent: title }), definition, prompt, area);
+    if (key === 'objective') field.append(...vitalsHelper(nav, draft, area));
+    form.append(field);
+  }
+  const showPrompts = () => {
+    const chosen = draft.visitTypes.find((type) => type.code === visitType.value);
+    for (const [, key] of SECTIONS) {
+      prompts[key].textContent = chosen ? chosen[key] : '';
+      prompts[key].hidden = !chosen;
+    }
+  };
+  showPrompts();
+
+  const saveButton = el('button', { type: 'button', className: 'sc-btn', textContent: 'Save draft' });
+  const signButton = el('button', { type: 'button', className: 'sc-btn sc-btn--primary', textContent: 'Sign note…' });
+  const discardButton = el('button', { type: 'button', className: 'sc-btn sc-btn--quiet', textContent: 'Discard draft…' });
+  form.append(el('div', { className: 'sc-actions' }, saveButton, signButton, discardButton, status));
+
+  // As the web editor: each change saved 750 ms after typing stops, one save at a time, each with the version the one
+  // before had acknowledged; a refusal for the version (or a draft gone) stops saving until the clinician acts; a save
+  // never confirmed is said, and not sent again unprompted.
+  let version = draft.version;
+  let revision = 0;
+  let savedRevision = 0;
+  let timer = null;
+  let pending = null;
+  let reviewing = false;
+  let conflict = false;
+  const setStatus = (text) => { status.textContent = text; };
+  const showErrors = (messages) => {
+    errors.replaceChildren(...messages.map((message) => el('p', { textContent: message })));
+    errors.hidden = messages.length === 0;
+  };
+  const written = () => ({
+    subjective: areas.subjective.value, objective: areas.objective.value, assessment: areas.assessment.value, plan: areas.plan.value,
+    noteTemplateCode: visitType.value || null,
+  });
+  const schedule = () => {
+    clearTimeout(timer);
+    if (!conflict && !reviewing && revision !== savedRevision) timer = setTimeout(() => { void save(false); }, 750);
+  };
+
+  async function save(review) {
+    clearTimeout(timer);
+    if (pending) {
+      await pending;
+      if (!review) { schedule(); return null; }
+    }
+    if (!review && revision === savedRevision) return null;
+    const sentRevision = revision;
+    setStatus('Saving…');
+    const operation = (async () => {
+      const done = await ask('notes_save', { patient: nav.patient.id, draftId: draft.id, version, written: written(), review });
+      if (done.value) {
+        version = done.value.version;
+        savedRevision = sentRevision;
+        showErrors(done.value.problems);
+        setStatus(revision === savedRevision ? 'Saved' : 'Unsaved changes');
+        return done.value;
+      }
+      const failed = done.failed;
+      if (failed.kind === 'stopped') return null;
+      if (failed.kind === 'refused') {
+        conflict = /changed elsewhere|isn't available|is signed/.test(failed.words);
+        showErrors(Object.values(failed.fields ?? {}).flat().length ? Object.values(failed.fields).flat() : [failed.words]);
+        setStatus('Not saved');
+      } else if (failed.kind === 'unknown') {
+        setStatus('Not saved');
+        showErrors(['The clinic\'s server didn\'t confirm this save. Select Save draft to try again.']);
+      } else {
+        setStatus('Not saved');
+        errors.hidden = true;
+        const shown = failureNotice(failed, 'Not saved.');
+        if (shown) errors.replaceChildren(shown);
+        errors.hidden = !shown;
+      }
+      return null;
+    })();
+    pending = operation;
+    const result = await operation;
+    pending = null;
+    if (savedRevision === sentRevision && revision !== savedRevision) schedule();
+    return result;
+  }
+
+  const changed = () => {
+    revision++;
+    setStatus('Unsaved changes');
+    schedule();
+  };
+  for (const area of Object.values(areas)) area.addEventListener('input', changed);
+  visitType.addEventListener('change', () => {
+    showPrompts();
+    changed();
+  });
+
+  const buttons = (disabled) => {
+    for (const each of [saveButton, signButton, discardButton]) each.disabled = disabled;
+  };
+  // "Save draft", and Ctrl+S or Cmd+S as on the web: what was typed since the last save, now.
+  const saveNow = async () => {
+    if (reviewing) return;
+    reviewing = true;
+    buttons(true);
+    try {
+      await save(false);
+    } finally {
+      reviewing = false;
+      buttons(false);
+      schedule();
+    }
+  };
+  saveButton.addEventListener('click', saveNow);
+  form.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      void saveNow();
+    }
+  });
+  // "Sign note…": saved, then checked for signing; with nothing in the way, the sign screen, at the saved version.
+  signButton.addEventListener('click', async () => {
+    if (reviewing) return;
+    reviewing = true;
+    buttons(true);
+    try {
+      const saved = await save(true);
+      if (saved && saved.problems.length === 0 && revision === savedRevision) {
+        openSign();
+        return;
+      }
+      if (!errors.hidden) errors.focus();
+    } finally {
+      reviewing = false;
+      buttons(false);
+      schedule();
+    }
+  });
+  discardButton.addEventListener('click', async () => {
+    // What was typed is saved first, so the discard screen shows the draft as it is.
+    if (revision !== savedRevision) await save(false);
+    openDiscard();
+  });
+  return form;
+}
+
+// "Add vital signs to Objective…": the latest day's vital signs, fetched only when asked, shown as text, and added to
+// the end of Objective only by "Add to Objective", which then saves as typing does.
+function vitalsHelper(nav, draft, objective) {
+  const ask_ = el('button', { type: 'button', className: 'sc-btn', textContent: 'Add vital signs to Objective…' });
+  const day = el('p', { className: 'sc-notice sc-notice--warning', hidden: true });
+  const text = el('p', { className: 'sc-note__text' });
+  const add = el('button', { type: 'button', className: 'sc-btn', textContent: 'Add to Objective' });
+  const titleId = `note-vitals-title-${draft.id}`;
+  const offer = el('section', { className: 'sc-panel', hidden: true },
+    el('h3', { className: 'sc-panel__title', id: titleId, textContent: 'Vital signs to add to Objective' }), day, text, el('div', { className: 'sc-actions' }, add));
+  offer.setAttribute('aria-labelledby', titleId);
+  const status = announced(el('p', { className: 'sc-status' }), 'info');
+  status.setAttribute('aria-live', 'polite');
+  ask_.addEventListener('click', async () => {
+    status.textContent = 'Loading vital signs…';
+    ask_.disabled = true;
+    try {
+      const answer = await ask('notes_vitals', { patient: nav.patient.id, draftId: draft.id });
+      if (answer.failed) {
+        status.textContent = answer.failed.kind === 'stopped' ? '' : 'The vital signs couldn\'t be loaded. Try again.';
+        return;
+      }
+      const result = answer.value;
+      text.textContent = result.text || '';
+      add.hidden = !result.text;
+      day.textContent = !result.text ? 'No vital signs to add.' : result.today ? '' : `Not today. These were taken on ${result.day}.`;
+      day.hidden = day.textContent === '';
+      offer.hidden = false;
+      status.textContent = '';
+      (result.text ? add : ask_).focus();
+    } finally {
+      ask_.disabled = false;
+    }
+  });
+  add.addEventListener('click', () => {
+    objective.value = objective.value === '' ? text.textContent : `${objective.value}\n\n${text.textContent}`;
+    objective.dispatchEvent(new Event('input'));
+    offer.hidden = true;
+    objective.focus();
+    objective.setSelectionRange(objective.value.length, objective.value.length);
+    status.textContent = 'Vital signs added to Objective.';
+  });
+  return [el('div', { className: 'sc-actions' }, ask_), offer, status];
+}

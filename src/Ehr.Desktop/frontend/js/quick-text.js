@@ -1,5 +1,5 @@
 // The Quick text view: the clinic's phrases, the form that adds one, editing one, and the changes the server refused.
-// Also what turns a shortcut typed in a draft into its phrase (expansion, used by charts/drafts.js).
+// Also what turns a shortcut typed in a draft into its phrase (expandTyped, used by charts/drafts.js and notes/editor.js).
 
 import { actions, button, byId, el, field, notice, version } from './dom.js';
 import { refresh } from './state.js';
@@ -100,6 +100,33 @@ export function expansion(text, caret, phrases) {
   const word = text.slice(start, end).toLowerCase();
   const phrase = phrases.find(({ shortcut }) => shortcut === word);
   return phrase ? { start, end, body: phrase.body.replace(/\r\n?/g, '\n') } : null;
+}
+
+// Only what was typed is expanded: never pasted text, a deletion or an undo. The phrase goes in as typing does where
+// the web view lets it, so undo still works in the box afterwards: put in directly, the phrase left undo doing nothing
+// there, for it or for anything typed before it. How far one undo goes is the web view's own choice: WebKitGTK's takes
+// the phrase together with the words typed before it; Chromium's, in the web app, brings the shortcut back. Putting the
+// phrase in calls this listener again, which waits. The web app's note editor does the same
+// (src/Ehr.Design/wwwroot/js/note-editor.js). An `input` listener for a text box: the offline draft box
+// (charts/drafts.js) and each section of the notes editor (notes/editor.js).
+let expanding = false;
+
+export function expandTyped(event) {
+  if (expanding || event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
+  const box = event.target;
+  // execCommand types into whatever has the focus, so only into the box it was typed in.
+  if (document.activeElement !== box || box.selectionStart !== box.selectionEnd) return;
+  const found = expansion(box.value, box.selectionStart, currentPhrases());
+  if (!found) return;
+  expanding = true;
+  try {
+    box.setSelectionRange(found.start, found.end);
+    if (!document.execCommand('insertText', false, found.body)) box.setRangeText(found.body, found.start, found.end);
+  } finally {
+    expanding = false;
+  }
+  const after = found.start + found.body.length + 1;
+  box.setSelectionRange(after, after);
 }
 
 function phraseItem(phrase, signedIn) {

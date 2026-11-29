@@ -1262,6 +1262,10 @@ fn main() {
             notes::notes_change_sensitivity,
             notes::notes_release_summary,
             notes::notes_withdraw_summary,
+            notes::notes_start,
+            notes::notes_editor,
+            notes::notes_save,
+            notes::notes_vitals,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");
