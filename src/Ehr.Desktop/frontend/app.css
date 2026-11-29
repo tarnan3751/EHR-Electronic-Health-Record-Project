@@ -89,6 +89,18 @@
     display: none;
   }
 
+  /* Under 60rem the mark stands for the lockup for every account (docs/brand: the mark alone where space is tight), so
+     the links and the inbox count fit on one row from 900px. */
+  @media (max-width: 60rem) {
+    #app-bar .desktop-logo--lockup {
+      display: none;
+    }
+
+    #app-bar .desktop-logo--mark {
+      display: block;
+    }
+  }
+
   /* An account with both roles has seven links: in a window under 66rem the mark stands for the lockup (docs/brand:
      the mark alone where space is tight), and the account's name is cut shorter, growing with the window, so the
      links and the inbox count fit beside it and the status from 900px. */
