@@ -1,17 +1,21 @@
 // The chart's actions: what the other screens about one patient open from a chart in the Patients view (vital signs,
 // orders, notes and the rest, each in a folder of its own beside this one's). A module registers an action once, when
-// it loads (main.js imports it); the chart draws a button for each, and pressing one opens that module's screen in
-// place of the chart, under the patient's banner, which stays, so who the screen is about is always in sight. Imports
-// only dom.js: the chart gives itself as the host (chart.js), so neither imports the other's screens.
+// it loads (main.js imports it); the chart draws a link for each (what opens a screen is a link, docs/brand), and
+// following one opens that module's screen in place of the chart, under the patient's banner, which stays, so who the
+// screen is about is always in sight. The screen draws its own page head (backLink): the chart's is hidden meanwhile,
+// so there is one way back on the page. Imports only dom.js: the chart gives itself as the host (chart.js), so neither
+// imports the other's screens.
 //
 //   registerChartAction({ id, label, open, panel })
 //     id      a name of its own, for openChartAction
-//     label   the button's words, the web chart's for the same thing
-//     open    (patient, screen, params) => …, called when the button is pressed: `patient` is { id, name, mrn, onPanel },
+//     label   the link's words, the web chart's for the same thing
+//     open    (patient, screen, params) => …, called when the link is followed: `patient` is { id, name, mrn, onPanel },
 //             onPanel false for a chart open only under emergency access;
 //             `params` is what openChartAction passed, or undefined
-//     panel   optional: the chart panel the button belongs to (allergies, medications, diagnoses, vitals, notes or
-//             visits); without one it goes in the row under the banner
+//     panel   optional: the chart panel the link belongs to (allergies, medications, diagnoses, vitals, notes or
+//             visits), drawn where the web chart has it (in the panel's head, or the vital signs' at its foot); without
+//             one it goes in the chart's page head, with the chart's other screens; a panel the chart doesn't draw
+//             (such as "requests") means no link at all: the screen opens only from another, with openChartAction
 //
 //   screen, the place the action draws in:
 //     element          an empty <div>, shown in place of the chart. Draw there, with a heading (an <h2 tabindex="-1">)
@@ -26,7 +30,7 @@
 //     beforeClose(ask) `ask()` is awaited before the screen closes by the chart's Back, another view or another
 //                      action (mayCloseChartAction); a false keeps the screen. A sign-out doesn't ask
 
-import { backLink, button, byId, pageHead } from '../dom.js';
+import { backLink, byId, link, pageHead } from '../dom.js';
 
 const actions = [];
 
@@ -44,10 +48,11 @@ export function setChartHost(given) {
   host = given;
 }
 
-// The buttons of a panel's actions, or, with no panel named, of the row under the banner.
-export function actionButtons(panel) {
+// The actions of a panel, or, with no panel named, those of the chart's page head, as { id, link(className) }: the link
+// that opens the action's screen, 'sc-btn sc-btn--compact' in a panel's head, plain elsewhere.
+export function chartActions(panel) {
   return actions.filter((action) => action.panel === panel)
-    .map((action) => button(action.label, () => open(action), 'sc-btn sc-btn--compact'));
+    .map((action) => ({ id: action.id, link: (className = '') => link(action.label, () => open(action), className) }));
 }
 
 // Opens the action named over the chart open now, with `params` for it: how one screen leads to another's, such as an
@@ -77,7 +82,10 @@ async function open(action, params) {
   beforeClose = null;
   const element = byId('patient-feature');
   element.replaceChildren();
+  // The chart's answer to what was done on it last is over once another screen opens.
+  byId('patient-answer').replaceChildren();
   byId('patient-main').hidden = true;
+  byId('patient-head').hidden = true;
   element.hidden = false;
   const screen = {
     element,
@@ -108,4 +116,5 @@ export function closeChartAction() {
   element.replaceChildren();
   element.hidden = true;
   byId('patient-main').hidden = false;
+  byId('patient-head').hidden = false;
 }
