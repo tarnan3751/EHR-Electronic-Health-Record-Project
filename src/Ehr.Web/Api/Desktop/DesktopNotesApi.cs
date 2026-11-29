@@ -10,6 +10,7 @@ using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
 using Ehr.Domain.Time;
 using Ehr.Web.Accounts;
+using Ehr.Web.Api.Dictation;
 using Ehr.Web.Areas.Clinical.Pages.Patients.Notes;
 using Ehr.Web.Forwarding;
 using Microsoft.EntityFrameworkCore;
@@ -70,6 +71,13 @@ static class DesktopNotesApi
         notes.MapGet("/drafts/{draftId:guid}/edit", EditorAsync);
         notes.MapPost("/drafts/{draftId:guid}/save", SaveDraftAsync);
         notes.MapGet("/drafts/{draftId:guid}/vitals", VitalsAsync);
+        var review = notes.MapGroup("/drafts/{draftId:guid}/reviews/{reviewId:guid}");
+        review.MapGet("", ReviewAsync);
+        review.MapPost("/decide", DecideAsync);
+        review.MapPost("/reject-all", RejectAllAsync);
+        review.MapPost("/complete", CompleteReviewAsync);
+        review.MapPost("/discard", DiscardReviewAsync);
+        review.MapPost("/proposals/{proposalId:guid}/dismiss", DismissProposalAsync);
         notes.MapPost("/drafts/{draftId:guid}/sign", SignAsync);
         notes.MapPost("/drafts/{draftId:guid}/discard", DiscardAsync);
         notes.MapPost("/{noteId:guid}/addenda", AddAddendumAsync);
@@ -247,7 +255,8 @@ static class DesktopNotesApi
                 [.. templates.Select(t => new VisitType(t.Code, t.Title, $"{t.Title}: {t.SubjectivePrompt}", $"{t.Title}: {t.ObjectivePrompt}",
                     $"{t.Title}: {t.AssessmentPrompt}", $"{t.Title}: {t.PlanPrompt}"))],
                 NoteSections.Definitions, Sections(NoteSections.AsSaved(draft)),
-                reviews.Any(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording), waiting.Count, onPrem.IsReachable, copy, clinic.Id));
+                reviews.Any(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording), waiting.Count, onPrem.IsReachable, copy, clinic.Id,
+                reviews.FirstOrDefault(r => r.State is AiReviewStates.Pending or AiReviewStates.Recording)?.Id));
         }, cancellationToken);
 
     // The Edit page's Save and Review posts: saved at the version the editor last had acknowledged, and, for "Sign
@@ -288,6 +297,176 @@ static class DesktopNotesApi
             var offer = ObjectiveVitals.Of(await phi.ObjectiveVitalsAsync(id, clinic, cancellationToken), clinic);
             return _ => Results.Ok(new VitalsOffer(offer.Text, offer.Day, offer.Today));
         }, cancellationToken);
+
+    // The Review page's reads (ReadReviewAsync), as a GET: a recorded visit's transcript read at the clinic only.
+    static Task<IResult> ReviewAsync(
+        Guid id, Guid draftId, Guid reviewId, HttpContext context, EhrDbContext db, ChartAccess access, AuditSource site,
+        OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InSnapshotAsync(db, site, async () =>
+        {
+            if (await access.GateAsync(id, cancellationToken) is not { Open: true })
+            {
+                return copy => DesktopPatientsApi.NotOpen(onPrem, copy);
+            }
+
+            var (answer, refused) = await ReadReviewAsync(context, id, draftId, reviewId, read: true, cancellationToken);
+            return answer is null ? _ => refused! : copy => Results.Ok(answer with { Copy = copy });
+        }, cancellationToken);
+
+    // The Review page's posts, each through NoteReviews as the page calls it, with the page's rule that a recorded visit's
+    // review whose transcript is kept is decided at the clinic only (NoteReviews.WaitsForTheClinic); discarding the
+    // dictation and dismissing a proposed order or allergy aren't decisions on the fields, and so not held to it, as on the
+    // page.
+    static Task<IResult> DecideAsync(
+        Guid id, Guid draftId, Guid reviewId, ReviewDecision request, HttpContext context, EhrDbContext db, ChartAccess access,
+        NoteReviews reviews, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        ReviewChangeAsync(id, draftId, reviewId, context, db, access, onPrem, finishes: false, atTheClinicOnly: true,
+            () => reviews.DecideAsync(reviewId, request.ProposalId, request.Version, request.DecisionKey, request.Decision ?? "", request.EditedValue, cancellationToken),
+            cancellationToken);
+
+    static Task<IResult> RejectAllAsync(
+        Guid id, Guid draftId, Guid reviewId, ReviewFinish request, HttpContext context, EhrDbContext db, ChartAccess access,
+        NoteReviews reviews, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        ReviewChangeAsync(id, draftId, reviewId, context, db, access, onPrem, finishes: true, atTheClinicOnly: true,
+            () => reviews.RejectAllAndFinishAsync(reviewId, request.Version, cancellationToken), cancellationToken);
+
+    static Task<IResult> CompleteReviewAsync(
+        Guid id, Guid draftId, Guid reviewId, ReviewFinish request, HttpContext context, EhrDbContext db, ChartAccess access,
+        NoteReviews reviews, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        ReviewChangeAsync(id, draftId, reviewId, context, db, access, onPrem, finishes: true, atTheClinicOnly: true,
+            () => reviews.CompleteAsync(reviewId, request.Version, request.Append, cancellationToken), cancellationToken);
+
+    static Task<IResult> DiscardReviewAsync(
+        Guid id, Guid draftId, Guid reviewId, HttpContext context, EhrDbContext db, ChartAccess access, NoteReviews reviews,
+        OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        ReviewChangeAsync(id, draftId, reviewId, context, db, access, onPrem, finishes: true, atTheClinicOnly: false,
+            () => reviews.DiscardAsync(reviewId, cancellationToken), cancellationToken);
+
+    static Task<IResult> DismissProposalAsync(
+        Guid id, Guid draftId, Guid reviewId, Guid proposalId, HttpContext context, EhrDbContext db, ChartAccess access,
+        NoteReviews reviews, OnPremStatus onPrem, CancellationToken cancellationToken) =>
+        ReviewChangeAsync(id, draftId, reviewId, context, db, access, onPrem, finishes: false, atTheClinicOnly: false,
+            () => reviews.DismissAsync(reviewId, proposalId, cancellationToken), cancellationToken);
+
+    // As the page's ChangeAsync: the review read first (without a visit's transcript), as this patient's draft's; the
+    // change; then, unless it finished the review, the review as it now stands, read with it.
+    static Task<IResult> ReviewChangeAsync(
+        Guid id, Guid draftId, Guid reviewId, HttpContext context, EhrDbContext db, ChartAccess access, OnPremStatus onPrem,
+        bool finishes, bool atTheClinicOnly, Func<Task<ReviewResult>> change, CancellationToken cancellationToken) =>
+        InTransactionAsync(db, async () =>
+        {
+            if (await access.GateAsync(id, cancellationToken) is not { Open: true })
+            {
+                return DesktopPatientsApi.NotOpen(onPrem);
+            }
+
+            var (before, refused) = await ReadReviewAsync(context, id, draftId, reviewId, read: false, cancellationToken);
+            if (before is null)
+            {
+                return refused!;
+            }
+
+            var result = atTheClinicOnly && before.DecideAtTheClinic ? ReviewResult.Invalid(NoteReviews.FinishAtTheClinic) : await change();
+            if (result.Status != StatusCodes.Status200OK)
+            {
+                return Answer(result.Status, result.Errors, "review");
+            }
+
+            if (finishes)
+            {
+                return Results.Ok(new ReviewChanged(true, null));
+            }
+
+            var (after, _) = await ReadReviewAsync(context, id, draftId, reviewId, read: false, cancellationToken);
+            return Results.Ok(new ReviewChanged(false, after));
+        }, cancellationToken);
+
+    // The Review page's reads (ReviewModel.ReadAsync), in its order, recorded together in one statement as it records
+    // them: the patient's header, the review (with a recorded visit's transcript only at the clinic and for a read that
+    // shows it), the draft, the proposals, the proposed orders and allergies, and whether the draft is signed. A review
+    // that isn't this patient's draft's is the page's 404.
+    static Task<(ReviewAnswer? Answer, IResult? Refused)> ReadReviewAsync(
+        HttpContext context, Guid id, Guid draftId, Guid reviewId, bool read, CancellationToken cancellationToken)
+    {
+        var services = context.RequestServices;
+        var phi = services.GetRequiredService<PhiReader>();
+        var atTheClinic = ClinicNetwork.AtTheClinic(context.Request, services.GetRequiredService<NoteWriteAuthority>());
+        var onPrem = services.GetRequiredService<OnPremStatus>();
+        var keep = services.GetRequiredService<AmbientTranscriptKeep>();
+        var clinic = services.GetRequiredService<ClinicTime>();
+        return phi.TogetherAsync<(ReviewAnswer?, IResult?)>(async () =>
+        {
+            var missing = Refused(StatusCodes.Status404NotFound, ReviewResult.Missing.Errors);
+            if (await phi.HeaderAsync(id, AuditParts.NoteDraft, cancellationToken) is null)
+            {
+                return (null, missing);
+            }
+
+            var (review, transcript) = atTheClinic && read
+                ? await phi.AiReviewWithTranscriptAsync(reviewId, cancellationToken)
+                : (await phi.AiReviewAsync(reviewId, cancellationToken), null);
+            if (review is null || review.PatientId != id || review.DraftId != draftId)
+            {
+                return (null, missing);
+            }
+
+            if (await phi.ReadDraftAsync(draftId, id, cancellationToken, tracking: false) is not { } draft)
+            {
+                return (null, missing);
+            }
+
+            var result = ReviewModel.ResultOf(review);
+            var ambient = review.Mode == AiReviewModes.Ambient;
+            var kept = false;
+            string? conversation = null;
+            if (ambient && result is not null)
+            {
+                kept = transcript is not null || !(atTheClinic && read) && await phi.AmbientTranscriptKeptAsync(reviewId, cancellationToken);
+                result = result with { Transcript = null! };
+                if (transcript is not null)
+                {
+                    conversation = ReviewModel.TextOf(transcript.Transcript);
+                }
+            }
+
+            var proposals = await phi.AiProposalsAsync(reviewId, cancellationToken);
+            string[] fields = result?.Fields?.History is not null || proposals.Any(p => p.Field == "history") ? ["history", "assessment", "plan"]
+                : ["subjective", "objective", "assessment", "plan"];
+            var chart = (await phi.ChartProposalsAsync(reviewId, AuditParts.NoteDraft, cancellationToken))
+                .Select(row => ProposedFromDictation.From(row, review, result)).OfType<ProposedFromDictation>().ToList();
+            var signed = await phi.SignedDraftAsync(draftId, id, cancellationToken) is not null;
+
+            var decideAtTheClinic = NoteReviews.WaitsForTheClinic(review, kept, atTheClinic);
+            var (shown, note) = ambient && !kept
+                ? (null, review.State == AiReviewStates.Pending ? NoteReviews.TranscriptGone(keep) : "Transcript deleted when the review was finished.")
+                : ambient && decideAtTheClinic ? (null, "Readable only at the clinic.")
+                : (ambient ? conversation : result?.Transcript?.Text, (string?)null);
+            return (new ReviewAnswer(
+                review.Id, draftId, draft.Version, review.State, ambient, signed, result?.SpokenLanguage == SpokenLanguage.Spanish, kept, decideAtTheClinic,
+                ambient && !kept && review.State == AiReviewStates.Pending, shown, note, review.CreatedAt,
+                [.. fields.Select(field => proposals.SingleOrDefault(p => p.Field == field) is var proposal
+                    ? new ReviewField(field, FieldLabel(field), proposal?.Id, proposal?.State, StateWords(proposal?.State), proposal?.OriginalValue,
+                        proposal?.ApprovedValue, [.. ReviewModel.StatementsOf(result, field).Select(s => new TranslatedSentence(s.English, s.Spanish))])
+                    : null!)],
+                [.. chart.Select(p => new ReviewChartProposal(
+                    p.Row.Id, p.IsOrder, p.KindWords, p.StateWords, p.Waiting, p.Before, p.Words, p.After, p.HeardAfter,
+                    p.Waiting ? [.. p.Warnings.Select(w => $"Check. {ProposedFromDictation.WarningWords(w.Code)} “{w.Said}”")] : [],
+                    p.Row.DecidedAt, p.Row.OrderId, p.Row.AllergyId))],
+                Sections(NoteSections.AsSaved(draft)), onPrem.IsReachable, null, clinic.Id), null);
+        }, cancellationToken);
+    }
+
+    // A proposal's state, and a field's heading, in the Review page's words (Review.cshtml's StateWords and FieldLabel).
+    static string StateWords(string? state) => state switch
+    {
+        AiProposalStates.Pending => "Awaiting review",
+        AiProposalStates.Accepted => "Accepted",
+        AiProposalStates.Edited => "Edited",
+        AiProposalStates.Rejected => "Rejected",
+        _ => "No usable suggestion",
+    };
+
+    static string FieldLabel(string field) => field == "history" ? "History (goes into Subjective)" : char.ToUpperInvariant(field[0]) + field[1..];
 
     // The Confirm page's post: SignAsync alone, as the page's post calls it.
     static Task<IResult> SignAsync(

@@ -60,9 +60,12 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, BreakGla
     public const string TranslatedSentence = "Translated from Spanish. Check it against the Spanish beside it.";
 
     // A field's sentences, each with the Spanish words it was translated from, when the dictation was in Spanish.
-    public IEnumerable<(string English, string Spanish)> Statements(string field)
+    public IEnumerable<(string English, string Spanish)> Statements(string field) => StatementsOf(Result, field);
+
+    // The same, for a stored result read elsewhere (the desktop's notes API).
+    internal static IEnumerable<(string English, string Spanish)> StatementsOf(DictationResult? result, string field)
     {
-        if (!Translated || Result?.Fields is not { } fields) yield break;
+        if (result?.SpokenLanguage != SpokenLanguage.Spanish || result.Fields is not { } fields) yield break;
         var proposed = field switch
         {
             "subjective" => fields.Subjective,
@@ -75,7 +78,7 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, BreakGla
         foreach (var statement in statements)
         {
             yield return (pending.Value[statement.Start..statement.End],
-                string.Join(" … ", statement.Sources.Select(source => Result.Transcript.Text[source.Start..source.End])));
+                string.Join(" … ", statement.Sources.Select(source => result.Transcript.Text[source.Start..source.End])));
         }
     }
 
@@ -189,8 +192,7 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, BreakGla
         if (draft is null) return NotFound();
         Review = review;
         Draft = draft;
-        Result = review.ResultJson is null ? null
-            : JsonSerializer.Deserialize<DictationResult>(review.ResultJson, review.Mode == AiReviewModes.Ambient ? Visit : Json);
+        Result = ResultOf(review);
         if (Ambient && Result is not null)
         {
             // The stored result's own transcript has no words: the one read with the review replaces it, or none does.
@@ -213,9 +215,14 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, BreakGla
         return null;
     }
 
+    // A review's stored result as this page reads it (a recorded visit's segments skipped unread), here and in the
+    // desktop's notes API.
+    internal static DictationResult? ResultOf(AiNoteReview review) => review.ResultJson is null ? null
+        : JsonSerializer.Deserialize<DictationResult>(review.ResultJson, review.Mode == AiReviewModes.Ambient ? Visit : Json);
+
     // A transcript's text alone, read past nothing it doesn't need (as stored, it comes first), from a buffer borrowed for
     // the purpose rather than a copy made for each page.
-    static string TextOf(string transcript)
+    internal static string TextOf(string transcript)
     {
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(System.Text.Encoding.UTF8.GetMaxByteCount(transcript.Length));
         try

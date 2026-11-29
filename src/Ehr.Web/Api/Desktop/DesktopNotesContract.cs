@@ -106,12 +106,13 @@ public sealed record NoteChanged(string Done, bool ShowSensitive);
 // version, which a save names, and its visit type. VisitTypes: the visit types in the editor's order, each with its
 // prompts for the four sections as the page shows them ("Title: prompt"). Definitions: what each section holds, as the
 // page says under its heading, by section. DictationWaiting: a dictation into it is being recorded or waits for its
-// review. WaitingProposals: the orders and allergies its dictations proposed that still wait. CanWrite: the clinic's
+// review, ActiveReviewId that review ("Resume dictation review"). WaitingProposals: the orders and allergies its
+// dictations proposed that still wait. CanWrite: the clinic's
 // server can be reached; while it can't, the page shows the draft as last saved (Saved) and no editor.
 public sealed record EditorAnswer(
     Guid Id, long Version, string Subjective, string Objective, string Assessment, string Plan, string Origin, string? NoteTemplateCode,
     IReadOnlyList<VisitType> VisitTypes, IReadOnlyDictionary<string, string> Definitions, IReadOnlyList<NoteSectionText> Saved, bool DictationWaiting,
-    int WaitingProposals, bool CanWrite, CopyOf Copy, string ClinicTimeZone);
+    int WaitingProposals, bool CanWrite, CopyOf Copy, string ClinicTimeZone, Guid? ActiveReviewId = null);
 
 public sealed record VisitType(string Code, string Title, string Subjective, string Objective, string Assessment, string Plan);
 
@@ -129,3 +130,42 @@ public sealed record DraftSaved(long Version, IReadOnlyList<string> Problems);
 // "Add vital signs to Objective…": the latest day's vital signs as text (none when there are none), the day they were
 // taken, and whether it is today.
 public sealed record VitalsOffer(string? Text, string? Day, bool Today);
+
+// A dictation's review, as the Review page shows it (Notes/Review): the review's state ("recording", "pending",
+// "completed"…), whether it is a recorded visit's (Ambient), the draft's Version, which a decision names, and whether the
+// draft is Signed. Translated: dictated in Spanish, each field's English beside the Spanish (Statements). A recorded
+// visit's: TranscriptKept, DecideAtTheClinic (kept, and this request isn't at the clinic: read-only here, "Finish this
+// review at the clinic."), TranscriptGone (gone from a review still open: reject, or edit into your own words; never
+// accept as offered). Transcript: the words to show, or, in TranscriptNote, what the page says in their place. Fields: the
+// proposed fields in the page's order. ChartProposals: the orders and allergies it proposes. Saved: the draft as saved.
+// Copy: the copy a read came from; none in a change's answer, read by the clinic's server with the change.
+public sealed record ReviewAnswer(
+    Guid Id, Guid DraftId, long Version, string State, bool Ambient, bool Signed, bool Translated, bool TranscriptKept, bool DecideAtTheClinic,
+    bool TranscriptGone, string? Transcript, string? TranscriptNote, DateTimeOffset CreatedAt, IReadOnlyList<ReviewField> Fields,
+    IReadOnlyList<ReviewChartProposal> ChartProposals, IReadOnlyList<NoteSectionText> Saved, bool CanWrite, CopyOf? Copy, string ClinicTimeZone);
+
+// A proposed field: its heading as the page shows it, its proposal (none: "No usable suggestion"), its state and the
+// page's words for it, the value proposed, the value approved, and, dictated in Spanish, each sentence beside the Spanish.
+public sealed record ReviewField(
+    string Field, string Label, Guid? ProposalId, string? State, string StateWords, string? OriginalValue, string? ApprovedValue,
+    IReadOnlyList<TranslatedSentence> Statements);
+
+public sealed record TranslatedSentence(string English, string Spanish);
+
+// An order or allergy the dictation proposes, as the page shows it: its words as heard with the text either side, what
+// was heard after it, its warnings while it waits (the page's "Check. …" sentences), and its decision.
+public sealed record ReviewChartProposal(
+    Guid Id, bool IsOrder, string KindWords, string StateWords, bool Waiting, string Before, string Words, string After, string HeardAfter,
+    IReadOnlyList<string> Warnings, DateTimeOffset? DecidedAt, Guid? OrderId, Guid? AllergyId);
+
+// A decision on one proposed field: the draft's version shown, the proposal, a key of the editor's own for this decision
+// (sent again with a retry, so it is made once), "accepted", "rejected" or "edited", and the edited value.
+public sealed record ReviewDecision(long Version, Guid ProposalId, Guid DecisionKey, string? Decision, string? EditedValue);
+
+// "Reject every proposal and delete the conversation" (Version), and "Add approved fields and continue to note" (Version,
+// Append: after the existing text).
+public sealed record ReviewFinish(long Version, bool Append);
+
+// A review change done. Finished: the review is over (completed, every proposal rejected, or discarded), and the note
+// goes on in the editor. Review: otherwise, the review as it now stands, read with the change.
+public sealed record ReviewChanged(bool Finished, ReviewAnswer? Review);
