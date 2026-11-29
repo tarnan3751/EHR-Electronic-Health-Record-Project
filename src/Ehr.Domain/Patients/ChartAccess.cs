@@ -9,10 +9,14 @@ namespace Ehr.Domain.Patients;
 public sealed class ChartAccess(PatientAssignments assignments, BreakGlass breakGlass)
 {
     // The panel first; emergency access is asked about only for a patient off it, as the chart always has.
-    public async Task<ChartGate> GateAsync(Guid patientId, CancellationToken cancellationToken) =>
+    public Task<ChartGate> GateAsync(Guid patientId, CancellationToken cancellationToken) => GateAsync(patientId, true, cancellationToken);
+
+    // withEmergencyAccess false: only the panel opens the chart, and emergency access isn't asked about, for a caller
+    // that can't honour what such a chart requires (the desktop's chart, unless it says it will show it and not keep it).
+    public async Task<ChartGate> GateAsync(Guid patientId, bool withEmergencyAccess, CancellationToken cancellationToken) =>
         await assignments.IsOnPanelAsync(patientId, cancellationToken)
             ? ChartGate.Panel
-            : new ChartGate(false, await breakGlass.ActiveUntilAsync(patientId, cancellationToken));
+            : new ChartGate(false, withEmergencyAccess ? await breakGlass.ActiveUntilAsync(patientId, cancellationToken) : null);
 
     // "Add to my patients": only from a chart open to the clinician, so a patient off the panel needs emergency access in
     // force first, as the chart's button does. Null when the chart isn't open to them, and nothing changes. An emergency
