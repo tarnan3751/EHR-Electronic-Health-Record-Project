@@ -1,9 +1,69 @@
 // The Quick text view: the clinic's phrases, the form that adds one, editing one, and the changes the server refused.
 // Also what turns a shortcut typed in a draft into its phrase (expandTyped, used by charts/drafts.js and notes/editor.js).
 
-import { actions, button, byId, el, field, link, notice, version } from './dom.js';
+import { actions, answerNotice, asAnswer, button, byId, el, field, focusAnswer, link, notice, stated, version } from './dom.js';
 import { refresh } from './state.js';
-import { call } from './tauri.js';
+import { invoke } from './tauri.js';
+
+// ---- Answers (docs/brand: Notice) ---------------------------------------------------------------------------------
+//
+// Each save answers in the view: "Saved." in the place above the phrases (#phrases-answer), taking the focus, once the
+// list is drawn again; a refusal in its form, with the cursor in the first field to fix; a failure (no server, or
+// the Rust side's words) as "Not saved." and those words, in its form, taking the focus.
+
+// The phrase command `command`, as { answer } or { problem } (the Rust side's words), never in the page's own alert.
+async function ask(command, args) {
+  try {
+    return { answer: await invoke(command, args) };
+  } catch (problem) {
+    return { problem: String(problem) };
+  }
+}
+
+const failed = (words, state = 'Not saved.') => asAnswer(stated(state, words, words === 'Offline.' ? 'warning' : 'danger'));
+
+// The place for a form's answer: its first child.
+function answerPlace(form) {
+  let place = form.querySelector(':scope > .desktop-answer');
+  if (!place) {
+    place = el('div', { className: 'desktop-answer' });
+    form.prepend(place);
+  }
+  return place;
+}
+
+// Says `answer` in `place`, taking the focus.
+function say(place, answer) {
+  place.replaceChildren(answer);
+  focusAnswer(place);
+}
+
+// After a save the list is drawn again: "Saved." above it, taking the focus.
+async function saved(words = 'Saved.') {
+  await refresh();
+  say(byId('phrases-answer'), answerNotice(words));
+}
+
+// A form the server refused: each field's message beside it, the notice above them, and the cursor in the first field
+// to fix (or, with none to fix, on the notice).
+function refused(form, problems) {
+  showProblems(form, problems);
+  const place = answerPlace(form);
+  const fields = [...form.querySelectorAll('[data-for]')].map((each) => each.dataset.for);
+  const unplaced = Object.entries(problems).filter(([name]) => !fields.includes(name)).map(([, words]) => words).join(' ');
+  const first = form.querySelector('[aria-invalid="true"]');
+  if (first) {
+    place.replaceChildren(notice('Not saved.', unplaced || 'Fix the highlighted fields and try again.', 'danger'));
+    first.focus();
+  } else {
+    say(place, failed(unplaced || 'Try again.'));
+  }
+}
+
+function clearAnswers() {
+  byId('phrases-answer').replaceChildren();
+  for (const place of document.querySelectorAll('#phrases form > .desktop-answer')) place.replaceChildren();
+}
 
 function phraseText(phrase) {
   return [
@@ -39,9 +99,15 @@ function renderConflicts(conflicts) {
 
 function conflictItem(conflict) {
   const { theirs } = conflict;
-  const resolve = (keepMine) => async () => {
-    await call('resolve', { key: conflict.key, keepMine });
-    await refresh();
+  // Choosing answers above the phrases once the conflict is gone: "Saved." (mine, or theirs, kept) or "Discarded.".
+  const resolve = (keepMine, words = 'Saved.') => async () => {
+    clearAnswers();
+    const { problem } = await ask('resolve', { key: conflict.key, keepMine });
+    if (problem != null) {
+      say(byId('phrases-answer'), failed(problem));
+      return;
+    }
+    await saved(words);
   };
 
   const content = conflict.canKeepMine
@@ -55,7 +121,7 @@ function conflictItem(conflict) {
           ? `${theirs.shortcut} is already in use.`
           : conflict.message ?? 'The server refused this change.'),
         el('dl', { className: 'sc-versions' }, version('Mine (not saved)', ...phraseText(conflict))),
-        actions(button('Discard mine', resolve(false), 'sc-btn sc-btn--danger')),
+        actions(button('Discard mine', resolve(false, 'Discarded.'), 'sc-btn sc-btn--danger')),
       ];
   return el('li', {}, el('div', { className: 'sc-conflict' }, ...content));
 }
@@ -186,51 +252,74 @@ function showEditForm(li, id, version, values) {
 }
 
 async function saveEdit(li, id, version, mine) {
-  const answer = await call('edit', { id, version, ...mine });
+  clearAnswers();
+  const { answer, problem } = await ask('edit', { id, version, ...mine });
+  if (problem != null) {
+    // Not sent: the form (or the conflict) stays, with why above it.
+    const form = li.querySelector('form') ?? showEditForm(li, id, version, mine);
+    say(answerPlace(form), failed(problem));
+    return;
+  }
   switch (answer?.outcome) {
     case 'saved':
-      closeEdit(li);
+      await closeEdit(li, 'Saved.');
       break;
     case 'problems':
-      showProblems(li.querySelector('form') ?? showEditForm(li, id, version, mine), answer.problems);
+      refused(li.querySelector('form') ?? showEditForm(li, id, version, mine), answer.problems);
       break;
-    case 'changedSince':
-      // As on the web page: nothing was saved, so show both versions and let the person choose.
+    case 'changedSince': {
+      // As on the web page: nothing was saved, so show both versions and let the person choose. The notice answers
+      // Save phrase, and takes the focus.
+      const said = asAnswer(notice('Not saved.', 'Someone else changed this phrase.'));
       li.replaceChildren(
         el(
           'div',
           { className: 'sc-conflict' },
-          notice('Not saved.', 'Someone else changed this phrase.'),
+          said,
           bothVersions(answer.current, mine),
-          actions(button('Keep mine', () => saveEdit(li, id, answer.current.version, mine)), button('Keep theirs', () => closeEdit(li))),
+          actions(button('Keep mine', () => saveEdit(li, id, answer.current.version, mine)), button('Keep theirs', () => closeEdit(li, 'Saved.'))),
         ),
       );
+      said.focus();
       break;
+    }
   }
 }
 
-function closeEdit(li) {
+// Closes the phrase's form, or its conflict, and draws the phrases again; with `words`, they answer above them.
+async function closeEdit(li, words) {
   delete li.dataset.editing;
   shownPhrases = '';
-  refresh();
+  if (words) await saved(words);
+  else await refresh();
 }
 
 const addForm = byId('add-quick-text');
+// Added, the form is empty again with the cursor in Shortcut for the next phrase, and the phrase is in the list.
 addForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const answer = await call('add', formValues(addForm));
-  if (!answer) return;
-  showProblems(addForm, answer.problems ?? {});
-  if (answer.outcome === 'saved') {
-    addForm.reset();
-    addForm.elements.shortcut.focus();
-    await refresh();
+  clearAnswers();
+  const { answer, problem } = await ask('add', formValues(addForm));
+  if (problem != null) {
+    showProblems(addForm, {});
+    say(answerPlace(addForm), failed(problem));
+    return;
   }
+  if (answer?.outcome !== 'saved') {
+    refused(addForm, answer?.problems ?? {});
+    return;
+  }
+  showProblems(addForm, {});
+  addForm.reset();
+  addForm.elements.shortcut.focus();
+  await refresh();
 });
 
 // The view, for the registry (views.js). Each redraw brings the refused changes, then the phrases.
 export const quickTextView = {
   id: 'phrases',
+  // Chosen again, or anew: no answer is left from before.
+  open: clearAnswers,
   render(view, signedIn) {
     renderConflicts(view.conflicts);
     renderPhrases(view.phrases, signedIn);

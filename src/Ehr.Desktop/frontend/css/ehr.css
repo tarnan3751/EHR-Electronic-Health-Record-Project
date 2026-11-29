@@ -1129,6 +1129,20 @@
         resize: vertical;
     }
 
+    /* A select is drawn as the text fields are, on every platform: the same ground, border and height, not the system's
+       own button (WebKitGTK's is grey and taller), with a chevron drawn in the muted ink on its right. */
+    select.sc-field__input,
+    select.sc-field__input:disabled {
+        appearance: none;
+        padding-right: calc(var(--space-3) + 20px);
+        background-image:
+            linear-gradient(45deg, transparent 50%, var(--ink-muted) 50%),
+            linear-gradient(135deg, var(--ink-muted) 50%, transparent 50%);
+        background-position: calc(100% - var(--space-3) - 10px) 50%, calc(100% - var(--space-3) - 5px) 50%;
+        background-size: 5px 5px;
+        background-repeat: no-repeat;
+    }
+
     .sc-field__input--mono {
         font-family: var(--font-mono);
         font-weight: 500;
@@ -3950,12 +3964,14 @@
         white-space: nowrap;
     }
 
-    /* An email breaks where it must, so the row's actions always have their room; on a narrow window, where the
-       table scrolls sideways, it stays whole. */
-    @media (min-width: 48rem) {
-        .sc-staff td:nth-child(2) {
-            overflow-wrap: anywhere;
-        }
+    /* An email is never broken mid-word: it stays whole on one line, and a table wider than its container scrolls
+       sideways inside it at any width (as sc-table-wrap--wide does), so the row's actions keep their room. */
+    .sc-staff {
+        overflow-x: auto;
+    }
+
+    .sc-staff td:nth-child(2) {
+        white-space: nowrap;
     }
 
     /* The audit log's filters: as many to a row as fit, the patient's ID two wide so the whole of one shows, and the

@@ -24,7 +24,7 @@ import { views } from './views.js';
 import './schedule/book.js';
 // The chart's Notes action, registered as it loads (patients/actions.js).
 import './notes/notes.js';
-import { renderSignIn } from './sign-in.js';
+import { renderSignIn, renderStartFailure } from './sign-in.js';
 import { applyLock, applyLockAndRedraw, setServerAnswered, showDeleted } from './lock.js';
 import { renderAccount, renderStatus, renderUpdate, renderVersion } from './status.js';
 import { holdLock } from './charts/recording.js';
@@ -33,18 +33,27 @@ import './chart-access/index.js';
 // The chart's orders, results and refill requests, registered as its actions when this loads.
 import './orders/view.js';
 import { locked, setRefresh } from './state.js';
-import { call, listen } from './tauri.js';
+import { call, invoke, listen } from './tauri.js';
 // The chart's vital signs and lists screens, which register their chart actions as they load.
 import './chart-editing/vitals.js';
 import './chart-editing/lists.js';
 
+// Whether a view has been drawn since the page loaded.
+let started = false;
+
 async function refresh() {
-  const view = await call('view');
+  // Until the first view, a failure is the app not starting: said on the sign-in card (sign-in.js), not as a bare
+  // alert over an empty window. After it, as any command's.
+  const view = started ? await call('view') : await invoke('view').catch((problem) => {
+    renderStartFailure(String(problem));
+    return undefined;
+  });
   if (view?.deleted) {
     showDeleted(view.deletedProblem);
     return;
   }
   if (view) {
+    started = true;
     setServerAnswered(view.status.server != null);
     applyLock(view.lock);
     // Under the lock, and while a sign-in the server ended waits for the lock (after a recording), the page stays

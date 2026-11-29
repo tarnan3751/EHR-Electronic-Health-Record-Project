@@ -14,6 +14,35 @@ export function host(url) {
   }
 }
 
+// Whether something typed isn't saved yet: the notes editor says so with the event `swiftchart:unsaved` ({ unsaved }),
+// whenever that changes. Meanwhile the foot doesn't say "All changes sent.". Forgotten at sign-out and under the lock
+// (setUnsaved(false), sign-in.js and lock.js), when the screens that had it are closed or covered.
+let unsaved = false;
+let lastFoot = null;
+
+export function setUnsaved(value) {
+  unsaved = value;
+  if (lastFoot) renderWaiting(...lastFoot);
+}
+
+document.addEventListener('swiftchart:unsaved', (event) => setUnsaved(Boolean(event.detail?.unsaved)));
+
+// What's waiting to be sent: none while something typed isn't saved (the editor says that itself).
+function renderWaiting(waiting) {
+  lastFoot = [waiting];
+  setText(byId('waiting'), waiting > 0 ? `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`
+    : unsaved ? '' : 'All changes sent.');
+}
+
+// Why the last sync round didn't happen (Rust's status.problem), when it says more than the app bar's status: no band
+// for "Offline." while the status says "Offline" (the older words, "Couldn't connect to …", are the same fact), and
+// none signed out, when the sign-in card is all there is.
+function syncProblem(status, signedIn, online) {
+  if (!signedIn || !status.problem) return null;
+  const sameAsStatus = !online && /^(Offline\.$|Couldn't connect to )/.test(status.problem);
+  return sameAsStatus ? null : status.problem;
+}
+
 // `zone` is the clinic's, as the offline charts name it, or as the latest answer did (time.js): the time a server was
 // last asked is on the clinic's clock, labeled.
 export function renderStatus(status, waiting, zone) {
@@ -26,15 +55,15 @@ export function renderStatus(status, waiting, zone) {
   connection.classList.toggle('sc-conn--online', signedIn && checked && online);
   connection.classList.toggle('sc-conn--offline', signedIn && checked && !online);
   const words = !signedIn ? ['Signed out'] : !checked ? ['Connecting…'] : !online ? ['Offline']
-    : ['Online: ', el('span', { className: 'sc-conn__server', textContent: host(status.server) })];
+    : ['Online', el('span', { className: 'desktop-conn__where' }, ': ', el('span', { className: 'sc-conn__server', textContent: host(status.server) }))];
   // A live region: written only when its words change, so it isn't announced again after every sync round.
+  // In a narrow window the server's name is left out of sight (app.css), read by a screen reader and in the tooltip.
   replaceChanged(connection, JSON.stringify([signedIn, checked, online, status.server]),
-    el('span', { className: 'sc-conn__dot' }), el('span', {}, ...words));
+    el('span', { className: 'sc-conn__dot' }), el('span', { title: signedIn && checked && online ? `Online: ${host(status.server)}` : '' }, ...words));
 
-  setText(byId('waiting'),
-    waiting === 0 ? 'All changes sent.' : `${waiting} ${waiting === 1 ? 'change' : 'changes'} not sent.`);
+  renderWaiting(waiting);
   setText(byId('checked'), checked ? `Checked at ${clinicClock(status.checkedAt, zone ?? clinicZone())}.` : '');
-  fillNotice(byId('sync-problem'), 'Not synced.', status.problem, 'warning');
+  fillNotice(byId('sync-problem'), 'Not synced.', syncProblem(status, signedIn, online), 'warning');
   byId('open-browser').hidden = !online;
   // Signed out, the screen is the sign-in card alone (docs/brand: Desktop app): no foot, and nothing to sync.
   byId('foot').hidden = !signedIn;

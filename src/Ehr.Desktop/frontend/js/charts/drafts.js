@@ -1,8 +1,8 @@
 // Drafts on the open chart: the draft box (with quick text), saving and editing a draft, and the saved drafts' list.
 
-import { actions, button, byId, el, version } from '../dom.js';
+import { actions, answerNotice, asAnswer, button, byId, el, focusAnswer, stated, version } from '../dom.js';
 import { expandTyped } from '../quick-text.js';
-import { call } from '../tauri.js';
+import { invoke } from '../tauri.js';
 import { offlineAvailable, reopenChart, selectedPatient } from './state.js';
 
 const draftForm = byId('clinical-draft');
@@ -11,7 +11,27 @@ let editingDraft = null;
 // The box's label, "New draft" or "Edit draft", with its "(required)".
 const labelDraft = (words) => byId('draft-label').replaceChildren(`${words} `, el('span', { textContent: '(required)' }));
 
+// The answer to Save draft or to a conflict's choice, beside the draft box, taking the focus (docs/brand: Notice):
+// "Draft saved." or "Saved.", or "Not saved." and the Rust side's words ("Not saved. Offline."). The command's
+// words are said here once, not in the page's own alert as well.
+const answerPlace = byId('draft-answer');
+
+function answer(notice) {
+  answerPlace.replaceChildren(notice);
+  focusAnswer(answerPlace);
+}
+
+async function ask(command, args) {
+  try {
+    return { done: true, value: await invoke(command, args) };
+  } catch (problem) {
+    const words = String(problem);
+    return { done: false, notice: asAnswer(stated('Not saved.', words, words === 'Offline.' ? 'warning' : 'danger')) };
+  }
+}
+
 export function resetDraftEditor() {
+  answerPlace.replaceChildren();
   editingDraft = null;
   draftForm.reset();
   labelDraft('New draft');
@@ -54,10 +74,10 @@ export function renderDraft(patient, draft) {
     const theirs = version('Theirs (saved)', el('pre', { className: 'desktop-draft__body', textContent: draft.theirs }));
     const mine = version('Mine (not saved)', row.querySelector('pre'));
     const choose = async (keepMine) => {
-      const answer = await call('resolve_clinical', {
-        patient, id: draft.id, version: draft.theirVersion, keepMine,
-      });
-      if (answer !== undefined && selectedPatient === patient) await reopenChart(patient);
+      const asked = await ask('resolve_clinical', { patient, id: draft.id, version: draft.theirVersion, keepMine });
+      if (selectedPatient !== patient) return;
+      if (asked.done) await reopenChart(patient);
+      answer(asked.done ? answerNotice('Saved.') : asked.notice);
     };
     row.append(el('dl', { className: 'sc-versions' }, theirs, mine),
       actions(button('Keep mine', () => choose(true)), button('Keep theirs', () => choose(false))));
@@ -72,17 +92,20 @@ draftForm.addEventListener('submit', async (event) => {
   const edit = editingDraft;
   const submit = draftForm.querySelector('button');
   submit.disabled = true;
+  let asked;
   try {
     const args = { patient, body: draftForm.elements.body.value, ...edit };
-    const answer = await call(edit ? 'edit_clinical' : 'save_clinical_draft', args);
-    if (!offlineAvailable || selectedPatient !== patient || answer === undefined) return;
-    resetDraftEditor();
-    byId('offline-message').textContent = 'Draft saved.';
-    await reopenChart(patient);
+    asked = await ask(edit ? 'edit_clinical' : 'save_clinical_draft', args);
   } finally {
     submit.disabled = false;
-    // Disabled while it saved, the button lost the focus: the box takes it, for the next draft, unless the person
-    // moved it meanwhile. "Draft saved." is said by the status line.
-    if (document.activeElement === document.body && !draftForm.closest('[hidden]')) draftForm.elements.body.focus();
   }
+  if (!offlineAvailable || selectedPatient !== patient) return;
+  if (!asked.done) {
+    // What was typed stays in the box, to try again.
+    answer(asked.notice);
+    return;
+  }
+  resetDraftEditor();
+  await reopenChart(patient);
+  answer(answerNotice('Draft saved.'));
 });
