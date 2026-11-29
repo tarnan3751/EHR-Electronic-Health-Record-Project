@@ -1172,7 +1172,8 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::test_support::{
-        FakeServer, HANG_UP, REVOKED_STATUS, Request, SIGN_IN_ENDED, nothing_there, read_request,
+        Concurrent, FakeServer, HANG_UP, REVOKED_STATUS, Request, SIGN_IN_ENDED, nothing_there,
+        read_request,
     };
 
     /// Pulls return one phrase and watermark 42; pushes apply every change.
@@ -1725,47 +1726,20 @@ pub(crate) mod tests {
     async fn an_old_token_refused_after_a_fresh_sign_in(
         marker: &'static str,
     ) -> (Sync, Arc<mock::Store>) {
-        let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-        let (go, going) = std::sync::mpsc::channel::<()>();
-        let going = Arc::new(Mutex::new(going));
-        // A connection each, on threads of their own, so the sign-in is answered while the old request waits.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let (heard, going) = (heard.clone(), Arc::clone(&going));
-                std::thread::spawn(move || {
-                    let stream = stream.unwrap();
-                    let request = read_request(&stream);
-                    let (status, header, body) =
-                        if request.0.starts_with("POST /api/desktop/sign-in") {
-                            let mut fresh = offline_session();
-                            fresh["token"] = json!("the-fresh-token");
-                            ("200 OK", String::new(), fresh.to_string())
-                        } else {
-                            heard.send(()).unwrap();
-                            going.lock().unwrap().recv().unwrap();
-                            (
-                                "401 Unauthorized",
-                                format!("Ehr-Sign-In: {marker}\r\n"),
-                                "{}".to_owned(),
-                            )
-                        };
-                    write!(
-                        &stream,
-                        "HTTP/1.1 {status}\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\
-                         Connection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .unwrap();
-                });
-            }
-        });
+        let mut fresh = offline_session();
+        fresh["token"] = json!("the-fresh-token");
+        let status = if marker == "ended" {
+            SIGN_IN_ENDED
+        } else {
+            REVOKED_STATUS
+        };
+        let Concurrent { url, mut heard, go } =
+            FakeServer::start_concurrent(fresh, (status, "{}".to_owned()));
         let credentials = credentials(Some(offline_session()));
         let client = client_with(&[&url], &credentials);
 
         let (asked, ()) = tokio::join!(client.get::<Value>("check", "/api/check"), async {
-            hearing.recv().await.unwrap();
+            heard.recv().await.unwrap();
             client
                 .sign_in("clinician@example.com", "synthetic", "123456")
                 .await

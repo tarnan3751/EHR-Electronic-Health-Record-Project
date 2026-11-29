@@ -1479,7 +1479,7 @@ mod tests {
     use keyring_core::mock;
 
     use super::*;
-    use crate::test_support::{test_app, unlocked_lock};
+    use crate::test_support::{Concurrent, FakeServer, test_app, unlocked_lock};
 
     const CLINICIAN: &str = "018f0000-0000-7000-8000-0000000000c1";
     const SIGNED_IN_WITH: &str = "https://ehr.example.com:8443";
@@ -1803,45 +1803,18 @@ mod tests {
     /// and nothing is held. Answered while nothing changed, it is held.
     #[tokio::test]
     async fn an_emergency_chart_answered_after_the_lock_or_another_sign_in_is_not_held() {
-        use std::io::Write;
         let patient: Uuid = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
         for meanwhile in ["nothing", "the lock", "another sign-in"] {
-            let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-            let (go, going) = std::sync::mpsc::channel::<()>();
-            let going = std::sync::Arc::new(std::sync::Mutex::new(going));
-            // A connection each, on threads of their own, so the sign-in is answered while the chart's request waits.
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let (heard, going) = (heard.clone(), std::sync::Arc::clone(&going));
-                    std::thread::spawn(move || {
-                        let stream = stream.unwrap();
-                        let request = crate::test_support::read_request(&stream);
-                        let body = if request.0.starts_with("POST /api/desktop/sign-in") {
-                            serde_json::json!({ "token": "another-token", "displayName": "Dr. Other",
-                                "expiresAt": "2099-01-01T00:00:00Z", "roles": ["Clinician"],
-                                "offlineAccess": { "clinicianId": CLINICIAN, "expiresUnixSeconds": 4_102_444_800u64 } })
-                            .to_string()
-                        } else {
-                            heard.send(()).unwrap();
-                            going.lock().unwrap().recv().unwrap();
-                            emergency_answer()
-                        };
-                        write!(
-                            &stream,
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                             Connection: close\r\n\r\n{body}",
-                            body.len()
-                        )
-                        .unwrap();
-                    });
-                }
-            });
+            let Concurrent { url, mut heard, go } = FakeServer::start_concurrent(
+                serde_json::json!({ "token": "another-token", "displayName": "Dr. Other",
+                    "expiresAt": "2099-01-01T00:00:00Z", "roles": ["Clinician"],
+                    "offlineAccess": { "clinicianId": CLINICIAN, "expiresUnixSeconds": 4_102_444_800u64 } }),
+                (200, emergency_answer()),
+            );
             let app = emergency_app(&url);
 
             let (opened, ()) = tokio::join!(emergency_chart_in(&app, patient, 7), async {
-                hearing.recv().await.unwrap();
+                heard.recv().await.unwrap();
                 match meanwhile {
                     "the lock" => {
                         lock_now_in(&app);

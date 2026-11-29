@@ -1301,15 +1301,13 @@ fn utc_millis(text: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex as StdMutex};
+    use std::sync::Mutex as StdMutex;
 
     use serde_json::{Value, json};
 
     use super::*;
     use crate::sync::tests::{client_with, credentials, memory_store, offline_session, saved};
-    use crate::test_support::{FakeServer, nothing_there, read_request};
+    use crate::test_support::{Concurrent, FakeServer, nothing_there};
 
     const CLINICIAN: &str = "018f0000-0000-7000-8000-0000000000c1";
     const PATIENT: &str = "018f0000-0000-7000-8000-000000000001";
@@ -2102,45 +2100,19 @@ mod tests {
     /// clinician's token, so it is filed under no one.
     #[tokio::test]
     async fn a_chart_fetched_before_a_sign_out_is_not_stored_for_the_next_clinician() {
-        let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-        let (go, going) = std::sync::mpsc::channel::<()>();
-        let going = Arc::new(StdMutex::new(going));
         let colleague = "018f0000-0000-7000-8000-0000000000c2";
-        // A server that answers the sign-in while the chart's answer waits: a connection each, on threads of their own.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let (heard, going) = (heard.clone(), Arc::clone(&going));
-                std::thread::spawn(move || {
-                    let stream = stream.unwrap();
-                    let request = read_request(&stream);
-                    let body = if request.0.starts_with("POST /api/desktop/sign-in") {
-                        json!({ "token": "the-colleagues-token", "displayName": "Dr. Colleague",
-                            "expiresAt": "2099-01-01T00:00:00Z",
-                            "offlineAccess": { "clinicianId": colleague, "expiresUnixSeconds": 4_102_444_800u64 } })
-                        .to_string()
-                    } else {
-                        heard.send(()).unwrap();
-                        going.lock().unwrap().recv().unwrap();
-                        chart_answer(PATIENT, "Penicillin", "onprem", "100")
-                    };
-                    write!(
-                        &stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                         Connection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .unwrap();
-                });
-            }
-        });
+        let Concurrent { url, mut heard, go } = FakeServer::start_concurrent(
+            json!({ "token": "the-colleagues-token", "displayName": "Dr. Colleague",
+                "expiresAt": "2099-01-01T00:00:00Z",
+                "offlineAccess": { "clinicianId": colleague, "expiresUnixSeconds": 4_102_444_800u64 } }),
+            (200, chart_answer(PATIENT, "Penicillin", "onprem", "100")),
+        );
         let credentials = credentials(Some(offline_session()));
         let client = client_with(&[&url], &credentials);
         let store = memory_store();
 
         let (refreshed, ()) = tokio::join!(refresh_chart(&client, &store, patient_id()), async {
-            hearing.recv().await.unwrap();
+            heard.recv().await.unwrap();
             client.forget_kept().unwrap();
             client
                 .sign_in("colleague@example.com", "synthetic", "123456")

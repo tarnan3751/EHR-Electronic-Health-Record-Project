@@ -54,21 +54,7 @@ impl FakeServer {
                 let (status, json, headers) = respond(&request);
                 seen_last_saves.lock().unwrap().push(last_save);
                 seen.lock().unwrap().push(request);
-                if status == HANG_UP {
-                    continue;
-                }
-                let (status, header) = match status {
-                    SIGN_IN_ENDED => (401, "Ehr-Sign-In: ended\r\n"),
-                    REVOKED_STATUS => (401, "Ehr-Sign-In: revoked\r\n"),
-                    _ => (status, ""),
-                };
-                write!(
-                    &stream,
-                    "HTTP/1.1 {status} Fake\r\n{header}{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n\r\n{json}",
-                    json.len()
-                )
-                .unwrap();
+                answer(&stream, status, &json, &headers);
             }
         });
         FakeServer {
@@ -78,6 +64,38 @@ impl FakeServer {
         }
     }
 
+    /// A server that answers each connection on its own thread, so that a sign-in is answered while another request
+    /// waits: the sign-in at once with `sign_in`, and anything else with `held` (a status and its JSON, as `start`'s),
+    /// once it has said so on `heard` and been told to on `go`.
+    pub fn start_concurrent(sign_in: serde_json::Value, held: (u16, String)) -> Concurrent {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (heard_tx, heard) = tokio::sync::mpsc::unbounded_channel();
+        let (go, going) = std::sync::mpsc::channel::<()>();
+        let going = Arc::new(Mutex::new(going));
+        let (sign_in, held) = (sign_in.to_string(), Arc::new(held));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (heard, going) = (heard_tx.clone(), Arc::clone(&going));
+                let (sign_in, held) = (sign_in.clone(), Arc::clone(&held));
+                std::thread::spawn(move || {
+                    let stream = stream.unwrap();
+                    if read_request(&stream)
+                        .0
+                        .starts_with("POST /api/desktop/sign-in")
+                    {
+                        answer(&stream, 200, &sign_in, "");
+                    } else {
+                        heard.send(()).unwrap();
+                        going.lock().unwrap().recv().unwrap();
+                        answer(&stream, held.0, &held.1, "");
+                    }
+                });
+            }
+        });
+        Concurrent { url, heard, go }
+    }
+
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
     }
@@ -85,6 +103,33 @@ impl FakeServer {
     pub fn last_saves(&self) -> Vec<Option<String>> {
         self.last_saves.lock().unwrap().clone()
     }
+}
+
+/// A server from `FakeServer::start_concurrent`: its address, a message on `heard` as each held request arrives, and
+/// `go` to answer it.
+pub struct Concurrent {
+    pub url: String,
+    pub heard: tokio::sync::mpsc::UnboundedReceiver<()>,
+    pub go: std::sync::mpsc::Sender<()>,
+}
+
+/// Writes `status`'s answer with `json` and `headers` (header lines, each ending "\r\n"), or for HANG_UP, nothing.
+fn answer(mut stream: &TcpStream, status: u16, json: &str, headers: &str) {
+    if status == HANG_UP {
+        return;
+    }
+    let (status, header) = match status {
+        SIGN_IN_ENDED => (401, "Ehr-Sign-In: ended\r\n"),
+        REVOKED_STATUS => (401, "Ehr-Sign-In: revoked\r\n"),
+        _ => (status, ""),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status} Fake\r\n{header}{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{json}",
+        json.len()
+    )
+    .unwrap();
 }
 
 /// Reads one request from `stream`, as `FakeServer` does.
