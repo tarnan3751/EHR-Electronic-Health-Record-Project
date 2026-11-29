@@ -6,6 +6,7 @@
 import { button, byId, el } from '../dom.js';
 import { locked } from '../state.js';
 import { call } from '../tauri.js';
+import { actionButtons, closeChartAction, setChartHost } from './actions.js';
 import { clinicTime, showNotice, signingOut, withAttributes } from './parts.js';
 
 // The patient open, as the list listed them, or null.
@@ -28,7 +29,9 @@ export async function openChart(patient) {
   notice = null;
   openInBrowser = false;
   shownChart = '';
+  closeChartAction();
   drawBanner(null);
+  byId('patient-actions').replaceChildren();
   byId('patient-chart').replaceChildren();
   byId('patient-sensitive').hidden = true;
   showNotice(byId('patient-notice'), null);
@@ -42,6 +45,7 @@ export async function openChart(patient) {
 export function closeChart() {
   open = null;
   request++;
+  closeChartAction();
 }
 
 // The chart from the store. `fresh` takes the kept copy's own notice, when it opens.
@@ -58,6 +62,8 @@ export async function drawChart(fresh = false) {
   shownChart = shown;
   drawBanner(view.chart);
   drawSensitive(view.chart);
+  // The other screens about this patient (actions.js), offered once there is a chart to open them over.
+  byId('patient-actions').replaceChildren(...(view.chart ? actionButtons() : []));
   // The notes open, and the one with the focus, stay so.
   const chartPlace = byId('patient-chart');
   const opened = new Set([...chartPlace.querySelectorAll('details[open]')].map((note) => note.dataset.note));
@@ -110,6 +116,7 @@ export async function refreshChart() {
 }
 
 byId('patient-refresh').addEventListener('click', refreshChart);
+setChartHost({ patient: () => open, refresh: refreshChart });
 
 // The banner: from the chart kept, or, before one is, from the list's row.
 function drawBanner(chart) {
@@ -143,7 +150,10 @@ function drawSensitive(chart) {
 
 function panel(key, title, ...content) {
   const id = `patient-chart-${key}`;
-  const section = el('section', { className: 'sc-panel' }, el('h2', { className: 'sc-panel__title', id, textContent: title }), ...content);
+  // A panel's own actions (actions.js) follow what it lists.
+  const offered = actionButtons(key);
+  const section = el('section', { className: 'sc-panel' }, el('h2', { className: 'sc-panel__title', id, textContent: title }), ...content,
+    ...(offered.length ? [el('div', { className: 'sc-actions' }, ...offered)] : []));
   section.setAttribute('aria-labelledby', id);
   return section;
 }
@@ -221,6 +231,7 @@ export function clearChart() {
   shownChart = '';
   notice = null;
   drawBanner(null);
+  byId('patient-actions').replaceChildren();
   byId('patient-chart').replaceChildren();
   byId('patient-sensitive').hidden = true;
   byId('patient-sensitive').replaceChildren();
