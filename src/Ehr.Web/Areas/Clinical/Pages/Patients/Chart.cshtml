@@ -467,11 +467,15 @@ else if (Model.Chart.SensitiveHidden > 0 || Model.Chart.SensitiveNotesHidden > 0
                 <p class="mono-code">@code</p>
             </section>
         }
-        else if (OnPrem.IsReachable)
+        else if (Model.OnPanel && OnPrem.IsReachable)
         {
             <form method="post" asp-page-handler="Enroll" asp-all-route-data="Model.Search.RouteData()">
                 <button class="sc-btn sc-btn--compact">Issue an enrollment code</button>
             </form>
+        }
+        else if (!Model.OnPanel)
+        {
+            <p class="sc-muted">@Ehr.Domain.Patients.PatientEnrollments.NotOnPanel</p>
         }
         @* Who can use the portal for this patient (FR-19): on its own page, read when it is opened. *@
         <p><a asp-page="Proxies/Index" asp-route-patientId="@Model.Patient.Id" data-proxies>People who can see this record</a></p>

@@ -26,13 +26,14 @@ namespace Ehr.Web.Api.Desktop;
 // Every route asks the chart's gate first (ChartAccess.GateAsync), before anything is read or recorded, and answers the
 // chart's own 403 refusal when the chart isn't open to the clinician, or the ID is nobody's (DesktopPatientsApi.NotOpen).
 // The reads are open to whoever the chart is open to, on the panel or under emergency access, as the pages are
-// (MessagePage's gate); asking for a form and giving or removing access need the patient on the clinician's panel, as
-// the pages' posts do, and are otherwise a 403 Refusal in the page's words. Every rule is a domain service's, the one
-// the page calls (PreVisitForms, ClinicProxyGrants, PatientEnrollments), and each route records what the page records:
-// the forms list as a read, or a view of sensitive items when they are shown, with the forms' part; one form's answers as
-// a view of sensitive items; the proxies list as a read with the access part; the enrollment code's issue event. The one
-// difference: the Response page also opens to a clinician who holds the inbox's open item for that answer, whose chart
-// isn't open to them; this route keeps the chart's gate, so the desktop never reads past it.
+// (MessagePage's gate); asking for a form, giving or removing access and issuing an enrollment code need the patient on
+// the clinician's panel, as the pages' posts do, and are otherwise a 403 Refusal in the page's words. Every rule is a
+// domain service's, the one the page calls (PreVisitForms, ClinicProxyGrants, PatientEnrollments), and each route
+// records what the page records: the forms list as a read, or a view of sensitive items when they are shown, with the
+// forms' part; one form's answers as a view of sensitive items; the proxies list as a read with the access part; the
+// enrollment code's issue event. The one difference: the Response page also opens to a clinician who holds the inbox's
+// open item for that answer, whose chart isn't open to them; this route keeps the chart's gate, so the desktop never
+// reads past it.
 //
 //   GET  /{id}/forms?sensitive=true|false        the forms page
 //   POST /{id}/forms                             "Ask for form": {appointmentId, questionnaire}; answers the page's notice
@@ -53,10 +54,6 @@ static class DesktopChartAccessApi
     const string AskNotOnPanel = "To ask for a pre-visit form, add this patient to My patients.";
 
     const string ChangeNotOnPanel = "To give or remove access, add this patient to My patients.";
-
-    // Stricter than the chart's handler on purpose: a code lets whoever holds it register the patient's portal account,
-    // so the desktop issues one only for a patient on the clinician's panel, never under emergency access alone.
-    const string EnrollNotOnPanel = "To issue an enrollment code, add this patient to My patients.";
 
     const string NotFound = "Not found. The form may have been removed, or isn't this patient's.";
 
@@ -241,8 +238,9 @@ static class DesktopChartAccessApi
         return await phi.ProxyGrantsAsync(id, asPatient: false, cancellationToken) is { } read ? (null, read.Grants) : (DesktopPatientsApi.NotOpen(onPrem), []);
     }
 
-    // The chart's "Issue an enrollment code", for a patient on the clinician's panel only (EnrollNotOnPanel): the chart's
-    // gate first, then the panel. The code is answered once and never kept; its issue is recorded (PatientEnrollments).
+    // The chart's "Issue an enrollment code", for a patient on the clinician's panel only, by the chart's rule and in its
+    // words (PatientEnrollments.MayIssue, NotOnPanel): the chart's gate first, then the panel. The code is answered once
+    // and never kept; its issue is recorded (PatientEnrollments).
     static Task<IResult> EnrollAsync(Guid id, EhrDbContext db, ChartAccess access, PatientEnrollments enrollments, OnPremStatus onPrem, CancellationToken cancellationToken) =>
         DesktopPatientsApi.InTransactionAsync(db, async () =>
         {
@@ -252,9 +250,9 @@ static class DesktopChartAccessApi
                 return DesktopPatientsApi.NotOpen(onPrem);
             }
 
-            return gate.OnPanel
+            return PatientEnrollments.MayIssue(gate)
                 ? Results.Ok(new EnrollmentCode(await enrollments.IssueAsync(id, cancellationToken), EnrollmentDays))
-                : Results.Json(new Refusal(EnrollNotOnPanel), statusCode: StatusCodes.Status403Forbidden);
+                : Results.Json(new Refusal(PatientEnrollments.NotOnPanel), statusCode: StatusCodes.Status403Forbidden);
         }, cancellationToken);
 
     // A trend as _Trend.cshtml draws it: every coordinate, the sentence and the table's rows, on the clinic's clock.

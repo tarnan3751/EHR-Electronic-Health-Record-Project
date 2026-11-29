@@ -12,6 +12,13 @@ namespace Ehr.Domain.Patients;
 // refuses an ID that is no patient. Issuing one is an audit event.
 public sealed class PatientEnrollments(EhrDbContext db, AuditRecorder audit, CodeHasher hasher)
 {
+    // A code lets whoever holds it register the patient's portal account, so one is issued only for a patient on the
+    // clinician's panel, never under emergency access alone: the rule and the words the web chart's handler and the
+    // desktop's route both follow.
+    public const string NotOnPanel = "To issue an enrollment code, add this patient to My patients.";
+
+    public static bool MayIssue(ChartGate gate) => gate.OnPanel;
+
     public async Task<string> IssueAsync(Guid patientId, CancellationToken cancellationToken)
     {
         var code = EnrollmentCodes.Generate();

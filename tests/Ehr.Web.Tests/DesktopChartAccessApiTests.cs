@@ -215,7 +215,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
     }
 
     // Under emergency access the reads open, as the pages do, without the form's choices; asking, changing access and an
-    // enrollment code need the panel, in the pages' words (the code stricter than the chart's handler, on purpose).
+    // enrollment code need the panel, in the pages' words.
     [Fact]
     public async Task Under_emergency_access_reads_open_and_changes_and_codes_need_the_panel()
     {
@@ -245,7 +245,7 @@ public class DesktopChartAccessApiTests(WebApps apps) : IClassFixture<WebApps>
             await AssertRefusedAsync(give, HttpStatusCode.Forbidden, "To give or remove access, add this patient to My patients.");
         }
 
-        // Stricter than the chart's handler on purpose: no enrollment code under emergency access alone.
+        // As the chart's handler: no enrollment code under emergency access alone.
         using (var enroll = await PostAsync(apps.OnPrem, Enroll(visit.Patient), token, null))
         {
             await AssertRefusedAsync(enroll, HttpStatusCode.Forbidden, "To issue an enrollment code, add this patient to My patients.");
