@@ -1,4 +1,3 @@
-using System.Globalization;
 using Ehr.Data.Patients;
 using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
@@ -31,12 +30,15 @@ public class ErrorModel(PhiReader phi, PatientAssignments assignments, BreakGlas
     public PatientVitals Vitals { get; private set; } = null!;
 
     // The set's readings that stand, in the flowsheet's order: a blood pressure by its systolic value.
-    public IReadOnlyList<Observation> Readings { get; private set; } = [];
+    public IReadOnlyList<Observation> Readings => Set.Readings;
 
     // The diastolic value of each blood pressure reading listed, by reading ID (step 9c).
-    public IReadOnlyDictionary<Guid, Observation> Diastolic { get; private set; } = new Dictionary<Guid, Observation>();
+    public IReadOnlyDictionary<Guid, Observation> Diastolic => Set.Diastolic;
 
-    public DateTimeOffset Taken { get; private set; }
+    public DateTimeOffset Taken => Set.Taken;
+
+    // The set (VitalSigns.SetAt), as the desktop's route reads it too.
+    VitalSet Set { get; set; } = null!;
 
     public IReadOnlyDictionary<string, string> Errors { get; private set; } = new Dictionary<string, string>();
 
@@ -49,32 +51,11 @@ public class ErrorModel(PhiReader phi, PatientAssignments assignments, BreakGlas
             return refused;
         }
 
-        var errors = new Dictionary<string, string>();
-        // Only readings of this set, which the read above showed to be this patient's.
-        var ids = Readings.Where(reading => Chosen.Contains(reading.Id)).Select(reading => reading.Id).ToList();
-        var reason = Reason?.Trim();
-        if (ids.Count == 0)
-        {
-            errors["Chosen"] = "Select at least one reading.";
-        }
-
-        if (string.IsNullOrEmpty(reason))
-        {
-            errors["Reason"] = "Reason is required.";
-        }
-        else if (reason.Length > 500)
-        {
-            errors["Reason"] = "Reason must be 500 characters or less.";
-        }
-
+        // The marking's rules and words are VitalSigns.MarkChosenAsync's, which the desktop's route calls too.
+        var (errors, marked) = await vitals.MarkChosenAsync(Set, Chosen, Reason, HttpContext.RequestAborted);
         if (errors.Count == 0)
         {
-            if (await vitals.MarkInErrorAsync(ids, reason!, HttpContext.RequestAborted) == Marked.Done)
-            {
-                return RedirectToPage("Index", new { patientId, marked = ids.Count });
-            }
-
-            errors[""] = "Reload the page and try again.";
+            return RedirectToPage("Index", new { patientId, marked });
         }
 
         Errors = errors;
@@ -90,7 +71,7 @@ public class ErrorModel(PhiReader phi, PatientAssignments assignments, BreakGlas
             return refused;
         }
 
-        if (!DateTime.TryParseExact(At, "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
+        if (VitalSigns.SetMoment(At) is not { } taken)
         {
             return NotFound();
         }
@@ -101,14 +82,7 @@ public class ErrorModel(PhiReader phi, PatientAssignments assignments, BreakGlas
         }
 
         Vitals = read;
-        Taken = new DateTimeOffset(at, TimeSpan.Zero);
-        // Not the body mass index: it isn't a reading. It follows its weight and height, and the database marks it with
-        // either (ticking it beside them made the second update find it already marked, and the whole set was refused).
-        // A blood pressure is one reading (step 9c), listed by its systolic: the database marks the diastolic with it.
-        Readings = [.. read.Signs.Where(sign => sign.EffectiveAt == Taken && sign.Status == ObservationStatus.Final && sign.Code is not (VitalSign.BodyMassIndex or VitalSign.Diastolic))
-            .OrderBy(sign => Array.IndexOf(VitalSign.All, sign.Code))];
-        Diastolic = read.Signs.Where(sign => sign.EffectiveAt == Taken && sign.Status == ObservationStatus.Final && sign.Code == VitalSign.Diastolic)
-            .ToDictionary(sign => sign.ReadingId!.Value);
+        Set = VitalSigns.SetAt(read.Signs, taken);
         return Readings.Count == 0 ? RedirectToPage("Index", new { patientId }) : null;
     }
 }

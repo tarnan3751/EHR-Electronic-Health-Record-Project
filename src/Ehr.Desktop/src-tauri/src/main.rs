@@ -20,6 +20,7 @@ mod admin;
 mod api;
 mod asking;
 mod capture;
+mod chart_editing;
 mod inbox;
 mod key;
 mod orders;
@@ -1266,6 +1267,16 @@ fn main() {
             orders::orders_acknowledge,
             orders::orders_refill,
             orders::orders_decline,
+            chart_editing::chart_vitals,
+            chart_editing::chart_record_vitals,
+            chart_editing::chart_vital_set,
+            chart_editing::chart_mark_in_error,
+            chart_editing::chart_lists,
+            chart_editing::chart_entry,
+            chart_editing::chart_save_entry,
+            chart_editing::chart_no_known_allergies,
+            chart_editing::chart_list_history,
+            chart_editing::chart_codes,
             inbox::inbox_items,
             inbox::inbox_mark_done,
             inbox::messages_list,

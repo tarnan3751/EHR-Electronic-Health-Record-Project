@@ -99,6 +99,8 @@ static class DesktopPatientsApi
         patients.MapPost("/{id:guid}/assign", AssignAsync);
         patients.MapPost("/{id:guid}/unassign", UnassignAsync);
         patients.MapDesktopMessages();
+        // Vital signs and the chart's lists (DesktopChartEditingApi.cs).
+        patients.MapDesktopChartEditing();
         return patients;
     }
 
