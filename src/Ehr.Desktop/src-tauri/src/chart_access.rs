@@ -10,26 +10,18 @@
 //! it needs one. A write is sent at most once (Sync::post); one not confirmed is never sent again from here, and the
 //! screen reloads so the person sees whether it was applied.
 
-use std::future::Future;
-
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::App;
-use crate::admin::Failed;
+use crate::asking::{self, Failed, Role, asked};
 use crate::sync::Sync;
 use crate::sync::request::NO_BODY;
 
 /// Where the patients API is, under the desktop API.
 const PATIENTS: &str = "/api/desktop/patients";
-
-/// What a command answers for a session that isn't a clinician's, without asking the server.
-const NOT_CLINICIAN: &str = "Only a clinician can do this.";
-
-/// What an answer gives the page when the person who asked signed out, or the sign-in changed, while it was on its way.
-const SIGNED_OUT: &str = "Signed out.";
 
 // The JSON, as DesktopChartAccessContract.cs defines it. Times are the server's, in UTC, as strings: the page writes
 // them on the clinic's clock (`clinicTimeZone`).
@@ -217,40 +209,11 @@ pub struct EnrollmentCode {
     pub valid_days: i64,
 }
 
-// The requests, on the sync client: each refused without a request for a session that isn't a clinician's.
-
-/// Only a clinician's session is sent: signed out, the sign-in takes over; anyone else is refused here.
-fn clinician(sync: &Sync, doing: &str) -> Result<(), Failed> {
-    if sync.account().is_none() {
-        return Err(Failed::Stopped {
-            words: format!("Sign in to {doing}."),
-        });
-    }
-    if !sync.is_clinician() {
-        return Err(Failed::Refused {
-            words: NOT_CLINICIAN.to_owned(),
-            fields: Default::default(),
-        });
-    }
-    Ok(())
-}
-
-/// An answer only for the session that asked: after a sign-out, or another sign-in, nothing reaches the page. For a
-/// write, the write happened; there is only nothing to draw.
-fn for_the_same_session<T>(sync: &Sync, token: String, value: T) -> Result<T, Failed> {
-    if sync.still_signed_in_with(&token) {
-        Ok(value)
-    } else {
-        Err(Failed::Stopped {
-            words: SIGNED_OUT.to_owned(),
-        })
-    }
-}
+// The requests, on the sync client, through the native screens' shared helpers (asking.rs): each refused without a
+// request for a session that isn't a clinician's.
 
 async fn get<T: DeserializeOwned>(sync: &Sync, doing: &str, path: &str) -> Result<T, Failed> {
-    clinician(sync, doing)?;
-    let answered = sync.get(doing, &format!("{PATIENTS}{path}")).await?;
-    for_the_same_session(sync, answered.token, answered.value)
+    asking::get(sync, Role::Clinician, doing, &format!("{PATIENTS}{path}")).await
 }
 
 /// A write: sent at most once (Sync::post), and never again from here.
@@ -260,9 +223,14 @@ async fn post<B: Serialize, T: DeserializeOwned>(
     path: &str,
     body: Option<&B>,
 ) -> Result<T, Failed> {
-    clinician(sync, doing)?;
-    let answered = sync.post(doing, &format!("{PATIENTS}{path}"), body).await?;
-    for_the_same_session(sync, answered.token, answered.value)
+    asking::post(
+        sync,
+        Role::Clinician,
+        doing,
+        &format!("{PATIENTS}{path}"),
+        body,
+    )
+    .await
 }
 
 async fn forms(sync: &Sync, patient: Uuid, sensitive: bool) -> Result<PatientForms, Failed> {
@@ -320,29 +288,8 @@ async fn enrollment_code(sync: &Sync, patient: Uuid) -> Result<EnrollmentCode, F
     post(sync, "issue an enrollment code", &path, NO_BODY).await
 }
 
-// The commands. Each checks the lock first, as every command does, and afterwards hands a sign-in the server ended
-// to the lock, and an update the server asked for to the update check, as the administrator's do.
-
-/// Makes `request` while the window is unlocked, and gives its answer only if the window is still unlocked when it
-/// arrives: under the lock nothing reaches the page (the session check is the request's, for_the_same_session).
-async fn answered<'a, T, F: Future<Output = Result<T, Failed>>>(
-    app: &'a App,
-    request: impl FnOnce(&'a Sync) -> F,
-) -> Result<T, Failed> {
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    let sync = app.sync().map_err(|words| Failed::Problem { words })?;
-    let answer = request(sync).await;
-    app.unlocked().map_err(|words| Failed::Stopped { words })?;
-    answer
-}
-
-macro_rules! asked {
-    ($app:expr, $handle:expr, |$sync:ident| $request:expr) => {{
-        let answer = answered(&$app, |$sync| $request).await;
-        $app.after_request(&$handle);
-        answer
-    }};
-}
+// The commands: each through asked! (asking.rs), which checks the lock before and after the request, and afterwards
+// hands a sign-in the server ended to the lock, and an update the server asked for to the update check.
 
 #[tauri::command]
 pub async fn chart_forms(
@@ -431,6 +378,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::asking::{NOT_CLINICIAN, SIGNED_OUT, answered};
     use crate::test_support::{FakeServer, HANG_UP, REVOKED_STATUS, nothing_there};
 
     const ACCOUNT: &str = "018f0000-0000-7000-8000-0000000000a1";
