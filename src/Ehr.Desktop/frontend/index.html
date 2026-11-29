@@ -114,7 +114,7 @@
         <form id="patient-search" class="sc-search" role="search">
           <div class="sc-field">
             <label class="sc-field__label" for="search-name">Name</label>
-            <input type="search" name="name" id="search-name" class="sc-field__input" autocomplete="off">
+            <input type="search" name="name" id="search-name" class="sc-field__input" autocomplete="off" aria-keyshortcuts="/">
           </div>
           <div class="sc-field">
             <label class="sc-field__label" for="search-birthdate">Date of birth</label>
@@ -131,26 +131,31 @@
         <div id="patients-results"></div>
       </div>
       <div id="patient-screen" hidden>
-        <div class="sc-pagehead">
-          <p><a href="#patients" id="patient-back" class="sc-back">Back to patients</a></p>
+        <!-- The patient banner first (docs/brand: PatientBanner; _PatientBanner.cshtml), drawn by js/patients/chart.js
+             with dom.js's patientBanner: its name is the h1 (#patient-name). It stays over every screen opened from the
+             chart. -->
+        <section id="patient-banner" class="sc-banner" aria-label="Patient" hidden>
+          <h1 id="patient-name" class="sc-banner__name" tabindex="-1"></h1>
+        </section>
+        <!-- The chart's one page head under it: the way back ("/" goes back to the search, as on the web), then, on
+             the right, the chart's other screens as links, "Add to my patients" or "Remove from my patients", and
+             Refresh. Hidden while a screen opened from the chart shows its own head (js/patients/actions.js). -->
+        <div id="patient-head" class="sc-pagehead">
+          <p><a href="#patients" id="patient-back" class="sc-back" aria-keyshortcuts="/">Back to patients</a></p>
           <div class="sc-actions">
+            <span id="patient-links" class="sc-list__actions" hidden></span>
+            <span id="patient-panel-change"></span>
             <button type="button" id="patient-refresh" class="sc-btn">Refresh</button>
           </div>
         </div>
-        <section id="patient-banner" class="sc-banner" aria-label="Patient" hidden>
-          <h1 id="patient-name" class="sc-banner__name" tabindex="-1"></h1>
-          <div class="sc-banner__meta">
-            <span>MRN <span id="patient-mrn" class="sc-banner__mrn"></span></span>
-            <span id="patient-born"></span>
-            <span id="patient-gender" class="sc-banner__gender"></span>
-          </div>
-          <div id="patient-allergies" class="sc-banner__end"></div>
-        </section>
         <!-- The chart, and in its place the screen one of its actions opened (js/patients/actions.js). -->
         <div id="patient-main">
-          <div id="patient-actions" class="sc-actions"></div>
-          <p id="patient-notice" class="sc-notice" role="status" hidden></p>
-          <div id="patient-sensitive" class="sc-notice sc-notice--info" hidden></div>
+          <!-- The answer to what the person just did on the chart ("Added to my patients.", "Removed from my patients."): it
+               takes the focus, so it isn't a live region. -->
+          <div id="patient-answer"></div>
+          <div id="patient-emergency" hidden></div>
+          <p id="patient-notice" class="sc-notice" hidden></p>
+          <p id="patient-sensitive" class="sc-notice sc-notice--info" hidden></p>
           <div id="patient-chart" class="sc-chart"></div>
         </div>
         <div id="patient-feature" hidden></div>
