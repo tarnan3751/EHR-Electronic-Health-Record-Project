@@ -29,7 +29,8 @@ namespace Ehr.Web.Api.Desktop;
 //                              administrator's kinds are the administration's (DesktopAdminApi), so an account with both
 //                              roles has every item once. Each patient named is a recorded read with the inbox's part.
 //   POST /inbox/{id}/done      "Mark done": 200 with the item's ID, or a 409 Refusal in the page's words when there was nothing to mark,
-//                              the item done already or not this person's, which the page says alike.
+//                              the item done already or not this person's, which the page says alike; the same for an
+//                              item this list doesn't offer it for (an administrator's kind, or one done elsewhere).
 //
 // Messages, under the patients group (DesktopPatientsApi), so the same policies: the chart's gate first, before anything
 // about the patient is read or recorded. A chart not open to the clinician gets the chart's 403 (DesktopPatientsApi.NotOpen).
@@ -116,9 +117,13 @@ public static class DesktopInboxApi
             note);
     }
 
-    // The page's "Mark done" (IndexModel.OnPostDoneAsync).
-    static Task<IResult> DoneAsync(Guid id, EhrDbContext db, StaffInbox inbox, CancellationToken cancellationToken) =>
-        DesktopPatientsApi.InTransactionAsync(db, async () => await inbox.CompleteAsync(id, cancellationToken)
+    // The page's "Mark done" (IndexModel.OnPostDoneAsync), for an item this list offers it for: the clinician's own, still
+    // to do, not of an administrator's kind (those are the administration's), and one the inbox marks done
+    // (InboxActions.MarkedHere). Anything else is refused as the page refuses an item done already, changing nothing.
+    static Task<IResult> DoneAsync(Guid id, EhrDbContext db, PhiReader phi, StaffInbox inbox, CancellationToken cancellationToken) =>
+        DesktopPatientsApi.InTransactionAsync(db, async () =>
+            await phi.OpenInboxItemAsync(id, cancellationToken) is { } item && !InboxItemKind.ForAdministrators.Contains(item.Kind)
+            && InboxActions.MarkedHere(item) && await inbox.CompleteAsync(id, cancellationToken)
             ? Results.Ok(new InboxItemDone(id))
             : Results.Json(new Refusal(NothingToMark), statusCode: StatusCodes.Status409Conflict), cancellationToken);
 
