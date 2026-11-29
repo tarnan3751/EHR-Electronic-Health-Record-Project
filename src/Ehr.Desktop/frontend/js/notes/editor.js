@@ -8,7 +8,7 @@
 // saved opens here with all its text in Subjective, as on the web.
 //
 // Text typed and not saved never leaves the screen without a word: leaving waits for it to be saved and, when it can't
-// be, stays, saying so (the navigator's guard, which the chart's own ways out ask too). A save the lock stopped is
+// be, asks: Stay, or Leave without saving (the navigator's guard, which the chart's own ways out ask too). A save the lock stopped is
 // checked again once it opens; one never confirmed, at once: the draft read again, and its version taken when it holds
 // what was sent. Imports only what is after it in main.js's list.
 
@@ -127,6 +127,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   let reviewing = false;
   let conflict = false;
   let closed = false;
+  // Left without saving (the choice below): what was typed since the last save is not sent.
+  let abandoned = false;
   const setStatus = (text) => { status.textContent = text; };
   const showErrors = (messages) => {
     errors.replaceChildren(...messages.map((message) => el('p', { textContent: message })));
@@ -138,7 +140,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   });
   const schedule = () => {
     clearTimeout(timer);
-    if (closed || conflict || reviewing || revision === savedRevision) return;
+    if (closed || abandoned || conflict || reviewing || revision === savedRevision) return;
     // Under the lock nothing is sent: it waits, as typed, until the lock opens.
     timer = setTimeout(() => (locked ? schedule() : void save(false)), 750);
   };
@@ -304,18 +306,53 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     openDiscard();
   });
 
-  // Leaving for another notes screen (Back, "Sign note…", "Discard draft…"): what is typed is saved first, at the
-  // acknowledged version; if it can't be, the editor stays, saying why, and nothing typed is lost.
-  nav.guard = async () => {
-    clearTimeout(timer);
-    if (pending) await pending;
-    if (revision === savedRevision) return true;
-    await save(false);
-    if (revision === savedRevision) return true;
-    if (errors.hidden) showErrors(['Not saved. Your text is still here. Select Save draft to try again.']);
-    errors.focus();
-    return false;
+  // Leaving (Back, "Sign note…", "Discard draft…", or the chart's own ways out): what is typed is saved first, at the
+  // acknowledged version. If it can't be (the server out of reach, a refusal, a conflict), the editor says why and
+  // offers the choice: Stay, with the text, or Leave without saving, when what was typed since the last save goes. It
+  // never keeps anyone for good; sign-out and the lock don't ask it at all.
+  let choosing = null;
+  nav.guard = () => {
+    choosing ??= (async () => {
+      clearTimeout(timer);
+      if (pending) await pending;
+      if (revision === savedRevision) return true;
+      await save(false);
+      if (revision === savedRevision || closed) return true;
+      return chooseToLeave();
+    })().finally(() => { choosing = null; });
+    return choosing;
   };
+
+  function chooseToLeave() {
+    return new Promise((resolve) => {
+      const stay = el('button', { type: 'button', className: 'sc-btn sc-btn--primary', textContent: 'Stay' });
+      const leave = el('button', { type: 'button', className: 'sc-btn sc-btn--danger', textContent: 'Leave without saving' });
+      const choice = el('div', { className: 'sc-notice sc-notice--warning', tabIndex: -1 },
+        el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
+          ' What you typed since the last save isn\'t on the clinic\'s server. Stay to keep it here, or leave without saving it.'),
+        el('div', { className: 'sc-actions' }, stay, leave));
+      choice.setAttribute('role', 'alert');
+      const done = (value) => {
+        gone.disconnect();
+        choice.remove();
+        resolve(value);
+      };
+      // The editor closed meanwhile (a sign-out): nothing more to choose, and nothing to open.
+      const gone = new MutationObserver(() => { if (!form.isConnected) done(false); });
+      gone.observe(document.body, { childList: true, subtree: true });
+      stay.addEventListener('click', () => {
+        done(false);
+        areas.subjective.focus();
+      });
+      leave.addEventListener('click', () => {
+        abandoned = true;
+        clearTimeout(timer);
+        done(true);
+      });
+      form.prepend(choice);
+      choice.focus();
+    });
+  }
 
   // Closed from outside the notes screens (another chart opened, the chart or the view left): what is typed is saved
   // then, once, unless it is a sign-out, when it goes, as the offline draft box's does. Either way no autosave fires
@@ -326,7 +363,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     watch.disconnect();
     closed = true;
     clearTimeout(timer);
-    if (signingOut) return;
+    if (signingOut || abandoned) return;
     const last = (async () => {
       if (pending) await pending;
       if (revision !== savedRevision && !conflict) await send(false);
