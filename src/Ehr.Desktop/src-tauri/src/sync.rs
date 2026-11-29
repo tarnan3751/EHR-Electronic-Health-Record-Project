@@ -63,7 +63,7 @@ const BATCH: usize = 100;
 const PROBE: &str = "/api/sync/quick-texts?since=18446744073709551615";
 /// Said of an ended session: the window's lock asks for a full sign-in (main.rs).
 const ENDED: &str = "Signed out. Sign in again.";
-/// Said of the offline charts to an account that isn't a clinician's; the page doesn't offer them (frontend/app.js).
+/// Said of the offline charts to an account that isn't a clinician's; the page doesn't offer them (frontend/js/views.js).
 const NOT_A_CLINICIAN: &str = "Offline charts are for clinicians.";
 
 pub struct Sync {
@@ -1070,8 +1070,8 @@ fn reason(error: &reqwest::Error) -> String {
 /// Windows, the team's two platforms.
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -1080,89 +1080,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-
-    /// A status for `FakeServer` to close the connection without answering.
-    const HANG_UP: u16 = 0;
-    /// A status for `FakeServer` to answer 401 saying the sign-in's 12 hours are over, as DesktopTokenHandler does.
-    const SIGN_IN_ENDED: u16 = 1401;
-    /// A status for `FakeServer` to answer 401 saying an administrator revoked the sign-in, as DesktopTokenHandler does.
-    const REVOKED_STATUS: u16 = 2401;
-
-    /// One request as the fake server saw it: the method and path, the Authorization header, then the body.
-    type Request = (String, Option<String>, String);
-
-    /// An HTTP server on a free local port that answers each request with `respond`'s status and JSON.
-    struct FakeServer {
-        url: String,
-        requests: Arc<Mutex<Vec<Request>>>,
-    }
-
-    impl FakeServer {
-        fn start(respond: impl Fn(&Request) -> (u16, String) + Send + 'static) -> FakeServer {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            let requests = Arc::new(Mutex::new(Vec::new()));
-            let seen = Arc::clone(&requests);
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let stream = stream.unwrap();
-                    let request = read_request(&stream);
-                    let (status, json) = respond(&request);
-                    seen.lock().unwrap().push(request);
-                    if status == HANG_UP {
-                        continue;
-                    }
-                    let (status, header) = match status {
-                        SIGN_IN_ENDED => (401, "Ehr-Sign-In: ended\r\n"),
-                        REVOKED_STATUS => (401, "Ehr-Sign-In: revoked\r\n"),
-                        _ => (status, ""),
-                    };
-                    write!(
-                        &stream,
-                        "HTTP/1.1 {status} Fake\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\
-                         Connection: close\r\n\r\n{json}",
-                        json.len()
-                    )
-                    .unwrap();
-                }
-            });
-            FakeServer { url, requests }
-        }
-
-        fn requests(&self) -> Vec<Request> {
-            self.requests.lock().unwrap().clone()
-        }
-    }
-
-    fn read_request(stream: &TcpStream) -> Request {
-        let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        let mut length = 0;
-        let mut authorization = None;
-        loop {
-            let mut header = String::new();
-            reader.read_line(&mut header).unwrap();
-            if header.trim().is_empty() {
-                break;
-            }
-            if let Some((name, value)) = header.split_once(':') {
-                if name.eq_ignore_ascii_case("content-length") {
-                    length = value.trim().parse().unwrap();
-                } else if name.eq_ignore_ascii_case("authorization") {
-                    authorization = Some(value.trim().to_owned());
-                }
-            }
-        }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body).unwrap();
-        let method_and_path = line.rsplit_once(' ').unwrap().0.to_owned();
-        (
-            method_and_path,
-            authorization,
-            String::from_utf8(body).unwrap(),
-        )
-    }
+    use crate::test_support::{
+        FakeServer, HANG_UP, REVOKED_STATUS, Request, SIGN_IN_ENDED, nothing_there, read_request,
+    };
 
     /// Pulls return one phrase and watermark 42; pushes apply every change.
     fn server_that_applies(request: &Request) -> (u16, String) {
@@ -1195,12 +1115,6 @@ mod tests {
 
     fn memory_store() -> Mutex<Store> {
         Mutex::new(Store::open(Path::new(":memory:"), &[7; 32]).unwrap())
-    }
-
-    /// An address where nothing is listening.
-    fn nothing_there() -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
     }
 
     /// The session a sign-in returns, as the tests' servers send it.

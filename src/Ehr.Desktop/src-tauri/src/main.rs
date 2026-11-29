@@ -4,7 +4,7 @@
 //!
 //! The window locks (the expansion plan's step 19a; ehr_desktop::lock decides when): after 15 idle minutes, at the
 //! sign-in's 12-hour end, when the server ends the session, and at every launch with a sign-in kept. The page covers
-//! itself and keeps everything typed (frontend/app.js); here, the chart reads are refused while it's locked, and sync
+//! itself and keeps everything typed (frontend/js/lock.js); here, the chart reads are refused while it's locked, and sync
 //! carries on. It opens with the password, checked by the server when one answers and otherwise against the hash in
 //! the store (ehr_desktop::unlock); after the 12 hours, with a full sign-in, or the password alone while no server can
 //! complete one; after the server ended the session, with a full sign-in only.
@@ -22,6 +22,8 @@ mod key;
 mod rules;
 mod store;
 mod sync;
+#[cfg(test)]
+mod test_support;
 mod updates;
 mod wipe;
 
@@ -222,7 +224,7 @@ impl App {
     }
 }
 
-/// The lock, for the page (frontend/app.js).
+/// The lock, for the page (frontend/js/lock.js).
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 struct LockView {

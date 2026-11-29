@@ -11,7 +11,7 @@ Sara's.
 The desktop app's window locks as a web sign-in idles out, with the same warning, but it is a lock, not a sign-out:
 everything on screen stays as it was underneath, and sync carries on (Tahseen's rulings of 24 November 2026 on step 18,
 and 10a, 11b and 12b of 25 November 2026; proposed FR-68). `src/Ehr.Desktop/src-tauri/src/lock.rs` decides when;
-`main.rs` refuses the offline charts while it's up; `frontend/app.js` covers the window.
+`main.rs` refuses the offline charts while it's up; `frontend/js/lock.js` covers the window.
 
 **When it locks**
 

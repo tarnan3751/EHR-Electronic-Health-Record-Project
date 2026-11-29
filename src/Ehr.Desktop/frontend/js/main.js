@@ -1,0 +1,49 @@
+// The desktop screen, as native ES modules with no build step (index.html loads this one). It makes no network calls
+// (AGENTS.md): it asks the Rust side through its commands (src-tauri/src/main.rs), and redraws when the Rust side says
+// something changed. Phrases go in as text, never HTML. The lock covers it without clearing anything; Rust decides
+// when (lock.js). After the remote wipe, it shows only that everything here was deleted.
+//
+// Imports go one way: a module imports only modules after it in this list, so there are no cycles.
+//   main.js, sign-in.js, lock.js, status.js, views.js,
+//   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
+//   charts/state.js, charts/clock.js, state.js, tauri.js, dom.js
+// Nothing imports main.js: a module that needs a redraw calls refresh() from state.js, which runs the one below, and
+// charts/drafts.js and charts/recording.js show the chart again with reopenChart() from charts/state.js.
+
+import { views } from './views.js';
+import { renderSignIn } from './sign-in.js';
+import { applyLock, applyLockAndRedraw, setServerAnswered, showDeleted } from './lock.js';
+import { renderAccount, renderStatus, renderUpdate, renderVersion } from './status.js';
+import { holdLock } from './charts/recording.js';
+import { locked, setRefresh } from './state.js';
+import { call, listen } from './tauri.js';
+
+async function refresh() {
+  const view = await call('view');
+  if (view?.deleted) {
+    showDeleted(view.deletedProblem);
+    return;
+  }
+  if (view) {
+    setServerAnswered(view.status.server != null);
+    applyLock(view.lock);
+    // Under the lock, and while a sign-in the server ended waits for the lock (after a recording), the page stays
+    // exactly as it is, for the same clinician to come back to.
+    if (locked || view.lock.sessionOver) return;
+    const signedIn = view.status.account != null;
+    renderStatus(view.status, view.waiting);
+    renderVersion(view.version);
+    renderUpdate(view.update);
+    renderAccount(view.status.account, view.lock.clinician);
+    renderSignIn(view);
+    // Each view draws its part, in the registry's order (views.js).
+    for (const each of views) each.render?.(view, signedIn);
+  }
+}
+
+setRefresh(refresh);
+listen('lock', ({ payload }) => applyLockAndRedraw(payload));
+listen('changed', refresh);
+// A page loaded again holds no recording.
+holdLock(false);
+refresh();

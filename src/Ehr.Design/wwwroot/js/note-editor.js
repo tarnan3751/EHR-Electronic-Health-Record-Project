@@ -100,7 +100,7 @@
 
     // Quick text: a shortcut typed as a word of its own, then a space or a new line, becomes its phrase. `caret` is just
     // after that space. Shortcuts are stored in lowercase, so .NAD is .nad. Gives where the shortcut is and the phrase to
-    // put there, or nothing. The desktop app's drafts do the same (src/Ehr.Desktop/frontend/app.js).
+    // put there, or nothing. The desktop app's drafts do the same (src/Ehr.Desktop/frontend/js/charts/drafts.js).
     function expansion(text, caret, phrases) {
         if (caret < 2 || !/\s/.test(text[caret - 1])) return null;
         const end = caret - 1;
