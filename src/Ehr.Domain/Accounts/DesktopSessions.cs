@@ -15,9 +15,11 @@ namespace Ehr.Domain.Accounts;
 
 // The desktop app's sign-in (DesktopSession). Both factors at once, the same checks as the web sign-in (StaffSignIn),
 // then a token the app keeps and sends with every sync request; only its hash is stored. The account must have
-// finished its web setup first, since the authenticator is enrolled there, and must be a clinician: the desktop app
-// is for clinical work. A session ends when it expires, when the app signs out, or when the account's security stamp
-// changes, as at a password change. Every sign-in, unlock, refusal and sign-out goes in the audit log.
+// finished its web setup first, since the authenticator is enrolled there, and must be a clinician or an
+// administrator. An administrator's token reaches the lock, sign-out and quick text only; the offline charts, drafts and
+// recordings are a clinician's (EhrPolicies.DesktopClinician). A session ends when it expires, when the app signs out,
+// or when the account's security stamp changes, as at a password change. Every sign-in, unlock, refusal and sign-out
+// goes in the audit log.
 //
 // An administrator can revoke every desktop sign-in of an account at once (the expansion plan's step 20: a computer
 // holds only its latest token, and each 12-hour sign-in makes a new one, so sessions can't stand for computers). A
@@ -57,9 +59,9 @@ public sealed class DesktopSessions(
             return new(DesktopSignInOutcome.NotSetUp);
         }
 
-        if (!user.Roles.Contains(StaffRoles.Clinician))
+        if (!user.Roles.Contains(StaffRoles.Clinician) && !user.Roles.Contains(StaffRoles.Admin))
         {
-            return new(DesktopSignInOutcome.NotAClinician);
+            return new(DesktopSignInOutcome.NotAllowed);
         }
 
         if (!await signIn.VerifyCodeAsync(user, code, cancellationToken))
@@ -82,7 +84,7 @@ public sealed class DesktopSessions(
         db.DesktopSessions.Add(session);
         audit.Record(AuditActions.SignIn, actorId: user.Id, details: Details(session));
         await db.SaveChangesAsync(cancellationToken);
-        return new(DesktopSignInOutcome.SignedIn, token, session.ExpiresAt, user.DisplayName, user.Id);
+        return new(DesktopSignInOutcome.SignedIn, token, session.ExpiresAt, user.DisplayName, user.Id, user.Roles);
     }
 
     // The session behind a token and its account, or null when the session is over: no such token, expired, signed
@@ -208,7 +210,8 @@ public enum DesktopSignInOutcome
     // No authenticator yet, or a password still to change: the web sign-in comes first.
     NotSetUp,
 
-    NotAClinician,
+    // Neither a clinician nor an administrator.
+    NotAllowed,
 }
 
 public enum DesktopUnlockOutcome
@@ -222,8 +225,10 @@ public enum DesktopUnlockOutcome
     LockedOut,
 }
 
-// The outcome and, when signed in, the token the app keeps, the session's 30-day end, and whose it is.
-public sealed record DesktopSignIn(DesktopSignInOutcome Outcome, string? Token = null, DateTimeOffset? ExpiresAt = null, string? DisplayName = null, Guid? ClinicianId = null);
+// The outcome and, when signed in, the token the app keeps, the session's 30-day end, whose it is, and their roles.
+public sealed record DesktopSignIn(
+    DesktopSignInOutcome Outcome, string? Token = null, DateTimeOffset? ExpiresAt = null, string? DisplayName = null, Guid? AccountId = null,
+    IReadOnlyList<string>? Roles = null);
 
 public sealed record DesktopSignedIn(DesktopSession Session, StaffUser User)
 {

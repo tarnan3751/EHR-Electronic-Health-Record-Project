@@ -37,12 +37,10 @@
                     <td>@StaffModel.StatusOf(member)</td>
                     <td class="sc-table__actions">
                         <div class="sc-actions">
-                            @if (member.Roles.Contains(StaffRoles.Clinician))
-                            {
-                                @* Anyone's, their own included: the remote wipe for a lost laptop (DesktopSignIns). A link, since it
-                                   opens a page; the buttons beside it act at once, and none is the page's primary. *@
-                                <a asp-page="/Admin/DesktopSignIns" asp-route-id="@member.Id">Desktop sign-ins</a>
-                            }
+                            @* Anyone's, their own included, since clinicians and administrators both use the desktop app: the
+                               remote wipe for a lost laptop (DesktopSignIns). A link, since it opens a page; the buttons beside
+                               it act at once, and none is the page's primary. *@
+                            <a asp-page="/Admin/DesktopSignIns" asp-route-id="@member.Id">Desktop sign-ins</a>
                             @if (member.Id != Model.CurrentUserId)
                             {
                                 <form method="post" asp-page-handler="Reissue"><input type="hidden" name="id" value="@member.Id"><button class="sc-btn sc-btn--compact">New setup link</button></form>

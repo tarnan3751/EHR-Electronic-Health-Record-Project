@@ -56,10 +56,11 @@ async function refresh() {
     renderStatus(view.status, view.waiting);
     byId('version').textContent = `SwiftChart ${view.version}.`;
     renderUpdate(view.update);
-    renderAccount(view.status.account);
+    renderAccount(view.status.account, view.lock.clinician);
     show(byId('sign-in-notice'), view.signedOutBecause);
     byId('sign-in-servers').textContent = `Signs in to: ${view.servers.map(host).join(', ')}`;
-    renderOfflineAccess(view.offlineAvailable, signedIn);
+    // Only a clinician is told the offline charts can't be opened: no one else is offered them.
+    renderOfflineAccess(view.offlineAvailable, signedIn && view.lock.clinician);
     chartsUpdated = view.chartsUpdated;
     renderChartsUpdated();
     byId('clinical-waiting').textContent = view.clinicalWaiting
@@ -122,27 +123,32 @@ byId('update-dismiss').addEventListener('click', async () => {
 });
 byId('update-restart').addEventListener('click', () => call('restart_for_update'));
 
-// Signed out, the page is the sign-in alone: neither view, and no links to them.
-function renderAccount(account) {
+// Signed out, the page is the sign-in alone: neither view, and no links to them. An account that isn't a clinician's,
+// an administrator's, has no offline charts: neither the view nor its link, and the page is Quick text.
+function renderAccount(account, clinician) {
   const signedIn = account != null;
   byId('account').hidden = !signedIn;
   byId('account-name').textContent = account ?? '';
   byId('sign-in').hidden = signedIn;
   if (!signedIn) currentView = 'charts-view';
+  chartsOffered = clinician;
+  if (signedIn && !chartsOffered && currentView === 'charts-view') currentView = 'phrases';
   viewsOpen = signedIn;
   renderViews();
 }
 
 // The two views, chosen in the app bar as the web app's pages are (docs/brand: AppBar). Each link names its view's
-// element; Offline charts is the first, and the one a sign-in opens on.
+// element; Offline charts is the first, and the one a clinician's sign-in opens on.
 const viewLinks = [...byId('views').querySelectorAll('a')];
 let currentView = 'charts-view';
 let viewsOpen = false;
+let chartsOffered = true;
 
 function renderViews() {
   byId('views').hidden = !viewsOpen;
   for (const link of viewLinks) {
     const current = link.dataset.view === currentView;
+    link.hidden = link.dataset.view === 'charts-view' && !chartsOffered;
     if (current) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
     byId(link.dataset.view).hidden = !viewsOpen || !current;
@@ -848,11 +854,12 @@ const lockReasons = {
   offlineEnded: () => ['Locked.', ' Offline access expired.'],
 };
 
-// What only the form can't say: offline, the password alone opens the offline charts.
+// What only the form can't say: offline, the password alone opens the offline charts, or for an account with none,
+// the app.
 const lockHow = {
-  password: '',
-  signIn: 'Offline, your password alone opens the offline charts.',
-  signedOut: '',
+  password: () => '',
+  signIn: (view) => `Offline, your password alone opens ${view.clinician ? 'the offline charts' : 'SwiftChart'}.`,
+  signedOut: () => '',
 };
 
 function renderLock(view) {
@@ -864,7 +871,7 @@ function renderLock(view) {
   byId('lock-title').textContent = view.why === 'ended' ? 'Signed out' : 'Locked';
   show(byId('lock-how'), view.why === 'wrongPasswords'
     ? 'Sign in when the clinic\'s server can be reached.'
-    : lockHow[view.need]);
+    : lockHow[view.need](view));
   const full = view.need !== 'password';
   byId('lock-code-field').hidden = !full;
   byId('lock-submit').textContent = full ? 'Sign in' : 'Unlock';

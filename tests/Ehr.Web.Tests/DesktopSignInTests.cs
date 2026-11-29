@@ -360,15 +360,96 @@ public class DesktopSignInTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal("Finish setting up your account in the web app first.", await ProblemAsync(response));
     }
 
+    // An administrator signs in to the desktop app with both factors, as a clinician does, and is told their roles; their
+    // token reaches the lock, quick text on both servers, and sign-out, and is refused with a 403 wherever the desktop's
+    // patient data is: the offline charts, the drafts and offline dictation. Before, the sign-in was refused.
     [Fact]
-    public async Task An_admin_cannot_use_the_desktop_app()
+    public async Task An_administrator_signs_in_and_reaches_everything_but_patient_data()
     {
         var admin = await apps.CreateStaffAsync("Desktop Admin", StaffRoles.Admin);
+        var patient = await apps.InsertPatientAsync("Demo", "NotForAdmins");
 
         using var response = await apps.DesktopSignInResponseAsync(apps.OnPrem, admin, Totp.Code(admin.AuthenticatorKey));
 
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var signedIn = (await response.Content.ReadFromJsonAsync<SignInResponse>(JsonSerializerOptions.Web, Cancel))!;
+        Assert.Equal([StaffRoles.Admin], signedIn.Roles);
+        // The lock's record is kept under the account, for the session's 30 days, as a clinician's is.
+        Assert.Equal(admin.Id, signedIn.OfflineAccess.ClinicianId);
+        Assert.Equal(signedIn.ExpiresAt.ToUnixTimeSeconds(), signedIn.OfflineAccess.ExpiresUnixSeconds);
+        Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.SignIn, actorId: admin.Id));
+        var token = signedIn.Token;
+
+        foreach (var path in new[]
+        {
+            "/api/desktop/offline-panel", "/api/desktop/drafts/pull", "/api/desktop/drafts/push",
+            $"/api/desktop/offline-dictation/start?patient={patient}",
+        })
+        {
+            using var refused = await PostAsync(apps.OnPrem, path, token);
+            Assert.True(HttpStatusCode.Forbidden == refused.StatusCode, $"{path}: {(int)refused.StatusCode}");
+        }
+
+        Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: admin.Id));
+        using (var onPrem = await GetAsync(apps.OnPrem, Sync, token))
+        using (var cloud = await GetAsync(apps.Cloud, Sync, token))
+        {
+            Assert.Equal(HttpStatusCode.OK, onPrem.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, cloud.StatusCode);
+        }
+
+        var client = CreateClient(apps.OnPrem);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using (var pushed = await client.PostAsJsonAsync("/api/sync/quick-texts", new
+        {
+            operations = new[] { new { key = Guid.NewGuid(), id = Guid.NewGuid(), baseVersion = (long?)null, shortcut = ".adminphrase", body = "Added from an administrator's desktop." } },
+        }, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.OK, pushed.StatusCode);
+            Assert.Contains("\"applied\"", await pushed.Content.ReadAsStringAsync(Cancel));
+        }
+
+        using (var unlocked = await client.PostAsJsonAsync("/api/desktop/unlock", new { password = admin.Password }, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, unlocked.StatusCode);
+        }
+
+        Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.Unlock, actorId: admin.Id));
+        using var signedOut = await PostAsync(apps.OnPrem, "/api/desktop/sign-out", token);
+        Assert.Equal(HttpStatusCode.NoContent, signedOut.StatusCode);
+        Assert.Equal(1, await apps.AuditEventsAsync(AuditActions.SignOut, actorId: admin.Id));
+    }
+
+    // A clinician is told their roles too; one who is an administrator as well is a clinician, and reaches the offline
+    // charts.
+    [Fact]
+    public async Task A_clinician_is_told_their_roles_and_reaches_the_offline_charts()
+    {
+        var clinician = await apps.CreateStaffAsync("Dr. Roles", StaffRoles.Clinician);
+        var both = await apps.CreateStaffAsync("Dr. Admin Roles", StaffRoles.Admin, StaffRoles.Clinician);
+
+        foreach (var (account, roles) in new[] { (clinician, new[] { StaffRoles.Clinician }), (both, new[] { StaffRoles.Admin, StaffRoles.Clinician }) })
+        {
+            using var response = await apps.DesktopSignInResponseAsync(apps.OnPrem, account, Totp.Code(account.AuthenticatorKey));
+            var signedIn = (await response.Content.ReadFromJsonAsync<SignInResponse>(JsonSerializerOptions.Web, Cancel))!;
+            Assert.Equal(roles, signedIn.Roles);
+            Assert.Equal(account.Id, signedIn.OfflineAccess.ClinicianId);
+            using var panel = await PostAsync(apps.OnPrem, "/api/desktop/offline-panel", signedIn.Token);
+            Assert.Equal(HttpStatusCode.OK, panel.StatusCode);
+        }
+    }
+
+    // An account with neither staff role, which the Staff page never makes, is refused, saying why, and gets no session.
+    [Fact]
+    public async Task An_account_with_no_staff_role_cannot_use_the_desktop_app()
+    {
+        var account = await apps.CreateStaffAsync("Desktop No Role");
+
+        using var response = await apps.DesktopSignInResponseAsync(apps.OnPrem, account, Totp.Code(account.AuthenticatorKey));
+
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal("This account can't use the desktop app.", await ProblemAsync(response));
+        Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.SignIn, actorId: account.Id));
     }
 
     [Fact]

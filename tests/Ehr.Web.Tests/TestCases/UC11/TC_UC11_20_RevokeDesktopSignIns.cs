@@ -12,13 +12,15 @@ namespace Ehr.Web.Tests.TestCases.UC11;
 // Purpose / scenario: The remote wipe's first half (the expansion plan's step 20): an administrator opens a clinician's
 //   desktop sign-ins from the staff page, reads what revoking them loses, and revokes them all at once; each token is
 //   then refused with the wipe's marker, the revocation is recorded, and the clinician can sign in again. An
-//   administrator who is also a clinician does the same for their own account, whose laptop it may be.
+//   administrator who is also a clinician does the same for their own account, whose laptop it may be. An
+//   administrator's desktop sign-ins, who uses the desktop app too, are revoked the same way.
 // Type: Functional (successful flow)
 // Requirements: proposed FR-69
 // Use case: UC 11, Sign in with multi-factor authentication
 // Preconditions: Dr. Lost Laptop, a clinician, signed in to the desktop app twice (two computers, or two 12-hour
 //   sign-ins); a third session of theirs signed out. Wipe Admin, an administrator; Admin Clinician, an administrator
-//   and clinician, signed in to the desktop app once. All on the on-site app.
+//   and clinician, signed in to the desktop app once; Admin Laptop, an administrator, signed in to the desktop app
+//   once. All on the on-site app.
 // Inputs and system conditions: GET /admin/staff and /admin/staff/{id}/desktop; POST the latter; GET
 //   /api/sync/quick-texts with each token.
 // Test data: none beyond the accounts.
@@ -27,11 +29,13 @@ namespace Ehr.Web.Tests.TestCases.UC11;
 //   2. Select "Revoke and delete".
 //   3. Sync with each of Dr. Lost Laptop's tokens; sign in to the desktop app as them again, and sync.
 //   4. As Admin Clinician, open their own desktop sign-ins and revoke them; sync with their token.
-// Expected result: Step 1: a "Desktop sign-ins" link for each clinician, the administrator's own included; the page
+//   5. As Wipe Admin, revoke Admin Laptop's desktop sign-ins; sync and unlock with their token.
+// Expected result: Step 1: a "Desktop sign-ins" link for each account, the administrator's own included; the page
 //   counts 2 sign-ins and says what is lost. Step 2: back on the staff page, saying they are revoked; one
 //   desktop_revoked event by Wipe Admin for the account. Step 3: both tokens 401 with "Ehr-Sign-In: revoked", the
 //   signed-out one 401 without it; the new sign-in syncs. Step 4: the page is theirs to use; their token is refused with
-//   the marker, and their web session carries on.
+//   the marker, and their web session carries on. Step 5: the page counts 1 sign-in; both requests 401 with
+//   "Ehr-Sign-In: revoked".
 // Creator: Tahseen Arnan
 public class TC_UC11_20_RevokeDesktopSignIns(WebApps apps) : IClassFixture<WebApps>
 {
@@ -55,7 +59,7 @@ public class TC_UC11_20_RevokeDesktopSignIns(WebApps apps) : IClassFixture<WebAp
         // 1.
         var staff = await admin.Client.GetStringAsync("/admin/staff", Cancel);
         Assert.Contains($"href=\"/admin/staff/{clinician.Id}/desktop\">Desktop sign-ins</a>", staff);
-        Assert.DoesNotContain($"/admin/staff/{adminAccount.Id}/desktop", staff);
+        Assert.Contains($"href=\"/admin/staff/{adminAccount.Id}/desktop\">Desktop sign-ins</a>", staff);
         var page = await admin.Client.GetStringAsync($"/admin/staff/{clinician.Id}/desktop", Cancel);
         Assert.Contains("Dr. Lost Laptop has 2 active desktop sign-ins.", Words(page));
         Assert.Contains("Unsent drafts and recordings are lost.", Words(page));
@@ -105,7 +109,25 @@ public class TC_UC11_20_RevokeDesktopSignIns(WebApps apps) : IClassFixture<WebAp
             Assert.Equal([DesktopTokenHandler.Revoked], refusedOwn.Headers.GetValues(DesktopTokenHandler.SignInHeader));
         }
 
-        using var stillSignedIn = await self.Client.GetAsync("/admin/staff", Cancel);
-        Assert.Equal("/admin/staff", PathOf(stillSignedIn));
+        using (var stillSignedIn = await self.Client.GetAsync("/admin/staff", Cancel))
+        {
+            Assert.Equal("/admin/staff", PathOf(stillSignedIn));
+        }
+
+        // 5.
+        var laptopAdmin = await apps.CreateStaffAsync("Admin Laptop", StaffRoles.Admin);
+        var laptop = await apps.DesktopSignInAsync(apps.OnPrem, laptopAdmin);
+        Assert.Contains("Admin Laptop has 1 active desktop sign-in.", Words(await admin.Client.GetStringAsync($"/admin/staff/{laptopAdmin.Id}/desktop", Cancel)));
+        using (var revokedAdmin = await PostFormAsync(admin.Client, $"/admin/staff/{laptopAdmin.Id}/desktop", $"/admin/staff/{laptopAdmin.Id}/desktop"))
+        {
+            Assert.Contains("Admin Laptop's desktop sign-ins are revoked.", Words(await ReadAsync(revokedAdmin)));
+        }
+
+        foreach (var (method, path) in new[] { (HttpMethod.Get, Sync), (HttpMethod.Post, "/api/desktop/unlock") })
+        {
+            using var refused = await SendAsync(apps.OnPrem, method, path, laptop);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.Equal([DesktopTokenHandler.Revoked], refused.Headers.GetValues(DesktopTokenHandler.SignInHeader));
+        }
     }
 }

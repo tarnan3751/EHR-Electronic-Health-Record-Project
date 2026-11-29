@@ -21,8 +21,13 @@ public static class EhrPolicies
     // The portal: a patient account, which always belongs to one patient.
     public const string Patient = "Patient";
 
-    // The APIs the desktop app calls, with its session token: a clinician's account only.
+    // The APIs the desktop app calls, with its session token: a clinician's or an administrator's account. The lock,
+    // sign-out and quick text, which hold nothing that is PHI.
     public const string Desktop = "Desktop";
+
+    // The desktop app's patient data, with its session token: a clinician's account only. The offline charts, the
+    // drafts written on them and the recordings made there.
+    public const string DesktopClinician = "DesktopClinician";
 
     public static AuthorizationOptions AddEhrPolicies(this AuthorizationOptions options)
     {
@@ -44,6 +49,10 @@ public static class EhrPolicies
             // sees is decided page by page from PortalSubject, and by row-level security.
             .RequireAssertion(context => context.User.IsPortalAccount()));
         options.AddPolicy(Desktop, policy => policy
+            .AddAuthenticationSchemes(AccountSchemes.Desktop)
+            .RequireAuthenticatedUser()
+            .RequireRole(StaffRoles.Clinician, StaffRoles.Admin));
+        options.AddPolicy(DesktopClinician, policy => policy
             .AddAuthenticationSchemes(AccountSchemes.Desktop)
             .RequireAuthenticatedUser()
             .RequireRole(StaffRoles.Clinician));

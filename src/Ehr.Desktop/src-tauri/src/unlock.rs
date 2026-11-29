@@ -28,7 +28,8 @@ pub const WAIT_SECONDS: i64 = 15 * 60;
 /// Wrong passwords in a row, checked here, before only a full sign-in opens the lock.
 pub const WRONG_BEFORE_SIGN_IN: u32 = 10;
 
-/// One row at most: the clinician signed in on this computer. Times are seconds since 1970 by this computer's clock.
+/// One row at most: the person signed in on this computer, a clinician or an administrator. Times are seconds since
+/// 1970 by this computer's clock.
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS desktop_unlock (
         clinician_id TEXT PRIMARY KEY,
@@ -42,7 +43,7 @@ const SCHEMA: &str = "
     );
 ";
 
-/// The lock's record of the clinician signed in here.
+/// The lock's record of the person signed in here. `clinician_id` is their account's id, an administrator's too.
 #[derive(Debug, PartialEq)]
 pub struct Account {
     pub clinician_id: Uuid,

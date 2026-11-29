@@ -11,7 +11,7 @@ namespace Ehr.Web.Areas.Clinical.Pages.Admin;
 // Staff accounts, for admins: who there is, creating one, and looking after one. A new account gets a one-time setup
 // link, shown once, which the admin passes on; the person chooses their password with it and enrolls an authenticator
 // at their first sign-in. The same link serves a forgotten password; a lost phone or device gets the authenticator
-// reset, which removes the account's passkeys too (step 19); and a person who leaves has the account disabled. An admin does none of these to their own account. A clinician's desktop sign-ins, their own included, are revoked from their own page (DesktopSignIns). Nothing here is PHI.
+// reset, which removes the account's passkeys too (step 19); and a person who leaves has the account disabled. An admin does none of these to their own account. An account's desktop sign-ins, their own included, are revoked from their own page (DesktopSignIns). Nothing here is PHI.
 public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) : PageModel
 {
     public IReadOnlyList<StaffUser> Staff { get; private set; } = [];
@@ -52,10 +52,9 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
     public Task<IActionResult> OnPostDisableAsync(Guid id) => ActOnAsync(id, async member =>
     {
         await accounts.DisableAsync(member, HttpContext.RequestAborted);
-        // Disabling ends a clinician's desktop sign-ins but deletes nothing on their computers: revoking them does,
-        // before or after (DesktopSignIns, the expansion plan's step 20).
-        Message = $"{member.DisplayName} is disabled."
-            + (member.Roles.Contains(StaffRoles.Clinician) ? " Revoke their desktop sign-ins now." : "");
+        // Disabling ends the account's desktop sign-ins, a clinician's or an administrator's, but deletes nothing on
+        // their computers: revoking them does, before or after (DesktopSignIns, the expansion plan's step 20).
+        Message = $"{member.DisplayName} is disabled. Revoke their desktop sign-ins now.";
         return null;
     });
 

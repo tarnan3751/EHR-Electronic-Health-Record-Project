@@ -63,6 +63,8 @@ const BATCH: usize = 100;
 const PROBE: &str = "/api/sync/quick-texts?since=18446744073709551615";
 /// Said of an ended session: the window's lock asks for a full sign-in (main.rs).
 const ENDED: &str = "Signed out. Sign in again.";
+/// Said of the offline charts to an account that isn't a clinician's; the page doesn't offer them (frontend/app.js).
+const NOT_A_CLINICIAN: &str = "Offline charts are for clinicians.";
 
 pub struct Sync {
     http: Client,
@@ -199,8 +201,9 @@ impl Sync {
         })
     }
 
-    /// The clinician the kept session is for, however old it is; none while signed out.
-    pub fn clinician(&self) -> Option<Uuid> {
+    /// The account the kept session is for, a clinician's or an administrator's, however old it is; none while signed
+    /// out.
+    pub fn account_id(&self) -> Option<Uuid> {
         self.session()
             .as_ref()
             .and_then(|session| session.offline_access.as_ref())
@@ -247,22 +250,47 @@ impl Sync {
         self.session().as_ref().is_some_and(|session| session.ended)
     }
 
-    /// The name of the clinician signed in, for the page; none while signed out.
+    /// The name of the person signed in, for the page; none while signed out.
     pub fn account(&self) -> Option<String> {
         self.session()
             .as_ref()
             .map(|session| session.display_name.clone())
     }
 
+    /// Whether the kept session is a clinician's, who has offline charts; false while signed out.
+    pub fn is_clinician(&self) -> bool {
+        self.session().as_ref().is_some_and(Session::is_clinician)
+    }
+
     pub fn offline_available(&self) -> bool {
         self.with_clinician(None, |_| Ok(())).is_ok()
     }
 
-    /// Hold the session lock during a local read or write so a concurrent sign-out
-    /// cannot change which clinician owns it. Callers acquire the store lock first.
+    /// with_account, for a clinician's session only: the offline charts, drafts and recordings, which the server keeps
+    /// to clinicians (EhrPolicies.DesktopClinician). Nothing is asked of the server for any other session.
     pub fn with_clinician<T>(
         &self,
         token: Option<&str>,
+        action: impl FnOnce(Uuid) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_session(token, true, action)
+    }
+
+    /// Hold the session lock during a local read or write so a concurrent sign-out cannot change which account owns
+    /// it, a clinician's or an administrator's, while its 30 days last: the lock's record. Callers acquire the store
+    /// lock first.
+    pub fn with_account<T>(
+        &self,
+        token: Option<&str>,
+        action: impl FnOnce(Uuid) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_session(token, false, action)
+    }
+
+    fn with_session<T>(
+        &self,
+        token: Option<&str>,
+        clinician: bool,
         action: impl FnOnce(Uuid) -> Result<T, String>,
     ) -> Result<T, String> {
         let session = self.session();
@@ -270,6 +298,9 @@ impl Sync {
             .as_ref()
             .filter(|current| token.is_none_or(|token| token == current.token.as_str()))
             .ok_or_else(|| "Sign in as a clinician to use offline charts.".to_owned())?;
+        if clinician && !current.is_clinician() {
+            return Err(NOT_A_CLINICIAN.to_owned());
+        }
         if current.ended {
             return Err(ENDED.to_owned());
         }
@@ -1697,6 +1728,115 @@ mod tests {
         session
     }
 
+    /// An administrator's session, whose roles don't include "Clinician": a round syncs quick text and asks nothing of
+    /// the routes the server keeps to clinicians (the offline charts, drafts and recordings), even with a chart, a
+    /// draft and a recording kept here under the account; a download asks nothing either. The lock still takes the
+    /// session, for its 30 days.
+    #[tokio::test]
+    async fn a_session_without_clinician_access_makes_no_clinician_only_requests() {
+        let account = Uuid::now_v7();
+        let patient = Uuid::now_v7();
+        let store = memory_store();
+        {
+            let mut local = store::lock(&store);
+            local
+                .replace_panel(
+                    account,
+                    &[Chart {
+                        id: patient,
+                        name: "Synthetic Patient".to_owned(),
+                        mrn: "SYN1".to_owned(),
+                        birth_date: "1980-01-01".to_owned(),
+                        gender: "unknown".to_owned(),
+                        allergies: vec![],
+                        medications: vec![],
+                        conditions: vec![],
+                        visits: vec![],
+                        sensitive_not_kept: 0,
+                        allergy_status: None,
+                        notes: vec![],
+                        clinic_time_zone: None,
+                    }],
+                )
+                .unwrap();
+            local
+                .save_clinical_draft(account, patient, "Synthetic draft")
+                .unwrap();
+            local
+                .save_recording(account, patient, "audio/webm;codecs=opus", b"abcde")
+                .unwrap();
+            local.add(".mine", "Added here").unwrap();
+        }
+        let mut admin = session();
+        admin["offlineAccess"] =
+            json!({ "clinicianId": account, "expiresUnixSeconds": 4_102_444_800u64 });
+        admin["roles"] = json!(["Admin"]);
+        let server = FakeServer::start(|request| {
+            if request.0.contains(PATH) {
+                server_that_applies(request)
+            } else {
+                (403, "{}".to_owned())
+            }
+        });
+        let client = client_with(&[&server.url], &credentials(Some(admin)));
+
+        let report = client.round(&store).await;
+        let downloaded = client.download_panel().await;
+
+        assert_eq!(
+            report,
+            Report {
+                server: Some(server.url.clone()),
+                problem: None
+            }
+        );
+        let requests: Vec<_> = server
+            .requests()
+            .into_iter()
+            .map(|(method, _, _)| method)
+            .collect();
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        assert!(
+            requests.iter().all(|method| method.contains(PATH)),
+            "{requests:?}"
+        );
+        assert_eq!(downloaded.err().as_deref(), Some(NOT_A_CLINICIAN));
+        assert!(!client.is_clinician());
+        assert!(!client.offline_available());
+        assert_eq!(
+            client.with_clinician(None, Ok).err().as_deref(),
+            Some(NOT_A_CLINICIAN)
+        );
+        assert_eq!(client.with_account(None, Ok), Ok(account));
+        assert_eq!(client.account_id(), Some(account));
+        assert!(client.offline_until().is_some());
+    }
+
+    /// A session is a clinician's when its roles say so, with an administrator's too, or when it says nothing of roles,
+    /// as a session from an older server, which signed in clinicians only, doesn't.
+    #[test]
+    fn whose_session_is_a_clinicians() {
+        for (roles, clinician) in [
+            (None, true),
+            (Some(json!(["Clinician"])), true),
+            (Some(json!(["Admin", "Clinician"])), true),
+            (Some(json!(["Admin"])), false),
+            (Some(json!([])), false),
+        ] {
+            let mut signed_in = offline_session();
+            if let Some(roles) = &roles {
+                signed_in["roles"] = roles.clone();
+            }
+            let client = client_with(&[], &credentials(Some(signed_in)));
+            assert_eq!(client.is_clinician(), clinician, "{roles:?}");
+            assert_eq!(client.offline_available(), clinician, "{roles:?}");
+        }
+        assert!(
+            !client_with(&[], &credentials(None)).is_clinician(),
+            "signed out"
+        );
+    }
+
     /// TC-UC8-08 (proposed FR-68, FR-24): a token refused because the sign-in's 12 hours are over keeps the session and
     /// the offline charts open on this computer, says a sign-in is needed, and tells the lock once; nothing is sent.
     #[tokio::test]
@@ -1880,7 +2020,8 @@ mod tests {
         assert!(parse_servers(BUILT_IN_SERVERS, true).is_ok());
     }
 
-    /// The server answers 403 when the account isn't a clinician's.
+    /// The server answers 403 when the token's account may not have what was asked for (a clinician's patient data, or
+    /// anything for an account that is neither a clinician nor an administrator).
     #[tokio::test]
     async fn a_forbidden_round_keeps_the_session() {
         let server = FakeServer::start(|_| (403, "{}".to_owned()));

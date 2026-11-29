@@ -11,7 +11,8 @@ using Npgsql;
 
 namespace Ehr.Web.Api.Desktop;
 
-// Both routes belong to the Desktop bearer policy and are POSTs so the cloud forwards them to the primary.
+// Both routes belong to the desktop group's DesktopClinician policy, a clinician's token only, and are POSTs so the cloud
+// forwards them to the primary.
 static class DraftSyncApi
 {
     public static void MapDraftSync(this RouteGroupBuilder desktop)

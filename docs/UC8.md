@@ -31,9 +31,17 @@ busy the app is, as a web sign-in does (Tahseen's ruling 11b of 25 November 2026
   `offlineAccess`); signing out; and an administrator ending a session by disabling the account. Remote wipe and what
   happens when the 30 days run out offline are step 20's (below, and `docs/UC7.md`).
 
+## An administrator's sign-in syncs quick text only
+
+An administrator signed in to the desktop app (`docs/UC11.md`) syncs quick text, on either site, as the Quick text page
+is open to them on the web. The draft sync, the offline charts' download and offline dictation take the
+`DesktopClinician` policy as well as `Desktop`, and refuse an administrator's token with a 403; the app never sends
+them for a sign-in that isn't a clinician's, so its sync round makes no such request and shows no problem
+(`sync.rs`, `a_session_without_clinician_access_makes_no_clinician_only_requests`).
+
 ## A revoked sign-in's token says so (the plan's step 20)
 
-An administrator can revoke a clinician's desktop sign-ins (`docs/UC11.md`). From then on every desktop and sync
+An administrator can revoke an account's desktop sign-ins (`docs/UC11.md`). From then on every desktop and sync
 request with one of their tokens, on either site, is refused with a 401 carrying `Ehr-Sign-In: revoked`: the remote
 wipe's marker, on which the app deletes what it keeps on that computer (`docs/UC7.md`). The marker comes first,
 whatever else is true of the session: its 12 hours or its 30 days past, its password changed, its account disabled or
