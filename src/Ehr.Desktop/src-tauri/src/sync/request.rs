@@ -150,6 +150,23 @@ impl Sync {
             .await
     }
 
+    /// A write of raw bytes in `media_type`, such as a chunk of a recording: as `post`, it happens at most once.
+    pub async fn post_bytes<T: DeserializeOwned>(
+        &self,
+        doing: &str,
+        path: &str,
+        media_type: &str,
+        body: &[u8],
+    ) -> Result<Answered<T>, Failure> {
+        self.request(doing, Sent::Once, |server| {
+            self.http
+                .post(format!("{server}{path}"))
+                .header(reqwest::header::CONTENT_TYPE, media_type)
+                .body(body.to_vec())
+        })
+        .await
+    }
+
     /// A POST that only reads, and so is safe to send twice: passed over to the next server after a 5xx or a lost
     /// answer, as `get` is. It exists because the server makes some reads POSTs so that the cloud app forwards them to
     /// the clinic's server, where the chart reads are audited: the offline-panel download is one. Never for a write:
@@ -310,6 +327,14 @@ async fn server_words(response: Response) -> Option<String> {
         .map(|refusal| refusal.problem)
 }
 
+/// The words of a refusal that is neither a `Refusal` nor a ValidationProblem: a message, or a list of errors.
+#[derive(serde::Deserialize)]
+struct Said {
+    message: Option<String>,
+    #[serde(default)]
+    errors: Vec<String>,
+}
+
 /// A refusal in the server's words: a `Refusal` (`{"problem": …}`), as sign-in reads one, or ASP.NET's ValidationProblem
 /// (`{"errors": {"field": ["message"]}}`), its messages together in field order; with neither, the status. A `copy`
 /// beside them is read on its own, so a body whose copy isn't understood still gives its words.
@@ -335,6 +360,13 @@ async fn refused(doing: &str, status: StatusCode, response: Response) -> Failure
             .collect::<Vec<_>>()
             .join(" ");
         (problem, validation.errors)
+    } else if let Ok(said) = serde_json::from_slice::<Said>(&body)
+        && let Some(words) = said
+            .message
+            .or_else(|| (!said.errors.is_empty()).then(|| said.errors.join(" ")))
+    {
+        // The dictation API's refusals: `{"error", "message"}`, and its reviews' `{"errors": ["…"]}`.
+        (words, BTreeMap::new())
     } else {
         (
             format!("Couldn't {doing}. The server answered {status}."),

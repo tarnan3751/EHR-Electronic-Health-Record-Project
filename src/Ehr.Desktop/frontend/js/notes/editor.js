@@ -7,6 +7,7 @@
 
 import { ask, announced, failureNotice, link } from '../admin/common.js';
 import { el, notice } from '../dom.js';
+import { holdLock } from '../charts/recording.js';
 import { signingOut } from '../patients/parts.js';
 import { expandTyped } from '../quick-text.js';
 import { locked } from '../state.js';
@@ -47,11 +48,11 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
     } else if (draft.origin === 'body') {
       holder.append(notice('Check before signing.', 'All the text from the desktop app is in Subjective. Sort it into the four sections.', 'warning'));
     }
-    holder.append(editorForm(nav, draft, { openSign, openDiscard }));
+    holder.append(editorForm(nav, draft, { openSign, openDiscard, openReview }));
   };
 }
 
-function editorForm(nav, draft, { openSign, openDiscard }) {
+function editorForm(nav, draft, { openSign, openDiscard, openReview }) {
   const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
   const errors = el('div', { className: 'sc-notice sc-notice--danger', hidden: true, tabIndex: -1 });
   errors.setAttribute('role', 'alert');
@@ -94,6 +95,12 @@ function editorForm(nav, draft, { openSign, openDiscard }) {
   const signButton = el('button', { type: 'button', className: 'sc-btn sc-btn--primary', textContent: 'Sign note…' });
   const discardButton = el('button', { type: 'button', className: 'sc-btn sc-btn--quiet', textContent: 'Discard draft…' });
   form.append(el('div', { className: 'sc-actions' }, saveButton, signButton, discardButton, status));
+  // "Dictate into this draft", as on the web, while no dictation waits on it.
+  if (!draft.dictationWaiting) form.prepend(dictation(nav, draft, { saveFirst: async () => {
+    if (pending) await pending;
+    if (revision !== savedRevision) await save(false);
+    return revision === savedRevision ? version : null;
+  }, closedNow: () => closed, openReview }));
 
   // As the web editor: each change saved 750 ms after typing stops, one save at a time, each with the version the one
   // before had acknowledged; a refusal for the version (or a draft gone) stops saving until the clinician acts; a save
@@ -312,4 +319,92 @@ function vitalsHelper(nav, draft, objective) {
     status.textContent = 'Vital signs added to Objective.';
   });
   return [el('div', { className: 'sc-actions' }, ask_), offer, status];
+}
+
+// "Dictate into this draft": what is typed saved first; then the microphone, in the web view's own recording format
+// (never a fixed one: the server normalizes it), up to the dictation's 3 minutes, holding the lock off while it lasts,
+// as the offline recorder does; then sent through notes.rs, which starts the dictation as a review of this draft, sends
+// it, and stages the result; and the review opens. Left before it is sent, the recording goes, unsent.
+const DICTATION_SECONDS = 180;
+
+function dictation(nav, draft, { saveFirst, closedNow, openReview }) {
+  const control = el('button', { type: 'button', className: 'sc-btn', textContent: 'Dictate into this draft' });
+  const status = el('p', { className: 'sc-status' });
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  const place = el('div');
+  let recorder = null;
+  let cancelled = false;
+
+  control.addEventListener('click', async () => {
+    if (recorder?.state === 'recording') {
+      recorder.stop();
+      return;
+    }
+    control.disabled = true;
+    place.replaceChildren();
+    const version = await saveFirst();
+    if (version == null) {
+      control.disabled = false;
+      place.replaceChildren(announced(notice('Not dictated.', 'Save the draft first.', 'danger'), 'danger'));
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      control.disabled = false;
+      status.textContent = 'Microphone unavailable. Check the microphone permission.';
+      return;
+    }
+    const parts = [];
+    recorder = new MediaRecorder(stream);
+    recorder.addEventListener('dataavailable', ({ data }) => {
+      if (data.size) parts.push(data);
+    });
+    let timer;
+    recorder.addEventListener('stop', async () => {
+      clearTimeout(timer);
+      stream.getTracks().forEach((track) => track.stop());
+      holdLock(false);
+      const type = parts[0]?.type || recorder.mimeType;
+      recorder = null;
+      if (cancelled || closedNow() || !control.isConnected) return;
+      control.disabled = true;
+      control.textContent = 'Dictate into this draft';
+      const audio = new Blob(parts, { type });
+      if (audio.size === 0) {
+        status.textContent = '';
+        place.replaceChildren(announced(notice('Not dictated.', 'The recording is empty.', 'danger'), 'danger'));
+        control.disabled = false;
+        return;
+      }
+      status.textContent = 'Sending the dictation…';
+      const bytes = Array.from(new Uint8Array(await audio.arrayBuffer()));
+      const done = await ask('notes_dictate', { patient: nav.patient.id, draftId: draft.id, version, mediaType: type, audio: bytes });
+      status.textContent = '';
+      if (done.value) return openReview(done.value.reviewId);
+      control.disabled = false;
+      // Not confirmed, or stopped part way: the draft drawn again says where it got to ("Dictation not reviewed").
+      if (done.failed.kind === 'unknown' || done.failed.kind === 'problem') return nav.redraw({ warning: failureNotice(done.failed, 'Not dictated.') });
+      place.replaceChildren(failureNotice(done.failed, 'Not dictated.') ?? '');
+    });
+    // The editor closed while recording: the recording goes, unsent.
+    const watch = new MutationObserver(() => {
+      if (control.isConnected) return;
+      watch.disconnect();
+      cancelled = true;
+      if (recorder?.state === 'recording') recorder.stop();
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    recorder.start();
+    holdLock(true);
+    timer = setTimeout(() => {
+      if (recorder?.state === 'recording') recorder.stop();
+    }, DICTATION_SECONDS * 1000);
+    control.textContent = 'Stop and send';
+    control.disabled = false;
+    status.textContent = 'Dictating. Stops at 3 minutes.';
+  });
+  return el('div', {}, el('div', { className: 'sc-actions' }, control), status, place);
 }

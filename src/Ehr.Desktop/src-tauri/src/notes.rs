@@ -679,6 +679,135 @@ async fn dismiss(
     .await
 }
 
+// Dictating into a draft, through the dictation API's routes for the desktop (DictationApi.MapOfflineDictation, under
+// /api/desktop/offline-dictation, for a patient on the clinician's panel): the same routes the web's Dictate page uses
+// for a note, with the desktop's token.
+
+/// The dictation API's routes for the desktop, for `patient`, with a chunk's number when given.
+fn dictation_path(route: &str, patient: Uuid, seq: Option<usize>) -> String {
+    let mut path = format!("/api/desktop/offline-dictation/{route}?patient={patient}");
+    if let Some(seq) = seq {
+        path.push_str(&format!("&seq={seq}"));
+    }
+    path
+}
+
+/// The largest chunk the API takes (DictationApi.MaxChunkBytes).
+const MAX_CHUNK_BYTES: usize = 2 * 1024 * 1024;
+
+/// How many times staging is asked again while the service says the result is still being prepared; each ask waits
+/// up to 10 seconds for it at the server.
+const STAGE_ASKS: usize = 6;
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct ForNote {
+    review_id: Uuid,
+    patient_id: Uuid,
+    draft_id: Uuid,
+    version: i64,
+    spoken_language: &'static str,
+}
+
+/// The dictation bound to its review (DictationReviewApi's BoundSession).
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Bound {
+    session_id: String,
+    max_chunk_bytes: usize,
+    review_id: Uuid,
+}
+
+#[derive(Serialize, Debug)]
+struct Stage {
+    version: i64,
+}
+
+/// The review a dictation was staged as, for the review screen.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Dictated {
+    pub review_id: Uuid,
+}
+
+/// A recording made on this computer, in the web view's own format (`media_type`, never a fixed one: the server
+/// normalizes it), dictated into `draft` at `version`: started as a review of that draft, sent in the service's chunk
+/// size, stopped, and staged as a review once the service has sorted it. Each request is a write sent once; one that
+/// fails leaves the dictation where it got to, which the draft's editor then shows ("Dictation not reviewed").
+async fn dictate(
+    sync: &Sync,
+    (patient, draft): (Uuid, Uuid),
+    version: i64,
+    media_type: &str,
+    audio: &[u8],
+) -> Result<Dictated, Failed> {
+    if audio.is_empty() || !media_type.starts_with("audio/") {
+        return Err(Failed::Problem {
+            words: "Not dictated. The recording is empty or isn't audio.".to_owned(),
+        });
+    }
+    let review_id = Uuid::now_v7();
+    let start = ForNote {
+        review_id,
+        patient_id: patient,
+        draft_id: draft,
+        version,
+        spoken_language: "en",
+    };
+    let bound: Bound = post(
+        sync,
+        "start the dictation",
+        &dictation_path("for-note", patient, None),
+        &start,
+    )
+    .await?;
+    let session_ok = (16..=64).contains(&bound.session_id.len())
+        && bound
+            .session_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if bound.review_id != review_id || !session_ok || bound.max_chunk_bytes == 0 {
+        return Err(Failed::Problem {
+            words: "The dictation's answer wasn't understood.".to_owned(),
+        });
+    }
+    let session = bound.session_id;
+    for (seq, chunk) in audio
+        .chunks(bound.max_chunk_bytes.min(MAX_CHUNK_BYTES))
+        .enumerate()
+    {
+        let _: serde_json::Value = asking::post_bytes(
+            sync,
+            Role::Clinician,
+            "send the dictation",
+            &dictation_path(&format!("{session}/audio"), patient, Some(seq)),
+            media_type,
+            chunk,
+        )
+        .await?;
+    }
+    let _: serde_json::Value = asking::post(
+        sync,
+        Role::Clinician,
+        "finish the dictation",
+        &dictation_path(&format!("{session}/stop"), patient, None),
+        crate::sync::request::NO_BODY,
+    )
+    .await?;
+    let stage = dictation_path(&format!("review/{review_id}/stage"), patient, None);
+    for ask in 1..=STAGE_ASKS {
+        match post::<_, serde_json::Value>(sync, "prepare the review", &stage, &Stage { version })
+            .await
+        {
+            Ok(_) => return Ok(Dictated { review_id }),
+            Err(Failed::Refused { words, .. })
+                if words.contains("still being prepared") && ask < STAGE_ASKS => {}
+            Err(failed) => return Err(failed),
+        }
+    }
+    unreachable!("the last ask returns")
+}
+
 // The commands, one per request, each through `asked!` (asking.rs): the lock checked before and after, the answer only
 // for the session that asked.
 
@@ -937,6 +1066,26 @@ pub async fn notes_dismiss_proposal(
         sync,
         (patient, draft_id, review_id),
         proposal_id
+    ))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn notes_dictate(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+    draft_id: Uuid,
+    version: i64,
+    media_type: String,
+    audio: Vec<u8>,
+) -> Result<Dictated, Failed> {
+    asked!(app, handle, |sync| dictate(
+        sync,
+        (patient, draft_id),
+        version,
+        &media_type,
+        &audio
     ))
 }
 
@@ -1400,6 +1549,110 @@ mod tests {
                 )]),
             }
         );
+    }
+
+    /// A dictation into a draft: started as its review with a review ID of the app's own, the recording sent in the
+    /// service's chunk size in its own type, stopped, and staged, asked again while it is still being prepared.
+    #[tokio::test]
+    async fn a_dictation_is_started_sent_in_chunks_stopped_and_staged() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let stages = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = stages.clone();
+        let server = FakeServer::start(move |request| {
+            let path = request.0.split_once(' ').unwrap().1;
+            if path.contains("/for-note") {
+                let sent: Value = serde_json::from_str(&request.2).unwrap();
+                (201, json!({ "sessionId": "synthetic-session-0001", "maxSeconds": 180, "maxChunkBytes": 2,
+                    "reviewId": sent["reviewId"], "draftId": DRAFT, "version": 2, "state": "recording" }).to_string())
+            } else if path.contains("/stage") {
+                if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                    (409, json!({ "error": "not_ready", "message": "The dictation result is still being prepared. Try again shortly." }).to_string())
+                } else {
+                    (200, json!({ "errors": [], "version": 2 }).to_string())
+                }
+            } else {
+                (200, json!({ "receivedSeq": 0 }).to_string())
+            }
+        });
+        let sync = clinician(&[&server.url]);
+
+        let dictated = dictate(
+            &sync,
+            (uuid(PATIENT), uuid(DRAFT)),
+            2,
+            "audio/webm;codecs=opus",
+            b"abcde",
+        )
+        .await
+        .unwrap();
+
+        let requests = server.requests();
+        let paths: Vec<&str> = requests.iter().map(|r| r.0.as_str()).collect();
+        let at = "/api/desktop/offline-dictation";
+        let review = dictated.review_id;
+        assert_eq!(
+            paths,
+            [
+                format!("POST {at}/for-note?patient={PATIENT}"),
+                format!("POST {at}/synthetic-session-0001/audio?patient={PATIENT}&seq=0"),
+                format!("POST {at}/synthetic-session-0001/audio?patient={PATIENT}&seq=1"),
+                format!("POST {at}/synthetic-session-0001/audio?patient={PATIENT}&seq=2"),
+                format!("POST {at}/synthetic-session-0001/stop?patient={PATIENT}"),
+                format!("POST {at}/review/{review}/stage?patient={PATIENT}"),
+                format!("POST {at}/review/{review}/stage?patient={PATIENT}"),
+            ]
+        );
+        let started: Value = serde_json::from_str(&requests[0].2).unwrap();
+        assert_eq!(
+            started,
+            json!({ "reviewId": review, "patientId": PATIENT, "draftId": DRAFT, "version": 2, "spokenLanguage": "en" })
+        );
+        assert_eq!(
+            requests[1..4]
+                .iter()
+                .map(|r| r.2.as_str())
+                .collect::<Vec<_>>(),
+            ["ab", "cd", "e"]
+        );
+        let staged: Value = serde_json::from_str(&requests[5].2).unwrap();
+        assert_eq!(staged, json!({ "version": 2 }));
+
+        // The dictation API's own words when it refuses; nothing sent for a recording that isn't audio.
+        let busy = FakeServer::start(|_| {
+            (
+                409,
+                json!({ "error": "sign_in_ending", "message": "Sign in again before dictating." })
+                    .to_string(),
+            )
+        });
+        assert_eq!(
+            dictate(
+                &clinician(&[&busy.url]),
+                (uuid(PATIENT), uuid(DRAFT)),
+                2,
+                "audio/mp4",
+                b"a"
+            )
+            .await
+            .unwrap_err(),
+            Failed::Refused {
+                words: "Sign in again before dictating.".to_owned(),
+                fields: BTreeMap::new(),
+            }
+        );
+        let empty = FakeServer::start(|_| (200, "{}".to_owned()));
+        assert!(matches!(
+            dictate(
+                &clinician(&[&empty.url]),
+                (uuid(PATIENT), uuid(DRAFT)),
+                2,
+                "text/plain",
+                b"a"
+            )
+            .await,
+            Err(Failed::Problem { .. })
+        ));
+        assert!(empty.requests().is_empty(), "nothing sent");
     }
 
     /// A session that isn't a clinician's is refused here, an administrator's included, and signed out the sign-in

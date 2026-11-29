@@ -133,6 +133,20 @@ pub async fn post<B: Serialize, T: DeserializeOwned>(
     for_the_same_session(sync, answered.token, answered.value)
 }
 
+/// A write of raw bytes in `media_type` (a recording's chunk), for a session with `role`: sent at most once.
+pub async fn post_bytes<T: DeserializeOwned>(
+    sync: &Sync,
+    role: Role,
+    doing: &str,
+    path: &str,
+    media_type: &str,
+    body: &[u8],
+) -> Result<T, Failed> {
+    has(sync, role, doing)?;
+    let answered = sync.post_bytes(doing, path, media_type, body).await?;
+    for_the_same_session(sync, answered.token, answered.value)
+}
+
 /// Makes `request` while the window is unlocked, and gives its answer only if the window is still unlocked when it
 /// arrives: under the lock nothing reaches the page (the session check is the request's, for_the_same_session).
 pub async fn answered<'a, T, F: Future<Output = Result<T, Failed>>>(
