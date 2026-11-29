@@ -174,7 +174,7 @@ Each is built for `linux/amd64` and `linux/arm64` and tagged `1.0.0` and `latest
 | [docs/development.md](docs/development.md) | Setup, running the apps, tests, database changes, the benchmark, CI |
 | [docs/configuration.md](docs/configuration.md) | Settings |
 | [docs/dictation.md](docs/dictation.md) | Dictation models, pipeline, eval and server hardware |
-| [docs/apis.md](docs/apis.md) | The FHIR API and the lab interface |
+| [docs/apis.md](docs/apis.md) | The FHIR API, the lab interface and the desktop administration API |
 | [docs/desktop-install.md](docs/desktop-install.md) | Installing and updating the desktop app |
 | [infra/compose/README.md](infra/compose/README.md) | The local server stack |
 | [infra/deploy/README.md](infra/deploy/README.md) | Deploying to a clinic server and a cloud server |

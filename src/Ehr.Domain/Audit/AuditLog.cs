@@ -120,7 +120,21 @@ sealed record ShownDetails(Guid Id, string? Details, string? Fields);
 // before a moment (also how the next, older page is asked for); reads for one part of the record or any; emergency
 // accesses waiting for review or reviewed as not appropriate, or any event (AuditReviewFilter).
 public sealed record AuditFilter(string? Action, Guid? ActorId, Guid? PatientId, DateTimeOffset? From, DateTimeOffset? Before, string? Part = null,
-    string? Review = null);
+    string? Review = null)
+{
+    // The filter as the audit page's form asks for it, and the desktop app's administration (Api/Desktop) with the same
+    // fields: "break the glass only" in place of an action; whole UTC days from From to To; Before, the older page's
+    // start, in place of To's end; and a review choice only when it is one of AuditReviewFilter's.
+    public static AuditFilter Of(string? action, string? part, Guid? actor, Guid? patient, DateOnly? from, DateOnly? to, bool flagged, string? review,
+        DateTimeOffset? before) => new(
+        flagged ? AuditActions.BreakGlass : action,
+        actor,
+        patient,
+        from is { } start ? new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) : null,
+        before ?? (to is { } end ? new DateTimeOffset(end.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) : null),
+        part,
+        review is AuditReviewFilter.Waiting or AuditReviewFilter.NotAppropriate ? review : null);
+}
 
 // The audit page's choice of emergency accesses by their review (step 18).
 public static class AuditReviewFilter
@@ -133,4 +147,10 @@ public static class AuditReviewFilter
 // A page of events, newest first, the names of the accounts that acted, whether older events remain, and for each write
 // to patient data the names of the fields it changed, comma-separated (step 18a).
 public sealed record AuditPage(IReadOnlyList<AuditEvent> Events, IReadOnlyDictionary<Guid, string> Actors, bool More,
-    IReadOnlyDictionary<Guid, string> Fields);
+    IReadOnlyDictionary<Guid, string> Fields)
+{
+    // Who an event's actor was, as the audit page names them: the account's name, or its ID when it has none; with no
+    // actor, the lab's door ("Lab") or the system ("System").
+    public string ActorOf(AuditEvent e) =>
+        e.ActorId is { } actor ? Actors.GetValueOrDefault(actor, actor.ToString()) : e.Source == AuditSources.Lab ? "Lab" : "System";
+}

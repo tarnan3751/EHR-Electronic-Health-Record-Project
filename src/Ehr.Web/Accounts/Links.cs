@@ -12,6 +12,12 @@ public static class Links
             ? throw new InvalidOperationException($"{Ehr.Domain.Accounts.SiteAddresses.Section} has no address for this link.")
             : baseUrl.TrimEnd('/') + path;
 
+    // A staff account's one-time setup link, for a new account or a forgotten password (StaffAccounts), on the clinical
+    // site: the staff page shows it, and so does the desktop app's administration (Api/Desktop). The token is Identity's
+    // password reset token, which works once and for as long as Identity's token lifetime allows.
+    public static string StaffSetup(Ehr.Domain.Accounts.SiteAddresses sites, Guid user, string token) =>
+        Build(sites.ClinicalBaseUrl, $"/sign-in/setup?user={user}&token={Uri.EscapeDataString(token)}");
+
     // Only a path on this site, never somewhere else. Private: a sign-in goes on through LocalPage, never with the query.
     static string Local(IUrlHelper url, string? returnUrl, string fallback) =>
         !string.IsNullOrEmpty(returnUrl) && url.IsLocalUrl(returnUrl) ? returnUrl : fallback;

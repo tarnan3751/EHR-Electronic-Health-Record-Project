@@ -56,6 +56,44 @@ public sealed class EmergencyAccessReviews(EhrDbContext db, UserContext user)
             ? new Dictionary<Guid, EmergencyAccessReview>()
             : await db.EmergencyAccessReviews.AsNoTracking().Where(r => accesses.Contains(r.Id)).ToDictionaryAsync(r => r.Id, cancellationToken);
 
+    // The reviews of the emergency accesses among a page of audit events (their break_glass events), by the access's ID.
+    public Task<IReadOnlyDictionary<Guid, EmergencyAccessReview>> ReviewsOfAsync(IEnumerable<AuditEvent> events, CancellationToken cancellationToken) =>
+        ReviewsAsync([.. events.Where(e => e.Action == AuditActions.BreakGlass && e.RowId is not null).Select(e => e.RowId!.Value)], cancellationToken);
+
+    // A review as it is asked of before it is sent to the database, which holds it to the same rules: an outcome, one of
+    // EmergencyAccessOutcomes, and a note of 10 to 500 characters (the caller trims it first, as the page's form does).
+    // What is wrong, by field ("Outcome", "Note"), in the review page's words; empty when nothing is. The review page and
+    // the desktop app's administration (Api/Desktop) both ask this, so a review is refused alike whichever client sent it.
+    public static Dictionary<string, string> Check(string? outcome, string? note)
+    {
+        var problems = new Dictionary<string, string>();
+        if (outcome is null || !EmergencyAccessOutcomes.All.Contains(outcome))
+        {
+            problems["Outcome"] = "Select whether it was appropriate.";
+        }
+
+        if (string.IsNullOrEmpty(note))
+        {
+            problems["Note"] = "Note is required.";
+        }
+        else if (note.Length is < 10 or > 500)
+        {
+            problems["Note"] = "Note must be 10 to 500 characters.";
+        }
+
+        return problems;
+    }
+
+    // Why the database refused a review, in the words the review page and the desktop app's administration say.
+    public static string Problem(ReviewOutcome outcome) => outcome switch
+    {
+        ReviewOutcome.AlreadyReviewed => "Someone reviewed this access first.",
+        ReviewOutcome.NotEnded => "This access is still in force. Review it once it ends.",
+        ReviewOutcome.OwnAccess => "This is your own access. Another administrator reviews it.",
+        ReviewOutcome.NoteLength => "Note must be 10 to 500 characters.",
+        _ => "Select whether it was appropriate.",
+    };
+
     // Records the review, in the page's transaction, as the signed-in administrator. The database sets who and when, and
     // refuses what it must; nothing is saved then.
     public async Task<ReviewOutcome> ReviewAsync(Guid accessId, string outcome, string note, CancellationToken cancellationToken)
