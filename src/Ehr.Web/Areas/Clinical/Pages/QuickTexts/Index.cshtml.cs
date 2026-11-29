@@ -19,6 +19,12 @@ public class IndexModel(EhrDbContext db, QuickTextSaver saver) : PageModel
     public async Task OnGetAsync() =>
         QuickTexts = await db.QuickTexts.AsNoTracking().OrderBy(q => q.Shortcut).ToListAsync(HttpContext.RequestAborted);
 
+    // Every phrase, as JSON, for the note editor: it turns a shortcut typed in a draft into its phrase (note-editor.js).
+    // Not PHI, and read by the same accounts that read this page.
+    public async Task<IActionResult> OnGetListAsync() => new JsonResult(
+        await db.QuickTexts.AsNoTracking().OrderBy(q => q.Shortcut)
+            .Select(q => new { shortcut = q.Shortcut, body = q.Body }).ToListAsync(HttpContext.RequestAborted));
+
     // One phrase as a list row, for Cancel and Keep theirs.
     public async Task<IActionResult> OnGetRowAsync(Guid id) =>
         await FindAsync(id) is { } quickText ? Partial("_QuickText", quickText) : NotFound();
