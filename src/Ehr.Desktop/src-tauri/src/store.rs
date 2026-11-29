@@ -149,9 +149,22 @@ impl Store {
         Ok(use_it(&self.connection)?)
     }
 
+    /// replace_panel_from, for a download whose headers named no copy, as an older server's don't: the tests' download.
+    #[cfg(test)]
     pub fn replace_panel(&mut self, owner: Uuid, panel: &[charts::Chart]) -> Result<()> {
+        self.replace_panel_from(owner, panel, None)
+    }
+
+    /// replace_panel, keeping with each chart the copy and position the download's headers named, (site, position),
+    /// when they named one.
+    pub fn replace_panel_from(
+        &mut self,
+        owner: Uuid,
+        panel: &[charts::Chart],
+        copy: Option<(&str, Option<&str>)>,
+    ) -> Result<()> {
         draft_sync::reset_watermark(&self.connection, owner)?;
-        charts::replace_panel(&mut self.connection, owner, panel)?;
+        charts::replace_panel(&mut self.connection, owner, panel, copy)?;
         Ok(())
     }
 
@@ -199,9 +212,9 @@ impl Store {
         owner: Uuid,
         chart: &charts::Chart,
         fetched_at: i64,
-        copy: (&str, &str),
+        copy: (&str, &str, Option<&str>),
     ) -> Result<()> {
-        let (site, watermark) = copy;
+        let (site, watermark, position) = copy;
         Ok(charts::keep_chart(
             &self.connection,
             owner,
@@ -209,6 +222,7 @@ impl Store {
             fetched_at,
             watermark,
             site,
+            position,
         )?)
     }
 

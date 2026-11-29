@@ -320,16 +320,16 @@ impl Sync {
         action(access.clinician_id)
     }
 
-    /// The offline charts, with the token they were asked with: a POST that only reads, so a repeatable one (request.rs).
-    pub async fn download_panel(&self) -> Result<(String, Vec<Chart>), String> {
+    /// The offline charts, with the token they were asked with and the copy the answer's headers named: a POST that
+    /// only reads, so a repeatable one (request.rs).
+    pub async fn download_panel(&self) -> Result<request::Answered<Vec<Chart>>, String> {
         let token = self
             .token()
             .ok_or_else(|| "Sign in to download charts.".to_owned())?;
         self.with_clinician(Some(&token), |_| Ok(()))?;
-        let answered = self
+        Ok(self
             .post_repeatable("download charts", OFFLINE_PANEL, request::NO_BODY)
-            .await?;
-        Ok((answered.token, answered.value))
+            .await?)
     }
 
     /// Signs in with the first server that answers, and keeps the session. That server's answer stands: trying the
@@ -913,9 +913,23 @@ impl Sync {
     /// is told to main.rs, the session kept until everything else here is deleted (main.rs, wipe.rs); the 12-hour
     /// marker keeps the session for a full sign-in; anything else ends it, its token kept for a revocation to reach
     /// (step 20's final review).
+    ///
+    /// The 12-hour marker, like a plain 401, says nothing of a sign-in that has replaced `token` since it was sent: a
+    /// request still on its way when the same person signed in again would otherwise lock the fresh sign-in. The
+    /// remote wipe's marker is told whatever token it refused: the account was revoked, and a sign-in made since, even
+    /// a moment ago, must not keep this computer's copy from being deleted.
     fn heard(&self, token: &str, ending: Ending) {
         match ending {
-            Ending::Revoked | Ending::SignIn => self.ended(ending),
+            Ending::Revoked => self.ended(ending),
+            Ending::SignIn => {
+                let current = self
+                    .session()
+                    .as_ref()
+                    .is_some_and(|session| session.token == token);
+                if current {
+                    self.ended(ending);
+                }
+            }
             Ending::Session => self.end(token),
         }
     }
@@ -1637,6 +1651,93 @@ pub(crate) mod tests {
         let mut session = session();
         session["offlineAccess"] = json!({ "clinicianId": "018f0000-0000-7000-8000-0000000000c1", "expiresUnixSeconds": 4_102_444_800u64 });
         session
+    }
+
+    /// A request is on its way with the first sign-in's token when the same person signs in again; then the server
+    /// answers the old request 401 with `marker` ("ended" or "revoked"). Returns the client, after both, and its
+    /// credential store.
+    async fn an_old_token_refused_after_a_fresh_sign_in(
+        marker: &'static str,
+    ) -> (Sync, Arc<mock::Store>) {
+        let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
+        let (go, going) = std::sync::mpsc::channel::<()>();
+        let going = Arc::new(Mutex::new(going));
+        // A connection each, on threads of their own, so the sign-in is answered while the old request waits.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (heard, going) = (heard.clone(), Arc::clone(&going));
+                std::thread::spawn(move || {
+                    let stream = stream.unwrap();
+                    let request = read_request(&stream);
+                    let (status, header, body) =
+                        if request.0.starts_with("POST /api/desktop/sign-in") {
+                            let mut fresh = offline_session();
+                            fresh["token"] = json!("the-fresh-token");
+                            ("200 OK", String::new(), fresh.to_string())
+                        } else {
+                            heard.send(()).unwrap();
+                            going.lock().unwrap().recv().unwrap();
+                            (
+                                "401 Unauthorized",
+                                format!("Ehr-Sign-In: {marker}\r\n"),
+                                "{}".to_owned(),
+                            )
+                        };
+                    write!(
+                        &stream,
+                        "HTTP/1.1 {status}\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                });
+            }
+        });
+        let credentials = credentials(Some(offline_session()));
+        let client = client_with(&[&url], &credentials);
+
+        let (asked, ()) = tokio::join!(client.get::<Value>("check", "/api/check"), async {
+            hearing.recv().await.unwrap();
+            client
+                .sign_in("clinician@example.com", "synthetic", "123456")
+                .await
+                .unwrap();
+            go.send(()).unwrap();
+        });
+
+        assert!(
+            matches!(asked, Err(request::Failure::Stopped(_))),
+            "{asked:?}"
+        );
+        (client, credentials)
+    }
+
+    /// The 12-hour marker for a token a fresh sign-in has replaced says nothing of the fresh one: the lock isn't told,
+    /// and the fresh session stays, open.
+    #[tokio::test]
+    async fn an_ended_marker_for_a_replaced_token_is_ignored() {
+        let (client, credentials) = an_old_token_refused_after_a_fresh_sign_in("ended").await;
+
+        assert_eq!(client.take_ending(), None);
+        assert_eq!(saved(&credentials).unwrap()["token"], "the-fresh-token");
+        assert!(!client.session_ended());
+        assert!(client.offline_available());
+    }
+
+    /// The remote wipe's marker is told whatever token it refused: the account was revoked, and a sign-in made since,
+    /// even a moment ago, must not keep this computer's copy from being deleted (main.rs, wipe.rs).
+    #[tokio::test]
+    async fn a_revoked_marker_for_a_replaced_token_still_wipes() {
+        let (client, credentials) = an_old_token_refused_after_a_fresh_sign_in("revoked").await;
+
+        assert_eq!(client.take_ending(), Some(Ending::Revoked));
+        assert_eq!(
+            saved(&credentials).unwrap()["token"],
+            "the-fresh-token",
+            "kept until the wipe"
+        );
     }
 
     /// An administrator's session, whose roles don't include "Clinician": a round syncs quick text and asks nothing of

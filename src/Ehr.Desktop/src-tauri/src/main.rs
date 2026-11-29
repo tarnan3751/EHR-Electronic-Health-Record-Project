@@ -353,11 +353,9 @@ async fn download_panel(app: State<'_, App>, handle: AppHandle) -> Result<(), St
     if sync.take_update_required() {
         app.updates.check_now();
     }
-    let (token, panel) = downloaded?;
+    let downloaded = downloaded?;
     let mut store = app.store()?;
-    sync.with_clinician(Some(&token), |owner| {
-        store.replace_panel(owner, &panel).map_err(Into::into)
-    })?;
+    patients::keep_download(sync, &mut store, &downloaded)?;
     app.wake.notify_one();
     Ok(())
 }
@@ -454,10 +452,25 @@ async fn search_patients(
     mrn: String,
     live: bool,
 ) -> Result<patients::Found, String> {
-    let (sync, store) = app.for_patients()?;
-    let found = patients::search(sync, store, &name, &birthdate, &mrn, live).await;
+    let found = search_patients_in(&app, &name, &birthdate, &mrn, live).await;
     app.after_request(&handle);
     found
+}
+
+/// search_patients, past the lock's check before and after the request: the names, MRNs and dates of birth it found go
+/// to the page only if the window is still unlocked once the answer is in (patients::search checks that the clinician
+/// who asked is still the one signed in).
+async fn search_patients_in(
+    app: &App,
+    name: &str,
+    birthdate: &str,
+    mrn: &str,
+    live: bool,
+) -> Result<patients::Found, String> {
+    let (sync, store) = app.for_patients()?;
+    let found = patients::search(sync, store, name, birthdate, mrn, live).await?;
+    app.unlocked()?;
+    Ok(found)
 }
 
 /// One chart, from the store, and when it was fetched.
@@ -1489,6 +1502,65 @@ mod tests {
         assert!(patients_panel_in(&app).unwrap().patients.is_empty());
         assert!(patient_chart_in(&app, patient).unwrap().chart.is_none());
         assert!(app.for_patients().is_ok());
+    }
+
+    /// A search's answer arrives after the window locked, or after the clinician signed out: the names, MRNs and dates
+    /// of birth it found never reach the page. The same search, answered while nothing changed, does.
+    #[tokio::test]
+    async fn a_search_answered_after_the_lock_or_a_sign_out_gives_the_page_nothing() {
+        let found = serde_json::json!({ "patients": [{ "id": "018f0000-0000-7000-8000-000000000001",
+            "familyName": "Synthetic", "givenName": "Avery", "mrn": "SYN0000001", "birthDate": "1980-05-02",
+            "onPanel": true }], "more": false, "copy": { "site": "onprem", "watermark": "1" } })
+        .to_string();
+        for meanwhile in ["nothing", "the lock", "a sign-out"] {
+            let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
+            let (go, going) = std::sync::mpsc::channel::<()>();
+            let going = std::sync::Mutex::new(going);
+            let answer = found.clone();
+            let server = crate::test_support::FakeServer::start(move |_| {
+                heard.send(()).unwrap();
+                going.lock().unwrap().recv().unwrap();
+                (200, answer.clone())
+            });
+            let (store, sync) = kept_session_with_roles(
+                vec![server.url.clone()],
+                4_102_444_800,
+                false,
+                Some(&["Clinician"]),
+            );
+            let mut lock = Lock::new(times(), Some(SystemTime::now()), false, Moment::now());
+            lock.unlocked(Moment::now());
+            let app = App {
+                store,
+                sync,
+                status: Mutex::new(Status::default()),
+                wake: Notify::new(),
+                lock: Mutex::new(lock),
+                notice: Mutex::new(None),
+                database: None,
+                deleted: Mutex::new(None),
+                version: "0.2.0".to_owned(),
+                updates: updates::Updates::default(),
+            };
+
+            let (searched, ()) =
+                tokio::join!(search_patients_in(&app, "Synth", "", "", false), async {
+                    hearing.recv().await.unwrap();
+                    match meanwhile {
+                        "the lock" => app.lock().lock_now(Moment::now()),
+                        "a sign-out" => app.sync().unwrap().forget_kept().unwrap(),
+                        _ => {}
+                    }
+                    go.send(()).unwrap();
+                });
+
+            assert_eq!(server.requests().len(), 1, "{meanwhile}: asked");
+            match meanwhile {
+                "nothing" => assert_eq!(searched.unwrap().patients[0].mrn, "SYN0000001"),
+                "the lock" => assert_eq!(searched.unwrap_err(), LOCKED),
+                _ => assert!(searched.is_err(), "{meanwhile}: {searched:?}"),
+            }
+        }
     }
 
     /// An administrator's sign-in is offered no Patients view, and its commands refuse it, unlocked or not.

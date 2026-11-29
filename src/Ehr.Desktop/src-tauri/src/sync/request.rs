@@ -4,7 +4,8 @@
 //! A request carries what every desktop request carries: the session's token and the app's version (sync.rs). It goes
 //! to the server that last answered first, then to the others in their built-in order, so that off-site it doesn't wait
 //! out the connect timeout of the clinic's server each time. A 401 and a 426 take the paths they take for every other
-//! request (Sync::heard, update_required): a native screen is no way to miss a revocation.
+//! request (Sync::heard, update_required): a native screen is no way to miss a revocation. A session the server ended
+//! sends nothing: its token is kept only for the round's probe (sync.rs).
 //!
 //! How far it goes down the list depends on whether sending it twice could do something twice. A write (`post`) goes to
 //! the next server only when it never left: no connection was made to the one before (a refused connection, no such
@@ -26,8 +27,8 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{Sync, couldnt_connect, ending, ending_words, reason, refusal};
-use crate::api::{Refusal, ValidationProblem};
+use super::{Ending, Sync, couldnt_connect, ending, ending_words, reason, refusal};
+use crate::api::{CopyOf, Refusal, ValidationProblem};
 
 /// How a request a person asked for didn't happen, and what the caller may assume of it.
 #[derive(Debug, PartialEq)]
@@ -43,11 +44,13 @@ pub enum Failure {
     Unknown(String),
     /// The server refused this request for a reason of its own (400, 403, 404 or 409), and did nothing: `problem` is the
     /// words to show, a `Refusal`'s, or a ValidationProblem's field messages together, or else the status; `fields` is
-    /// each field's messages, when the server sent them by field.
+    /// each field's messages, when the server sent them by field; `copy`, the copy that refused, when the body named
+    /// one beside `problem`, as the patients API's refusal of a chart does (none from anything else).
     Refused {
         status: u16,
         problem: String,
         fields: BTreeMap<String, Vec<String>>,
+        copy: Option<CopyOf>,
     },
     /// Signed out, the sign-in over (its 12 hours ended, revoked, or the session ended) or this build too old (426):
     /// nothing happened, and it is already handed to the lock, the remote wipe or the update check, as for the sync
@@ -82,6 +85,28 @@ pub struct Answered<T> {
         expect(dead_code, reason = "no native screen says which server answered yet")
     )]
     pub server: String,
+    /// The copy the response's headers named (`Ehr-Copy-Site`, and `Ehr-Copy-Position` when sent), as the
+    /// offline-panel download's do from a server new enough; none when they named no site.
+    pub copy: Option<CopyOf>,
+}
+
+const COPY_SITE: &str = "ehr-copy-site";
+const COPY_POSITION: &str = "ehr-copy-position";
+
+/// The copy a response's headers name: its site, and its position when sent.
+fn named_copy(response: &Response) -> Option<CopyOf> {
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    Some(CopyOf {
+        site: header(COPY_SITE)?,
+        watermark: String::new(),
+        position: header(COPY_POSITION),
+    })
 }
 
 /// A POST with no body, as the offline-panel download is.
@@ -155,9 +180,15 @@ impl Sync {
         sent: Sent,
         to: impl Fn(&str) -> RequestBuilder,
     ) -> Result<Answered<T>, Failure> {
-        let token = self
-            .token()
-            .ok_or_else(|| Failure::Stopped(format!("Sign in to {doing}.")))?;
+        // A session the server ended sends nothing here, whatever the caller checked: its token is kept only for the
+        // round's probe to hear a later revocation with (sync.rs), and a request a person asked for would be refused.
+        let token = match self.session().as_ref() {
+            None => return Err(Failure::Stopped(format!("Sign in to {doing}."))),
+            Some(session) if session.ended => {
+                return Err(Failure::Stopped(ending_words(Ending::Session, doing)));
+            }
+            Some(session) => session.token.clone(),
+        };
         let mut unreachable = Vec::new();
         let mut cant_answer = None;
         for server in self.answering_order() {
@@ -186,11 +217,13 @@ impl Sync {
                 continue;
             }
             self.answered_by(&server);
+            let copy = named_copy(&response);
             let value = self.read(doing, sent, &token, response).await?;
             return Ok(Answered {
                 value,
                 token,
                 server,
+                copy,
             });
         }
         Err(Failure::Unreachable(
@@ -285,9 +318,17 @@ async fn server_words(response: Response) -> Option<String> {
 }
 
 /// A refusal in the server's words: a `Refusal` (`{"problem": …}`), as sign-in reads one, or ASP.NET's ValidationProblem
-/// (`{"errors": {"field": ["message"]}}`), its messages together in field order; with neither, the status.
+/// (`{"errors": {"field": ["message"]}}`), its messages together in field order; with neither, the status. A `copy`
+/// beside them is read on its own, so a body whose copy isn't understood still gives its words.
 async fn refused(doing: &str, status: StatusCode, response: Response) -> Failure {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        copy: Option<CopyOf>,
+    }
     let body = response.bytes().await.unwrap_or_default();
+    let copy = serde_json::from_slice::<Named>(&body)
+        .ok()
+        .and_then(|named| named.copy);
     let (problem, fields) = if let Ok(refusal) = serde_json::from_slice::<Refusal>(&body) {
         (refusal.problem, BTreeMap::new())
     } else if let Ok(validation) = serde_json::from_slice::<ValidationProblem>(&body)
@@ -311,6 +352,7 @@ async fn refused(doing: &str, status: StatusCode, response: Response) -> Failure
         status: status.as_u16(),
         problem,
         fields,
+        copy,
     }
 }
 
@@ -554,7 +596,8 @@ mod tests {
             Failure::Refused {
                 status: 403,
                 problem: "That account is not one you can change here.".to_owned(),
-                fields: BTreeMap::new()
+                fields: BTreeMap::new(),
+                copy: None
             }
         );
         assert_eq!(
@@ -565,7 +608,8 @@ mod tests {
                 fields: BTreeMap::from([
                     ("note".to_owned(), vec!["Write a note.".to_owned()]),
                     ("outcome".to_owned(), vec!["Choose an outcome.".to_owned()]),
-                ])
+                ]),
+                copy: None
             }
         );
         assert_eq!(
@@ -686,5 +730,82 @@ mod tests {
             Failure::Stopped("Sign in to save.".to_owned())
         );
         assert!(server.requests().is_empty());
+    }
+
+    /// A session the server ended keeps its token only for the round's probe: a request, a read or a write, sends
+    /// nothing with it, even from a caller that forgot to check, and stops in the words a 401 that ended it gives.
+    #[tokio::test]
+    async fn an_ended_sessions_token_is_never_sent() {
+        let server = answering(json!([]));
+        let mut ended = offline_session();
+        ended["ended"] = json!(true);
+        let client = client_with(&[&server.url], &credentials(Some(ended)));
+
+        assert_eq!(
+            client
+                .get::<Value>("check", "/api/check")
+                .await
+                .unwrap_err(),
+            Failure::Stopped("The session ended. Sign in again to check.".to_owned())
+        );
+        assert_eq!(
+            client
+                .post_repeatable::<_, Value>("read", "/api/read", NO_BODY)
+                .await
+                .unwrap_err(),
+            Failure::Stopped("The session ended. Sign in again to read.".to_owned())
+        );
+        assert_eq!(
+            client
+                .post::<_, Value>("save", "/api/save", NO_BODY)
+                .await
+                .unwrap_err(),
+            Failure::Stopped("The session ended. Sign in again to save.".to_owned())
+        );
+        assert!(server.requests().is_empty(), "nothing sent");
+        assert_eq!(client.take_ending(), None, "nothing new to tell the lock");
+    }
+
+    /// A refusal that names the copy that refused, beside its words, gives the copy too; one whose copy isn't
+    /// understood still gives its words.
+    #[tokio::test]
+    async fn a_refusal_gives_the_copy_it_names() {
+        let refuses = FakeServer::start(|request| {
+            let copy = if request.0.contains("named") {
+                json!({ "site": "cloud", "watermark": "100", "position": "16/B374D848" })
+            } else {
+                json!("not a copy")
+            };
+            (
+                403,
+                json!({ "problem": "Not one of your patients.", "code": "not-on-panel", "copy": copy })
+                    .to_string(),
+            )
+        });
+        let client = signed_in(&[&refuses.url]);
+
+        let Err(Failure::Refused { problem, copy, .. }) =
+            client.get::<Value>("open this chart", "/named").await
+        else {
+            panic!("not refused");
+        };
+        assert_eq!(problem, "Not one of your patients.");
+        assert_eq!(
+            copy,
+            Some(CopyOf {
+                site: "cloud".to_owned(),
+                watermark: "100".to_owned(),
+                position: Some("16/B374D848".to_owned())
+            })
+        );
+        let Err(Failure::Refused { problem, copy, .. }) =
+            client.get::<Value>("open this chart", "/garbled").await
+        else {
+            panic!("not refused");
+        };
+        assert_eq!(
+            (problem.as_str(), copy),
+            ("Not one of your patients.", None)
+        );
     }
 }
