@@ -6,6 +6,7 @@ import { openEnrollment } from './enrollment.js';
 import { openForms } from './forms.js';
 import { openProxies } from './proxies.js';
 
-registerChartAction({ id: 'pre-visit-forms', label: 'Pre-visit forms', open: openForms });
+// 'forms': the inbox opens a form's answers with openChartAction('forms', { response }).
+registerChartAction({ id: 'forms', label: 'Pre-visit forms', open: openForms });
 registerChartAction({ id: 'proxies', label: 'Proxies', open: openProxies });
 registerChartAction({ id: 'portal-enrollment-code', label: 'Portal enrollment code', open: openEnrollment });

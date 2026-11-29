@@ -14,8 +14,10 @@ const WHY_NOT = {
   'no-appointments': 'No upcoming appointments.',
 };
 
-// Opens the forms list: the forms hidden, as the page opens.
-export function openForms(patient, screen) {
+// Opens the forms list: the forms hidden, as the page opens. With `params.response` (the inbox's
+// openChartAction('forms', { response })), that form's answers straight away, their way back to the list.
+export function openForms(patient, screen, params) {
+  if (params?.response) return openAnswers(patient, screen, params.response, { sensitive: true });
   return drawForms(patient, screen, { sensitive: false });
 }
 
