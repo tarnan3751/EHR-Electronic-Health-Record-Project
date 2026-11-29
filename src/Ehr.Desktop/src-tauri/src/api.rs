@@ -131,6 +131,19 @@ pub struct Refusal {
     pub problem: String,
 }
 
+/// Which copy of the clinic's data answered (CopyOf in DesktopApiContract.cs): `site`, "onprem" or "cloud"; its
+/// `watermark`, kept but deciding nothing, since two answers with different data can carry the same one; and, from a
+/// server new enough to send it, its write-ahead-log `position` as PostgreSQL prints it ("16/B374D848"), which orders
+/// answers (ehr_desktop::charts::replaces). The patients API's answers carry it, and so does its refusal of a chart.
+#[derive(Deserialize, Debug, PartialEq, Clone)]
+pub struct CopyOf {
+    pub site: String,
+    #[serde(default)]
+    pub watermark: String,
+    #[serde(default)]
+    pub position: Option<String>,
+}
+
 /// ASP.NET's answer to a form that breaks a rule (Results.ValidationProblem): each field's messages, by field.
 #[derive(Deserialize)]
 pub struct ValidationProblem {

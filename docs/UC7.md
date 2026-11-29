@@ -157,11 +157,24 @@ and its commands refuse an administrator's sign-in and the lock.
 - **When no server answers**, the kept copy is shown, labeled: "Offline. Saved copy from …"; with a server it is drawn at
   once, "Saved copy from …. Checking…", then "Up to date.". A chart never opened says "Not on this computer. Connect to
   open this chart." Offline, a search filters the kept panel list, "Showing your saved patients only."
-- **Which answer is kept:** one from the clinic's own copy (`onprem`), even after a restore; one from the cloud's copy
-  only when its watermark is at least the kept one's, so a copy that lags never replaces a newer one, and the app says
-  the kept one is newer. A chart the server refuses (no longer on the panel) is removed, its unsent drafts kept, and the
-  server's words are shown. A refreshed panel removes the charts kept from opening them whose patient it no longer lists,
-  but not a downloaded chart or one with drafts or recordings not yet sent.
+- **Which answer is kept:** one from the clinic's own copy (`onprem`), always, even after a restore. One from the
+  cloud's copy, which can lag, only when it names a database position (`copy.position`) at or past the one the kept
+  copy was answered at: the clinic's server names the newest change its answer could hold, the cloud's the oldest its
+  answer must hold, so a cloud answer at or past the kept position holds everything the kept copy does. Otherwise the
+  kept copy stays and the app says it is newer. The watermark is kept but decides nothing, since two answers with
+  different data can carry the same one. With a server too old to name a position, a cloud answer replaces only a copy
+  that has none either; it never replaces one that has one, and the clinic's next answer settles it. A downloaded chart
+  keeps the position the download named, when it named one.
+- **A refused chart** (no longer on the panel) is removed, its unsent drafts kept, only when the refusal names a copy
+  that would replace the kept one by the same rule: the clinic's, or the cloud's at or past the kept position. A
+  refusal from a cloud copy that is behind, or one that names no copy, removes nothing: the server's words are shown,
+  and the chart and its drafts stay until the clinic's server answers.
+- **A refreshed panel** removes the charts kept from opening them whose patient it no longer lists, but not a downloaded
+  chart, one with drafts or recordings not yet sent, or one answered at a later position than the list's copy (a
+  lagging list may simply not have the patient yet). A list that says more patients are on the panel than it lists
+  (the first 100 of a larger panel) removes none.
+- **The answer must still be wanted:** a search's results reach the page only if the window is still unlocked and the
+  clinician who searched is still the one signed in when the answer arrives.
 - **What is kept:** the panel list, whole, and each chart opened. Search results never are, so a patient off the panel
   never enters the store. A chart opened here is kept apart from the downloaded ones (`downloaded = 0` in `charts.rs`):
   **Download my charts** alone decides the Offline charts view's list and what the draft sync sends the server, 25 at

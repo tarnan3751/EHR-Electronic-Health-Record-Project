@@ -23,6 +23,16 @@ pub struct FakeServer {
 
 impl FakeServer {
     pub fn start(respond: impl Fn(&Request) -> (u16, String) + Send + 'static) -> FakeServer {
+        FakeServer::start_with_headers(move |request| {
+            let (status, json) = respond(request);
+            (status, json, String::new())
+        })
+    }
+
+    /// start, with headers of `respond`'s own after the status's: header lines, each ending "\r\n".
+    pub fn start_with_headers(
+        respond: impl Fn(&Request) -> (u16, String, String) + Send + 'static,
+    ) -> FakeServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -31,7 +41,7 @@ impl FakeServer {
             for stream in listener.incoming() {
                 let stream = stream.unwrap();
                 let request = read_request(&stream);
-                let (status, json) = respond(&request);
+                let (status, json, headers) = respond(&request);
                 seen.lock().unwrap().push(request);
                 if status == HANG_UP {
                     continue;
@@ -43,7 +53,7 @@ impl FakeServer {
                 };
                 write!(
                     &stream,
-                    "HTTP/1.1 {status} Fake\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\
+                    "HTTP/1.1 {status} Fake\r\n{header}{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\
                      Connection: close\r\n\r\n{json}",
                     json.len()
                 )
