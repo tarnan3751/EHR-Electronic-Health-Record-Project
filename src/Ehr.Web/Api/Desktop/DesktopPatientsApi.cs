@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Security.Claims;
 using Ehr.Data;
 using Ehr.Data.Audit;
 using Ehr.Data.Patients;
@@ -32,18 +33,22 @@ namespace Ehr.Web.Api.Desktop;
 // lists one as restricted. Criteria that can't be searched are a 400 ValidationProblem, before the database is asked,
 // recording nothing.
 //
-// Chart, GET /api/desktop/patients/{id}/chart: one chart, as the offline copy holds it (PhiReader.DesktopChartAsync),
-// with the newest vital signs as the web chart shows them. Only when the chart is open to the clinician, as the web
-// chart's is (ChartAccess): the patient on their panel, or their emergency access to it in force. That is checked
-// before anything is read: row-level security lets a clinician read every patient, so this check is all that stands
-// between a clinician and a chart here. A chart not open to them and an ID that is nobody's get the same 403, reading
-// and recording nothing, so the route can't tell anyone who is a patient; the refusal carries a code (not-on-panel),
-// and its words say emergency access can be started, or, off-site with the clinic's server unreachable, that it needs
-// that server, as the Reason page says then. Sensitive items are left out and counted, as the offline copy leaves them.
-// A chart on the panel is kept on the desktop, so its reads are recorded with the offline copy's part. A chart open
-// under emergency access is shown and never kept (ChartAnswer.EmergencyAccess says so, with the access's end), so its
-// reads are recorded as the web chart records them under one: reads with the chart's part, which the portal's "Who
-// viewed my record" marks as made under emergency access.
+// Chart, GET /api/desktop/patients/{id}/chart?emergencyAccess=true|false: one chart, as the offline copy holds it
+// (PhiReader.DesktopChartAsync), with the newest vital signs as the web chart shows them. Only when the chart is open to
+// the clinician, as the web chart's is (ChartAccess): the patient on their panel, or, only when the request says it will
+// show the chart and never keep it (emergencyAccess=true), their emergency access to it in force. A desktop build that
+// doesn't send it keeps every chart it is answered, so without it emergency access isn't asked about and opens nothing.
+// That is checked before anything is read, and the reader checks it again in its own statement: row-level security lets
+// a clinician read every patient, so this check is all that stands between a clinician and a chart here. A chart not
+// open to them and an ID that is nobody's get the same 403, reading and recording nothing, so the route can't tell anyone
+// who is a patient; the refusal carries a code (not-on-panel) and the copy that refused (so a lagging copy's refusal
+// doesn't make the desktop drop a chart a newer one would open), and its words say emergency access can be started, or,
+// off-site with the clinic's server unreachable, that it needs that server, as the Reason page says then. Sensitive
+// items are left out and counted, as the offline copy leaves them. A chart on the panel is kept on the desktop, so its
+// reads are recorded with the offline copy's part, whatever the parameter says. A chart open under emergency access is
+// shown and never kept (ChartAnswer.EmergencyAccess says so, with the access's end), so its reads are recorded as the web
+// chart records them under one: reads with the chart's part, which the portal's "Who viewed my record" marks as made
+// under emergency access.
 //
 // Emergency access, POST /api/desktop/patients/{id}/emergency-access with {"reason"}: the Reason page's post. The
 // reason's rules and words (BreakGlass.ReasonProblem) are checked first, a 400 ValidationProblem recording nothing; then
@@ -62,9 +67,10 @@ namespace Ehr.Web.Api.Desktop;
 // FHIR API's and the pages' reads, recording them in its audit queue (CloudAuditFlushMiddleware). The writes are POSTs,
 // which it forwards to the clinic's server, the one that can save (Forwarding/); while it can't reach it, a write is a
 // 503 with a Refusal ("Not saved. The clinic's server can't be reached."), as the desktop administration's are. Each
-// read names the copy that answered and its snapshot's watermark (CopyOf), and is read in one repeatable-read
-// transaction, so the watermark and the data are one snapshot; each write runs in one transaction, as a page's post
-// does. Nothing is cached. The routes are one group of their own, under the desktop's data group (DesktopApi), and so a
+// read names the copy that answered, its snapshot's watermark and its WAL position (CopyOf, DesktopApi's position
+// rule), and is read in one repeatable-read transaction, so the watermark and the data are one snapshot; each write runs
+// in one transaction, as a page's post does. A read off-site just after a forwarded write may come from a copy that
+// hasn't replayed the write yet; the position says so. Nothing is cached. The routes are one group of their own, under the desktop's data group (DesktopApi), and so a
 // clinician's only: the Desktop policy, DesktopClinician beside it, which refuses an administrator's token with a 403
 // before anything here runs, and the minimum version (DesktopVersionFilter).
 static class DesktopPatientsApi
@@ -97,21 +103,29 @@ static class DesktopPatientsApi
     }
 
     // Never cached, and only for a signed-in clinician. The Desktop policy's token is the default scheme under /api
-    // (AccountSchemes.Select), so UserContextMiddleware has already handed the clinician to the database: nothing here
-    // sets it by hand.
+    // (AccountSchemes.Select), so UserContextMiddleware has already handed the account to the database from the default
+    // authentication. The account is taken again here from the principal the policy authorized, and the two must be the
+    // same account: a mismatch is refused, never silently read as the other one. Nothing has opened a transaction yet,
+    // so the user context set here is the one every transaction of the request starts with.
     static async ValueTask<object?> IdentifyAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
-        context.HttpContext.Response.Headers.CacheControl = "no-store";
-        return context.HttpContext.RequestServices.GetRequiredService<UserContext>().UserId is null
-            ? Results.StatusCode(StatusCodes.Status403Forbidden)
-            : await next(context);
+        var http = context.HttpContext;
+        http.Response.Headers.CacheControl = "no-store";
+        var user = http.RequestServices.GetRequiredService<UserContext>();
+        if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var account) || (user.UserId is { } set && set != account))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        user.UserId = account;
+        return await next(context);
     }
 
     static Task<IResult> PanelAsync(EhrDbContext db, PhiReader phi, AuditSource site, ClinicTime clinic, CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        InSnapshotAsync(db, site, async () =>
         {
             var panel = await phi.PanelAsync(PatientSearchCriteria.PanelLimit, cancellationToken);
-            return Results.Ok(new PatientList([.. panel.Patients.Select(p => Listed(p, onPanel: true))], panel.More, copy, clinic.Id));
+            return copy => Results.Ok(new PatientList([.. panel.Patients.Select(p => Listed(p, onPanel: true))], panel.More, copy, clinic.Id));
         }, cancellationToken);
 
     static async Task<IResult> SearchAsync(
@@ -124,29 +138,30 @@ static class DesktopPatientsApi
             return Results.ValidationProblem(problems.GroupBy(p => p.Field).ToDictionary(g => g.Key, g => g.Select(p => p.Message).ToArray()));
         }
 
-        return await InSnapshotAsync(db, site, async copy =>
+        return await InSnapshotAsync(db, site, async () =>
         {
             var found = await phi.SearchPatientsAsync(
                 criteria.Name, criteria.BirthDate, criteria.Mrn, live == true ? PatientSearchCriteria.LiveLimit : PatientSearchCriteria.Limit, cancellationToken);
             var panel = await assignments.PanelIdsAsync(cancellationToken);
-            return Results.Ok(new PatientList([.. found.Patients.Select(p => Listed(p, panel.Contains(p.Id)))], found.More, copy, clinic.Id));
+            return copy => Results.Ok(new PatientList([.. found.Patients.Select(p => Listed(p, panel.Contains(p.Id)))], found.More, copy, clinic.Id));
         }, cancellationToken);
     }
 
     static Task<IResult> ChartAsync(
-        Guid id, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
+        Guid id, bool? emergencyAccess, EhrDbContext db, PhiReader phi, ChartAccess access, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        InSnapshotAsync(db, site, async copy =>
+        InSnapshotAsync(db, site, async () =>
         {
             // The chart's gate first, before anything about the patient is read. Not open, or nobody's ID: one answer.
-            // On the panel, the chart is the one the desktop keeps; open only under emergency access, the one it shows.
-            var gate = await access.GateAsync(id, cancellationToken);
-            if (!gate.Open || await phi.DesktopChartAsync(id, Visits, gate.OnPanel ? AuditParts.Offline : AuditParts.Chart, cancellationToken) is not { } chart)
+            // On the panel, the chart is the one the desktop keeps; open only under emergency access, the one it shows,
+            // and only when the request says it will (emergencyAccess=true).
+            var gate = await access.GateAsync(id, emergencyAccess == true, cancellationToken);
+            if (!gate.Open || await phi.DesktopChartAsync(id, Visits, emergencyAccess: !gate.OnPanel, cancellationToken) is not { } chart)
             {
-                return NotOpen(onPrem);
+                return copy => NotOpen(onPrem, copy);
             }
 
-            return Results.Ok(new ChartAnswer(
+            return copy => Results.Ok(new ChartAnswer(
                 DesktopApi.Cached(chart, clinic.Id) with { LatestVitals = [.. chart.LatestVitals.Select(Vital)] }, copy,
                 gate.EmergencyUntil is { } until ? new EmergencyAccess(until) : null));
         }, cancellationToken);
@@ -189,8 +204,9 @@ static class DesktopPatientsApi
             ? NotOpen(onPrem)
             : Results.Ok(new PanelChange(gate.OnPanel, gate.EmergencyUntil is { } until ? new EmergencyAccess(until) : null));
 
-    internal static IResult NotOpen(OnPremStatus onPrem) =>
-        Results.Json(new Refusal(onPrem.IsReachable ? NotYours : NotYoursNotNow, RefusalCodes.NotOnPanel), statusCode: StatusCodes.Status403Forbidden);
+    // Copy: the copy that refused, for the chart's refusal (not the writes', which the clinic's server always answers).
+    internal static IResult NotOpen(OnPremStatus onPrem, CopyOf? copy = null) =>
+        Results.Json(new Refusal(onPrem.IsReachable ? NotYours : NotYoursNotNow, RefusalCodes.NotOnPanel, copy), statusCode: StatusCodes.Status403Forbidden);
 
     // One transaction for a write, committed when the handler returns, as a page's post is (DatabaseTransactionFilter).
     internal static async Task<IResult> InTransactionAsync(EhrDbContext db, Func<Task<IResult>> write, CancellationToken cancellationToken)
@@ -203,13 +219,18 @@ static class DesktopPatientsApi
 
     // One snapshot for the watermark and the reads (ChangeLog.WatermarkAsync), committed before the answer is written,
     // so the reads' audit events are saved with them, as a page's are. Not cancellable once done (DatabaseTransactionFilter).
-    internal static async Task<IResult> InSnapshotAsync(EhrDbContext db, AuditSource site, Func<CopyOf, Task<IResult>> read, CancellationToken cancellationToken)
+    // The WAL position by DesktopApi's rule: on the cloud's copy before the snapshot, on the clinic's server after the
+    // reads, so `read` answers with a function of the copy, made once the position is known.
+    internal static async Task<IResult> InSnapshotAsync(
+        EhrDbContext db, AuditSource site, Func<Task<Func<CopyOf, IResult>>> read, CancellationToken cancellationToken)
     {
+        var before = await DesktopApi.PositionBeforeSnapshotAsync(db, site, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
         var watermark = await ChangeLog.WatermarkAsync(db, cancellationToken);
-        var result = await read(new CopyOf(site.Name, watermark.ToString(CultureInfo.InvariantCulture)));
+        var answer = await read();
+        var position = await DesktopApi.PositionAfterReadsAsync(db, site, before, cancellationToken);
         await transaction.CommitAsync(CancellationToken.None);
-        return result;
+        return answer(new CopyOf(site.Name, watermark.ToString(CultureInfo.InvariantCulture), position));
     }
 
     static ListedPatient Listed(Patient patient, bool onPanel) =>

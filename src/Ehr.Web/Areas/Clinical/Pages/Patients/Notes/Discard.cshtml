@@ -20,9 +20,16 @@
 {
     @* Off-site with the clinic's server down: no form, under the layout's read-only band. *@
 }
+else if (Model.DiscardAtTheClinic)
+{
+    @* A recorded visit's review with its transcript kept is finished at the clinic, and discarding the draft finishes it. *@
+    <p class="sc-notice sc-notice--warning" data-discard-at-the-clinic><span class="sc-notice__state">Read-only here.</span> @Ehr.Domain.Notes.NoteReviews.FinishAtTheClinic</p>
+}
 else
 {
     <form method="post" class="sc-form sc-form--wide" asp-route-patientId="@Model.Patient.Id" asp-route-draftId="@(RouteData.Values["draftId"])">
+        @* The version shown beside the button: saved again since, the draft isn't discarded unseen. *@
+        <input type="hidden" name="Version" value="@Model.ShownVersion" />
         @if (Model.Errors.Count > 0)
         {
             <div class="sc-notice sc-notice--danger" role="alert">

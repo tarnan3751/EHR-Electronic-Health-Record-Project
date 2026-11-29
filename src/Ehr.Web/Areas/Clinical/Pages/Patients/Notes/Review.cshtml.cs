@@ -96,8 +96,8 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, BreakGla
     // Served at the clinic and not forwarded by the cloud app, which fails closed (Forwarding/ClinicNetwork).
     public bool AtTheClinic => ClinicNetwork.AtTheClinic(Request, authority);
 
-    // Kept, and here off-site: the decisions wait for the clinic.
-    public bool DecideAtTheClinic => Ambient && TranscriptKept && !AtTheClinic;
+    // Kept, and here off-site: the decisions wait for the clinic (NoteReviews.WaitsForTheClinic, as discarding the draft).
+    public bool DecideAtTheClinic => NoteReviews.WaitsForTheClinic(Review, TranscriptKept, AtTheClinic);
 
     // Gone from a review still open: rejected, or edited into the clinician's words, never accepted as offered.
     public bool TranscriptGone => Ambient && !TranscriptKept && Review.State == AiReviewStates.Pending;
@@ -124,7 +124,7 @@ public class ReviewModel(PhiReader phi, PatientAssignments assignments, BreakGla
             ? Task.FromResult(ReviewResult.Invalid(FinishAtTheClinic))
             : reviews.RejectAllAndFinishAsync(reviewId, Version, HttpContext.RequestAborted), complete: true);
 
-    public const string FinishAtTheClinic = "Finish this review at the clinic.";
+    const string FinishAtTheClinic = NoteReviews.FinishAtTheClinic;
 
     // Finishing a visit's review deletes its transcript: at the clinic too, while it is kept.
     public Task<IActionResult> OnPostCompleteAsync(Guid patientId, Guid draftId, Guid reviewId) =>

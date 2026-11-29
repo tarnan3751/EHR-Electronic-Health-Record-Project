@@ -184,11 +184,14 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
         await apps.AssignAsync(colleague, patient);
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
 
-        var answers = new List<(HttpStatusCode, string)>();
+        // Alike but for the copy that refused, whose watermark and position move with the clinic's other work.
+        var answers = new List<(HttpStatusCode, Refusal)>();
         foreach (var id in new[] { patient, Guid.NewGuid() })
         {
             using var refused = await SendAsync(apps.OnPrem, HttpMethod.Get, Chart(id), token);
-            answers.Add((refused.StatusCode, await refused.Content.ReadAsStringAsync(Cancel)));
+            var refusal = JsonSerializer.Deserialize<Refusal>(await refused.Content.ReadAsStringAsync(Cancel), JsonSerializerOptions.Web)!;
+            Assert.Equal(AuditSources.OnPrem, refusal.Copy!.Site);
+            answers.Add((refused.StatusCode, refusal with { Copy = null }));
         }
 
         Assert.Equal(HttpStatusCode.Forbidden, answers[0].Item1);
@@ -196,9 +199,74 @@ public class DesktopPatientsApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(new Refusal(
                 "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.",
                 RefusalCodes.NotOnPanel),
-            JsonSerializer.Deserialize<Refusal>(answers[0].Item2, JsonSerializerOptions.Web));
+            answers[0].Item2);
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.ReadSensitive, actorId: clinician.Id));
+    }
+
+    // An assignment ended takes the patient off the panel route and closes their chart, reading nothing.
+    [Fact]
+    public async Task An_ended_assignment_closes_the_chart_and_leaves_the_panel()
+    {
+        var clinician = await apps.CreateStaffAsync("Dr. Desktop Ended", StaffRoles.Clinician);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Endeddesk");
+        await apps.AssignAsync(clinician, patient);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        await ReadAsync<ChartAnswer>(apps.OnPrem, Chart(patient), token);
+        await apps.QueryAsync("UPDATE ehr.patient_assignments SET ended_at = now() WHERE patient_id = @p RETURNING id", ("p", patient));
+        var reads = await ReadsAsync(clinician.Id, patient);
+
+        using var refused = await SendAsync(apps.OnPrem, HttpMethod.Get, Chart(patient), token);
+        var panel = await ReadAsync<PatientList>(apps.OnPrem, Panel, token);
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal(RefusalCodes.NotOnPanel, (await refused.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Code);
+        Assert.DoesNotContain(patient, panel.Patients.Select(p => p.Id));
+        Assert.Equal(reads, await ReadsAsync(clinician.Id, patient));
+    }
+
+    // Off-site the chart is refused as on-site, naming the cloud's copy, and reads nothing; a chart with signed notes is
+    // answered with them, its reads (the patient's and each note's) reaching the clinic's log from the cloud's queue.
+    [Fact]
+    public async Task Off_site_a_chart_off_the_panel_is_refused_and_one_with_notes_is_read_through_the_queue()
+    {
+        var clinician = await apps.CreateStaffAsync("Dr. Desktop Cloud Notes", StaffRoles.Clinician);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Cloudnotesdesk");
+        var other = await apps.InsertPatientAsync("Synthetic", "Cloudotherdesk");
+        await apps.AssignAsync(clinician, patient);
+        var note = await NoteAddendumTests.SignedNoteAsync((await SignInAsync(apps.OnPrem, clinician)).Client, patient);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+
+        using var refused = await SendAsync(apps.Cloud, HttpMethod.Get, Chart(other), token);
+        var refusal = (await refused.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!;
+        var chart = await ReadAsync<ChartAnswer>(apps.Cloud, Chart(patient), token);
+        await apps.ShipCloudAuditAsync();
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal((RefusalCodes.NotOnPanel, AuditSources.Cloud), (refusal.Code, refusal.Copy!.Site));
+        Assert.Empty(await ReadsAsync(clinician.Id, other));
+        Assert.Equal(NoteAddendumTests.Subjective, Assert.Single(chart.Chart.Notes!).Subjective);
+        Assert.Equal([$"clinical_notes offline cloud {note}", $"patients offline cloud {patient}"], await apps.QueryAsync(
+            "SELECT table_name || ' ' || part || ' ' || source || ' ' || row_id FROM ehr.audit_events WHERE actor_id = @a AND patient_id = @p AND action = 'read' AND source = 'cloud' ORDER BY 1",
+            ("a", clinician.Id), ("p", patient)));
+    }
+
+    // The two shapes stay apart: the offline copy's charts have no newest vital signs, which the patients route's has.
+    [Fact]
+    public async Task The_offline_copy_has_no_latest_vitals()
+    {
+        var clinician = await apps.CreateStaffAsync("Dr. Desktop Two Shapes", StaffRoles.Clinician);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Twoshapesdesk");
+        await apps.AssignAsync(clinician, patient);
+        await apps.InsertVisitAsync(patient, DateTimeOffset.UtcNow.AddDays(-1), reason: "Check-up", systolic: 124, diastolic: 78, heartRate: 70);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+
+        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        var kept = Assert.Single(System.Text.Json.Nodes.JsonNode.Parse(await offline.Content.ReadAsStringAsync(Cancel))!.AsArray())!.AsObject();
+        var chart = await ReadAsync<ChartAnswer>(apps.OnPrem, Chart(patient), token);
+
+        Assert.False(kept.ContainsKey("latestVitals"));
+        Assert.NotEmpty(chart.Chart.LatestVitals!);
     }
 
     // Left out and counted, as the offline copy leaves them out: a sensitive medication and a sensitive signed note.

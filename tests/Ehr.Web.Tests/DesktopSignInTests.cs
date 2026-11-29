@@ -390,6 +390,13 @@ public class DesktopSignInTests(WebApps apps) : IClassFixture<WebApps>
             Assert.True(HttpStatusCode.Forbidden == refused.StatusCode, $"{path}: {(int)refused.StatusCode}");
         }
 
+        // Every offline dictation route, not only the start: the policy refuses before anything is looked up.
+        foreach (var path in new[] { "audio", "stop", "result" }.Select(step => $"/api/desktop/offline-dictation/{Guid.NewGuid()}/{step}?patient={patient}"))
+        {
+            using var refused = await PostAsync(apps.OnPrem, path, token);
+            Assert.True(HttpStatusCode.Forbidden == refused.StatusCode, $"{path}: {(int)refused.StatusCode}");
+        }
+
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: admin.Id));
         using (var onPrem = await GetAsync(apps.OnPrem, Sync, token))
         using (var cloud = await GetAsync(apps.Cloud, Sync, token))

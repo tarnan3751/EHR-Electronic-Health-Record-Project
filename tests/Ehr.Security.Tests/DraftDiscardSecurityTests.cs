@@ -6,7 +6,7 @@ using Xunit;
 namespace Ehr.Security.Tests;
 
 // Discarding a draft, in direct SQL as the runtime role: what the database holds to even if an application check is
-// missed (db/policies/50-clinical-notes.sql, 55-ai-review.sql). All rows are synthetic.
+// missed (db/policies/50-clinical-notes.sql, 51-draft-discard.sql, 55-ai-review.sql). All rows are synthetic.
 public class DraftDiscardSecurityTests(MigratedDatabase database) : IClassFixture<MigratedDatabase>
 {
     string App => database.ConnectionStringFor("ehr_app", MigratedDatabase.AppPassword);
@@ -76,6 +76,87 @@ public class DraftDiscardSecurityTests(MigratedDatabase database) : IClassFixtur
         var error = await Assert.ThrowsAsync<PostgresException>(() => StartReviewAsync(clinician, patient, draft, Guid.CreateVersion7(), version: 2));
         Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
         Assert.Equal(["0"], await Accounts.QueryAsync(App, clinician, "SELECT count(*) FROM ehr.clinical_notes WHERE draft_id = @id", ("id", draft)));
+    }
+
+    // Signing a discarded draft is refused by the discard's own rule, not only because its sections are blank: here the
+    // draft's four sections are given text behind the triggers' backs, as no app path can, so every check of signing
+    // passes, and the update signing makes to the draft is what the discard's rule refuses.
+    [Fact]
+    public async Task Signing_a_discarded_draft_is_refused_by_the_discards_own_rule()
+    {
+        var (clinician, patient, draft) = await DraftAsync();
+        await Accounts.ExecuteAsync(App, clinician, Discard, ("id", draft));
+        await Accounts.ExecuteAsync(database.SuperuserConnectionString, null,
+            """
+            SET LOCAL session_replication_role = replica;
+            UPDATE ehr.clinical_drafts SET subjective = 'Synthetic subjective', objective = 'Synthetic objective',
+                assessment = 'Synthetic assessment', plan = 'Synthetic plan' WHERE id = @id;
+            """, ("id", draft));
+
+        var error = await Assert.ThrowsAsync<PostgresException>(() => Accounts.ExecuteAsync(App, clinician,
+            """
+            INSERT INTO ehr.clinical_notes (id, draft_id, patient_id, draft_version, subjective, objective, assessment, plan, signer_id, signed_at)
+            VALUES (@note, @id, @patient, 2, 'Synthetic subjective', 'Synthetic objective', 'Synthetic assessment', 'Synthetic plan', @owner, now())
+            """, ("note", Guid.CreateVersion7()), ("id", draft), ("patient", patient), ("owner", clinician)));
+
+        Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
+        Assert.Equal("The draft is discarded and cannot be changed", error.MessageText);
+        Assert.Equal(["0"], await Accounts.QueryAsync(App, clinician, "SELECT count(*) FROM ehr.clinical_notes WHERE draft_id = @id", ("id", draft)));
+    }
+
+    // A draft is never written already discarded, with text that would then be frozen and hidden, nor without any.
+    [Fact]
+    public async Task A_draft_is_never_inserted_already_discarded()
+    {
+        var clinician = await Accounts.StaffAsync(database, StaffRoles.Clinician);
+        var patient = await Accounts.PatientAsync(database, clinician);
+        await Accounts.AssignAsync(database, clinician, patient);
+
+        foreach (var text in new[] { "Synthetic hidden text", "" })
+        {
+            var draft = Guid.CreateVersion7();
+            var error = await Assert.ThrowsAsync<PostgresException>(() => Accounts.ExecuteAsync(App, clinician,
+                """
+                INSERT INTO ehr.clinical_drafts
+                    (id, patient_id, clinician_id, body, version, subjective, objective, assessment, plan, structured_version, has_unreviewed_proposals, discarded_at)
+                VALUES (@id, @patient, @owner, @text, 1, @text, '', '', '', 1, false, now())
+                """, ("id", draft), ("patient", patient), ("owner", clinician), ("text", text)));
+            Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
+            Assert.Equal("A draft cannot be written already discarded", error.MessageText);
+        }
+
+        Assert.Equal(["0"], await Accounts.QueryAsync(database.SuperuserConnectionString, null,
+            "SELECT count(*) FROM ehr.clinical_drafts WHERE patient_id = @patient", ("patient", patient)));
+    }
+
+    // An order or allergy a dictation proposed that still waits holds the discard up in the database too, even once its
+    // review is finished and nothing else of it waits; decided, it doesn't.
+    [Fact]
+    public async Task A_waiting_proposed_order_or_allergy_holds_the_discard_up()
+    {
+        foreach (var kind in new[] { "order", "allergy_addition" })
+        {
+            var (clinician, patient, draft) = await DraftAsync();
+            var review = Guid.CreateVersion7();
+            var proposal = Guid.CreateVersion7();
+            await StartReviewAsync(clinician, patient, draft, review);
+            await Accounts.ExecuteAsync(App, clinician,
+                """
+                UPDATE ehr.ai_note_reviews SET state = 'completed', imported_version = 1, result_json = @result::jsonb WHERE id = @review;
+                INSERT INTO ehr.ai_chart_proposals (id, review_id, patient_id, ordinal, kind, state)
+                VALUES (@proposal, @review, @patient, 0, @kind, 'pending');
+                """, ("review", review), ("patient", patient), ("proposal", proposal), ("kind", kind),
+                ("result", $$"""{"sorting":"done","fields":{},"proposals":[{"kind":"{{kind}}","start":0,"end":10,"warnings":[]}]}"""));
+
+            var error = await Assert.ThrowsAsync<PostgresException>(() => Accounts.ExecuteAsync(App, clinician, Discard, ("id", draft)));
+            Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
+            Assert.Equal("A draft with a dictation review or proposal waiting cannot be discarded", error.MessageText);
+            Assert.Equal(["Synthetic plain text"], await Accounts.QueryAsync(App, clinician,
+                "SELECT body FROM ehr.clinical_drafts WHERE id = @id AND discarded_at IS NULL", ("id", draft)));
+
+            await Accounts.ExecuteAsync(App, clinician, "UPDATE ehr.ai_chart_proposals SET state = 'dismissed' WHERE id = @proposal", ("proposal", proposal));
+            Assert.Single(await Accounts.QueryAsync(App, clinician, Discard, ("id", draft)));
+        }
     }
 
     [Fact]

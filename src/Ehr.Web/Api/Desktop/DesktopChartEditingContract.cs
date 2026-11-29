@@ -50,6 +50,9 @@ public sealed record VitalField(string Code, string Label, string Unit);
 // Field errors come back as a ValidationProblem keyed by LOINC code, "takenAt", and "" for the whole form.
 public sealed record RecordVitals(IReadOnlyDictionary<string, string?>? Values, string? TakenAt);
 
+// A set recorded: the page's notice ("Saved.").
+public sealed record VitalsRecorded(string Notice);
+
 // Marking readings of a set entered in error (Vitals/Error): the set's readings that stand, a blood pressure as one
 // (both numbers in Shown), to choose from.
 public sealed record VitalSetAnswer(
