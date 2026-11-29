@@ -276,14 +276,26 @@ function expansion(text, caret, phrases) {
   return phrase ? { start, end, body: phrase.body } : null;
 }
 
-// Only what was typed is expanded: never pasted text, a deletion or an undo.
+// Only what was typed is expanded: never pasted text, a deletion or an undo. The phrase goes in as typing does where
+// the web view lets it, so undo still works in the box afterwards: put in directly, the phrase left undo doing nothing
+// there, for it or for anything typed before it. How far one undo goes is the web view's own choice: WebKitGTK's takes
+// the phrase together with the words typed before it; Chromium's, in the web app, brings the shortcut back. Putting the
+// phrase in calls this listener again, which waits. The web app's note editor does the same
+// (src/Ehr.Design/wwwroot/js/note-editor.js).
+let expanding = false;
 byId('draft-body').addEventListener('input', (event) => {
-  if (event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
+  if (expanding || event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
   const box = event.target;
   if (box.selectionStart !== box.selectionEnd) return;
   const found = expansion(box.value, box.selectionStart, phrasesNow);
   if (!found) return;
-  box.setRangeText(found.body, found.start, found.end);
+  expanding = true;
+  try {
+    box.setSelectionRange(found.start, found.end);
+    if (!document.execCommand('insertText', false, found.body)) box.setRangeText(found.body, found.start, found.end);
+  } finally {
+    expanding = false;
+  }
   const after = found.start + found.body.length + 1;
   box.setSelectionRange(after, after);
 });
