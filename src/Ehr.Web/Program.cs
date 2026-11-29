@@ -47,6 +47,7 @@ builder.Services.AddSingleton(new Ehr.Web.SiteKind(site));
 builder.Services.AddScoped<Ehr.Domain.Orders.ClinicalOrders>();
 // Adding to and changing allergies, medications and diagnoses (Ehr.Domain.Patients).
 builder.Services.AddScoped<Ehr.Domain.Patients.ChartLists>();
+builder.Services.AddScoped<Ehr.Domain.Patients.ChartEntries>();
 // Secure messages (Ehr.Domain.Messaging).
 builder.Services.AddScoped<Ehr.Domain.Messaging.SecureMessages>();
 builder.Services.AddScoped<Ehr.Domain.Proxies.ProxyAccess>();

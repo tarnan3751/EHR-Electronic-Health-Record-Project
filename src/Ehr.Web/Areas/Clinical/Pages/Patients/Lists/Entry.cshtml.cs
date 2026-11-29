@@ -1,4 +1,3 @@
-using System.Globalization;
 using Ehr.Data.Patients;
 using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
@@ -27,16 +26,11 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients.Lists;
 // included, is sent back to the chart before anything is read. Off-site, the cloud app forwards the post; when it
 // can't, its "Not saved" page shows what was typed again (UC 2, ShownIfNotSaved).
 [ShownIfNotSaved(nameof(Name), nameof(Reaction), nameof(Dosage))]
-public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartLists lists) : PageModel
+public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartLists lists, ChartEntries entries) : PageModel
 {
-    // The three lists by their name in the address: the table, the kind of reference code, and what to call one entry.
-    public static readonly IReadOnlyDictionary<string, (string Table, string Kind, string One, string Label)> Lists =
-        new Dictionary<string, (string, string, string, string)>
-        {
-            ["allergies"] = ("allergy_intolerances", ClinicalCodeKind.Allergen, "allergy", "Substance"),
-            ["medications"] = ("medication_statements", ClinicalCodeKind.Medication, "medication", "Medication"),
-            ["diagnoses"] = ("conditions", ClinicalCodeKind.Condition, "diagnosis", "Diagnosis"),
-        };
+    // The three lists by their name in the address: the table, the kind of reference code, and what to call one entry
+    // (ChartEntries, whose rules the form follows).
+    public static readonly IReadOnlyDictionary<string, (string Table, string Kind, string One, string Label)> Lists = ChartEntries.Lists;
 
     // The search the clinician came from, from the address only: the form's own Name field is the entry's name, and
     // bound as a search criterion it would put the entry's name, a sensitive diagnosis's too, into the chart's address.
@@ -125,8 +119,7 @@ public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartList
     public IReadOnlyDictionary<string, string> Errors { get; private set; } = new Dictionary<string, string>();
 
     // The fields in the order the form shows them.
-    static readonly string[] FieldOrder =
-        [nameof(Name), nameof(Reaction), nameof(Severity), nameof(Criticality), nameof(Dosage), nameof(Started), nameof(Stopped), nameof(Onset), nameof(Status)];
+    static readonly string[] FieldOrder = ChartEntries.FieldOrder;
 
     // The field that takes the focus: the first with an error; the name on a form with none. None when the database
     // refused the save, or a dictation's proposal was decided first: its notice takes the focus instead
@@ -171,19 +164,15 @@ public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartList
             return refused;
         }
 
-        if (Form.Allergy is { } allergy)
+        if (Form.Allergy is not null || Form.Medication is not null || Form.Condition is not null)
         {
-            (Name, Status, Reaction, Severity, Criticality) = (allergy.Display, allergy.ClinicalStatus, allergy.Reaction, allergy.Severity, allergy.Criticality);
-        }
-        else if (Form.Medication is { } medication)
-        {
-            (Name, Status, Dosage, Sensitive) = (medication.Display, medication.Status, medication.Dosage, medication.Sensitive);
-            (Started, Stopped) = (Date(medication.EffectiveStart), Date(medication.EffectiveEnd));
-        }
-        else if (Form.Condition is { } condition)
-        {
-            (Name, Status, Onset, Sensitive) = (condition.Display, condition.ClinicalStatus, Date(condition.OnsetDate), condition.Sensitive);
-            SensitiveByCode = await lists.IsSensitiveDiagnosisAsync(condition.Code, HttpContext.RequestAborted);
+            var filled = ChartEntries.Filled(Form);
+            (Name, Status, Reaction, Severity, Criticality) = (filled.Name, filled.Status, filled.Reaction, filled.Severity, filled.Criticality);
+            (Dosage, Started, Stopped, Onset, Sensitive) = (filled.Dosage, filled.Started, filled.Stopped, filled.Onset, filled.Sensitive);
+            if (Form.Condition is { } condition)
+            {
+                SensitiveByCode = await lists.IsSensitiveDiagnosisAsync(condition.Code, HttpContext.RequestAborted);
+            }
         }
         else
         {
@@ -207,67 +196,23 @@ public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartList
             NewEntryId = Guid.CreateVersion7();
         }
 
-        var errors = new Dictionary<string, string>();
-        var name = Name?.Trim() ?? "";
-        var current = Form.Allergy?.Display ?? Form.Medication?.Display ?? Form.Condition?.Display;
-        // An unchanged name keeps the code it has, or its lack of one; a new name must be one of the reference codes.
-        var kept = current is not null && string.Equals(name, current, StringComparison.OrdinalIgnoreCase);
-        var code = kept ? null : await lists.FindAsync(About.Kind, name, HttpContext.RequestAborted);
-        if (name.Length == 0)
-        {
-            errors[nameof(Name)] = $"{About.Label} is required.";
-        }
-        else if (!kept && code is null)
-        {
-            errors[nameof(Name)] = $"{About.Label} must be selected from the list.";
-        }
-
-        if (!Statuses.Any(status => status.Code == Status))
-        {
-            errors[nameof(Status)] = "Status is required.";
-        }
-
-        foreach (var (field, value) in new[] { (nameof(Reaction), Reaction), (nameof(Dosage), Dosage) })
-        {
-            if (value?.Trim().Length > ChartLists.MaximumLength)
-            {
-                errors[field] = $"{field} must be {ChartLists.MaximumLength} characters or less.";
-            }
-        }
-
-        if (Severity is not null && !AllergySeverity.All.Contains(Severity))
-        {
-            errors[nameof(Severity)] = "Severity must be selected from the list.";
-        }
-
-        if (Criticality is not null && !AllergyCriticality.All.Contains(Criticality))
-        {
-            errors[nameof(Criticality)] = "Criticality must be selected from the list.";
-        }
-
-        var started = Parse(nameof(Started), Started, errors);
-        var stopped = Parse(nameof(Stopped), Stopped, errors);
-        var onset = Parse(nameof(Onset), Onset, errors);
-        if (started is not null && stopped is not null && stopped < started)
-        {
-            errors[nameof(Stopped)] = "Stopped must be on or after Started.";
-        }
-
-        // A diagnosis sensitive by its code stays sensitive whatever was posted (its box is fixed, and a disabled box
-        // isn't sent); the database holds the same rule.
+        // The form's rules and words are ChartEntries', which the desktop's entry screen is held to too.
+        var typed = new ChartEntryTyped(Name, Status, Reaction, Severity, Criticality, Dosage, Started, Stopped, Onset, Sensitive);
+        var check = await entries.CheckAsync(List, Form, typed, Statuses, HttpContext.RequestAborted);
         if (List == "diagnoses")
         {
-            SensitiveByCode = code?.Sensitive ?? (kept && await lists.IsSensitiveDiagnosisAsync(Form.Condition?.Code, HttpContext.RequestAborted));
-            Sensitive |= SensitiveByCode;
+            SensitiveByCode = check.SensitiveByCode;
+            Sensitive = check.Sensitive;
         }
 
-        if (errors.Count > 0)
+        if (check.Errors.Count > 0)
         {
-            Errors = errors;
+            Errors = check.Errors;
             Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
             return Page();
         }
 
+        var code = check.Code;
         var entryId = EntryId ?? NewEntryId!.Value;
         if (Proposed is { } proposed)
         {
@@ -281,7 +226,7 @@ public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartList
                 ClinicalStatus = AllergyClinicalStatus.Active,
                 Category = code.Category,
                 Criticality = Criticality,
-                Reaction = Blank(Reaction),
+                Reaction = ChartEntries.Blank(Reaction),
                 Severity = Severity,
                 RecordedAt = DateTimeOffset.UtcNow,
             }, proposed.Row.Id, HttpContext.RequestAborted);
@@ -294,45 +239,7 @@ public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartList
             };
         }
 
-        var saved = List switch
-        {
-            "allergies" => await lists.SaveAsync(new AllergyIntolerance
-            {
-                Id = entryId,
-                PatientId = id,
-                Code = kept ? Form.Allergy!.Code : code!.Code,
-                CodeSystem = kept ? Form.Allergy!.CodeSystem : code!.System,
-                Display = kept ? current! : code!.Display,
-                ClinicalStatus = Status!,
-                Category = kept ? Form.Allergy!.Category : code!.Category,
-                Criticality = Criticality,
-                Reaction = Blank(Reaction),
-                Severity = Severity,
-                RecordedAt = Form.Allergy?.RecordedAt ?? DateTimeOffset.UtcNow,
-            }, IsNew, HttpContext.RequestAborted),
-            "medications" => await lists.SaveAsync(new MedicationStatement
-            {
-                Id = entryId,
-                PatientId = id,
-                Code = kept ? Form.Medication!.Code : code!.Code,
-                Display = kept ? current! : code!.Display,
-                Dosage = Blank(Dosage),
-                Status = Status!,
-                EffectiveStart = started,
-                EffectiveEnd = stopped,
-                Sensitive = Sensitive,
-            }, IsNew, HttpContext.RequestAborted),
-            _ => await lists.SaveAsync(new Condition
-            {
-                Id = entryId,
-                PatientId = id,
-                Code = kept ? Form.Condition!.Code : code!.Code,
-                Display = kept ? current! : code!.Display,
-                ClinicalStatus = Status!,
-                OnsetDate = onset,
-                Sensitive = Sensitive,
-            }, IsNew, HttpContext.RequestAborted),
-        };
+        var saved = await entries.SaveAsync(List, id, entryId, IsNew, Form, typed, check, HttpContext.RequestAborted);
         if (saved != ChartSave.Saved)
         {
             return NotSaved();
@@ -366,27 +273,6 @@ public class EntryModel(PhiReader phi, PatientAssignments assignments, ChartList
         ProposalDecided = true;
         Response.StatusCode = StatusCodes.Status409Conflict;
         return Page();
-    }
-
-    static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-    static string? Date(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-    static DateOnly? Parse(string field, string? value, Dictionary<string, string> errors)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        if (DateOnly.TryParseExact(value.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-            && date <= DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)) && date.Year >= 1900)
-        {
-            return date;
-        }
-
-        errors[field] = $"{field} must be a real date, not in the future.";
-        return null;
     }
 
     // The gate, then the one recorded read. Null when the form may be shown. Never cached, opened or posted, as the
