@@ -86,6 +86,9 @@ pub struct Sync {
     /// answered for: sent back on that token's requests so the cloud app answers them from where the save can be seen.
     /// In memory only, never in the credential store or a log.
     last_save: Mutex<Option<(String, String)>>,
+    /// A chart open under emergency access, held in memory for this session's one open (patients.rs), and the open an
+    /// answer may still be held for: never in the store or the credential store.
+    emergency: Mutex<crate::patients::Emergency>,
 }
 
 /// How the server ended things, for the lock (main.rs).
@@ -206,6 +209,7 @@ impl Sync {
             update_required: AtomicBool::new(false),
             last_answered: Mutex::new(None),
             last_save: Mutex::new(None),
+            emergency: Mutex::new(crate::patients::Emergency::default()),
         })
     }
 
@@ -277,6 +281,13 @@ impl Sync {
 
     /// Whether the session kept now is still the one `token` is from, and not ended: an answer to a request made with
     /// it belongs to the person signed in now.
+    /// The chart held under emergency access, and the open wanted (patients.rs).
+    pub(crate) fn emergency(&self) -> MutexGuard<'_, crate::patients::Emergency> {
+        self.emergency
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn still_signed_in_with(&self, token: &str) -> bool {
         self.session()
             .as_ref()

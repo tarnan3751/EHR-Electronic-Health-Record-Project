@@ -49,25 +49,14 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments, BreakGlas
             return refused;
         }
 
-        if (!Forms.Upcoming.Any(appointment => appointment.Id == AppointmentId) || !Questionnaires.Any(q => q.Code == Questionnaire))
+        // The rules and words are PreVisitForms', which the desktop's forms route follows too.
+        var outcome = await forms.AskCheckedAsync(patientId, Forms.Upcoming, AppointmentId, Questionnaire, HttpContext.RequestAborted);
+        if (outcome == AskOutcome.Asked)
         {
-            Error = "Appointment and questionnaire are required.";
-        }
-        else
-        {
-            switch (await forms.AskAsync(patientId, AppointmentId, Questionnaire!, HttpContext.RequestAborted))
-            {
-                case FormResult.Saved:
-                    return RedirectToPage(new { patientId, asked = true, sensitive = Sensitive });
-                case FormResult.AlreadyDone:
-                    Error = "That questionnaire is already asked for at that appointment.";
-                    break;
-                default:
-                    Error = "The appointment may have changed. Reload the page and try again.";
-                    break;
-            }
+            return RedirectToPage(new { patientId, asked = true, sensitive = Sensitive });
         }
 
+        Error = PreVisitForms.AskProblem(outcome);
         Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
         return Page();
     }
@@ -86,17 +75,7 @@ public class IndexModel(PhiReader phi, PatientAssignments assignments, BreakGlas
 
         Forms = read;
         Questionnaires = await forms.QuestionnairesAsync(HttpContext.RequestAborted);
-        Trends = [.. read.Forms.Where(form => form.Response?.Score is not null)
-            .GroupBy(form => form.QuestionnaireCode)
-            .Where(group => group.Count() >= 2)
-            .OrderBy(group => group.First().Title, StringComparer.Ordinal)
-            .Select(group =>
-            {
-                var followUp = group.First().Definition.FollowUpAt;
-                var kind = followUp is null ? ReferenceKind.Normal : ReferenceKind.Screening;
-                return new Trend(group.Key, $"{group.First().Title}: total score", null, null, followUp,
-                    group.Select(form => new TrendPoint(form.Response!.AnsweredAt, form.Response.Score!.Value, null, followUp, kind)), kind);
-            })];
+        Trends = PreVisitForms.Trends(read.Forms);
         return null;
     }
 }
