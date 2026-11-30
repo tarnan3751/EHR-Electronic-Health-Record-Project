@@ -622,10 +622,7 @@ mod tests {
         else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let not_saved = FakeServer::start(|_| {
             (
@@ -648,7 +645,7 @@ mod tests {
                 (
                     400,
                     json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "email": ["Enter the person's email address."], "days": ["Choose how long the access lasts."] } })
+                        "errors": { "email": ["Email is required."], "days": ["Choose how long the access lasts."] } })
                     .to_string(),
                 )
             } else if request.0.ends_with("/forms") && request.0.starts_with("POST") {
@@ -661,7 +658,7 @@ mod tests {
             } else if request.0.ends_with("/proxies") {
                 (
                     403,
-                    json!({ "problem": "Not one of your patients. Break the glass to open their chart.", "code": "not-on-panel" })
+                    json!({ "problem": "Not one of your patients.", "code": "not-on-panel" })
                         .to_string(),
                 )
             } else {
@@ -674,17 +671,13 @@ mod tests {
                 .await
                 .unwrap_err(),
             Failed::Refused {
-                words: "Choose how long the access lasts. Enter the person's email address."
-                    .to_owned(),
+                words: "Choose how long the access lasts. Email is required.".to_owned(),
                 fields: BTreeMap::from([
                     (
                         "days".to_owned(),
                         vec!["Choose how long the access lasts.".to_owned()]
                     ),
-                    (
-                        "email".to_owned(),
-                        vec!["Enter the person's email address.".to_owned()]
-                    ),
+                    ("email".to_owned(), vec!["Email is required.".to_owned()]),
                 ]),
             }
         );
@@ -704,16 +697,14 @@ mod tests {
         assert_eq!(
             proxies(&sync, patient()).await.unwrap_err(),
             Failed::Refused {
-                words: "Not one of your patients. Break the glass to open their chart.".to_owned(),
+                words: "Not one of your patients.".to_owned(),
                 fields: BTreeMap::new(),
             }
         );
         assert_eq!(
             enrollment_code(&sync, patient()).await.unwrap_err(),
             Failed::Problem {
-                words:
-                    "Couldn't issue an enrollment code. The server answered 429 Too Many Requests."
-                        .to_owned()
+                words: "Try again.".to_owned()
             }
         );
 

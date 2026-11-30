@@ -462,10 +462,7 @@ mod tests {
         else {
             panic!("reached");
         };
-        assert!(
-            words.starts_with(&format!("Couldn't connect to {address} (")),
-            "{words}"
-        );
+        assert_eq!(words, "Offline.");
 
         let not_saved = FakeServer::start(|_| {
             (
@@ -494,7 +491,7 @@ mod tests {
                 (
                     400,
                     json!({ "title": "One or more validation errors occurred.", "status": 400,
-                        "errors": { "subject": ["Enter a subject."], "body": ["Write your message."] } })
+                        "errors": { "subject": ["Subject is required."], "body": ["Message is required."] } })
                     .to_string(),
                 )
             } else if request.0.ends_with("/reply") {
@@ -503,11 +500,7 @@ mod tests {
                     json!({ "problem": "To reply, add this patient to My patients." }).to_string(),
                 )
             } else if request.0.ends_with("/done") {
-                (
-                    409,
-                    json!({ "problem": "Nothing to mark. That item may already be done." })
-                        .to_string(),
-                )
+                (409, json!({ "problem": "Nothing to mark." }).to_string())
             } else if request.0.ends_with("/messages") {
                 (
                     403,
@@ -523,10 +516,13 @@ mod tests {
         assert_eq!(
             start(&sync, patient(), " ", "").await.unwrap_err(),
             Failed::Refused {
-                words: "Write your message. Enter a subject.".to_owned(),
+                words: "Message is required. Subject is required.".to_owned(),
                 fields: BTreeMap::from([
-                    ("body".to_owned(), vec!["Write your message.".to_owned()]),
-                    ("subject".to_owned(), vec!["Enter a subject.".to_owned()]),
+                    ("body".to_owned(), vec!["Message is required.".to_owned()]),
+                    (
+                        "subject".to_owned(),
+                        vec!["Subject is required.".to_owned()]
+                    ),
                 ]),
             }
         );
@@ -542,7 +538,7 @@ mod tests {
         assert_eq!(
             mark_done(&sync, item()).await.unwrap_err(),
             Failed::Refused {
-                words: "Nothing to mark. That item may already be done.".to_owned(),
+                words: "Nothing to mark.".to_owned(),
                 fields: BTreeMap::new(),
             }
         );
@@ -557,8 +553,7 @@ mod tests {
         assert_eq!(
             items(&sync, false).await.unwrap_err(),
             Failed::Problem {
-                words: "Couldn't load the inbox. The server answered 429 Too Many Requests."
-                    .to_owned()
+                words: "Try again.".to_owned()
             }
         );
 

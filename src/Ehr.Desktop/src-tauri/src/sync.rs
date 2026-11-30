@@ -66,7 +66,7 @@ const PROBE: &str = "/api/sync/quick-texts?since=18446744073709551615";
 /// Said of an ended session: the window's lock asks for a full sign-in (main.rs).
 const ENDED: &str = "Signed out. Sign in again.";
 /// Said of the offline charts to an account that isn't a clinician's; the page doesn't offer them (frontend/js/views.js).
-const NOT_A_CLINICIAN: &str = "Offline charts are for clinicians.";
+const NOT_A_CLINICIAN: &str = crate::asking::NOT_CLINICIAN;
 
 pub struct Sync {
     http: Client,
@@ -269,6 +269,14 @@ impl Sync {
             .map(|session| session.display_name.clone())
     }
 
+    /// The clinic's time zone the sign-in named, for the window's own times; none while signed out, or from a sign-in
+    /// to an older server.
+    pub fn clinic_time_zone(&self) -> Option<String> {
+        self.session()
+            .as_ref()
+            .and_then(|session| session.clinic_time_zone.clone())
+    }
+
     /// Whether the kept session is a clinician's, who has offline charts; false while signed out.
     pub fn is_clinician(&self) -> bool {
         self.session().as_ref().is_some_and(Session::is_clinician)
@@ -384,7 +392,9 @@ impl Sync {
             device: &device,
         };
         let response = self
-            .first_answer(|server| self.http.post(format!("{server}{SIGN_IN}")).json(&sign_in))
+            .first_answer("sign in", |server| {
+                self.http.post(format!("{server}{SIGN_IN}")).json(&sign_in)
+            })
             .await
             .map_err(SignInFailure::Unreachable)?;
 
@@ -392,7 +402,10 @@ impl Sync {
         if !status.is_success() {
             let problem = match response.json::<Refusal>().await {
                 Ok(refusal) => refusal.problem,
-                Err(_) => format!("Couldn't sign in. The server answered {status}."),
+                Err(_) => {
+                    detail("sign in", &format!("the server answered {status}"));
+                    TRY_AGAIN.to_owned()
+                }
             };
             return Err(if status.is_server_error() {
                 SignInFailure::Unreachable(problem)
@@ -401,10 +414,11 @@ impl Sync {
             });
         }
         let session: Session = response.json().await.map_err(|error| {
-            SignInFailure::Refused(format!(
-                "Couldn't sign in. The server's answer wasn't understood ({}).",
-                reason(&error)
-            ))
+            detail(
+                "sign in",
+                &format!("the answer wasn't understood ({})", reason(&error)),
+            );
+            SignInFailure::Refused(TRY_AGAIN.to_owned())
         })?;
 
         let mut current = self.session();
@@ -449,7 +463,10 @@ impl Sync {
             }
             return Unlock::Refused(match response.json::<Refusal>().await {
                 Ok(refusal) => refusal.problem,
-                Err(_) => format!("Couldn't unlock. The server answered {status}."),
+                Err(_) => {
+                    detail("unlock", &format!("the server answered {status}"));
+                    TRY_AGAIN.to_owned()
+                }
             });
         }
         Unlock::Unreachable
@@ -463,7 +480,7 @@ impl Sync {
             return Ok(());
         };
         let answered = self
-            .first_answer(|server| {
+            .first_answer("sign out", |server| {
                 self.http
                     .post(format!("{server}{SIGN_OUT}"))
                     .bearer_auth(&token)
@@ -531,7 +548,7 @@ impl Sync {
             },
             None => Report {
                 server: None,
-                problem: Some(couldnt_connect(&unreachable)),
+                problem: Some(offline("sync", &unreachable)),
             },
         }
     }
@@ -737,9 +754,11 @@ impl Sync {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             {
-                return Err(Failure::Problem(
-                    "The transcription session wasn't understood.".to_owned(),
-                ));
+                detail(
+                    "start offline transcription",
+                    "the transcription session wasn't understood",
+                );
+                return Err(Failure::Problem(TRY_AGAIN.to_owned()));
             }
             recording.chunk_size = session.max_chunk_bytes.min(2 * 1024 * 1024);
             recording.session = Some(session.session_id);
@@ -903,12 +922,16 @@ impl Sync {
         }
         Report {
             server: None,
-            problem: Some(couldnt_connect(&unreachable)),
+            problem: Some(offline("sync", &unreachable)),
         }
     }
 
     /// Sends the request `to` makes for each server in turn, until one answers. Err says why none did.
-    async fn first_answer(&self, to: impl Fn(&str) -> RequestBuilder) -> Result<Response, String> {
+    async fn first_answer(
+        &self,
+        doing: &str,
+        to: impl Fn(&str) -> RequestBuilder,
+    ) -> Result<Response, String> {
         let mut unreachable = Vec::new();
         for server in &self.servers {
             match to(server).send().await {
@@ -916,7 +939,7 @@ impl Sync {
                 Err(error) => unreachable.push(format!("{server} ({})", reason(&error))),
             }
         }
-        Err(couldnt_connect(&unreachable))
+        Err(offline(doing, &unreachable))
     }
 
     fn session(&self) -> MutexGuard<'_, Option<Session>> {
@@ -1022,9 +1045,26 @@ fn parse_servers(list: &str, https_only: bool) -> Result<Vec<String>, String> {
     }
 }
 
-/// Each server that couldn't be reached is listed with why: "https://ehr.example.com:8443 (Connection refused)".
-fn couldnt_connect(unreachable: &[String]) -> String {
-    format!("Couldn't connect to {}.", unreachable.join(" or "))
+/// What a request no server answered says: "Offline.". Each server that couldn't be reached, with why
+/// ("https://ehr.example.com:8443 (Connection refused)"), goes to the detail line (`detail`) instead.
+fn offline(doing: &str, unreachable: &[String]) -> String {
+    detail(
+        doing,
+        &format!("no server answered: {}", unreachable.join(" or ")),
+    );
+    OFFLINE.to_owned()
+}
+
+/// Said of a request no server answered.
+pub(crate) const OFFLINE: &str = "Offline.";
+/// Said of an answer that went wrong in a way the person can do nothing about but ask again: a status no screen
+/// expects, or a body that can't be read.
+pub(crate) const TRY_AGAIN: &str = "Try again.";
+
+/// The detail the words on screen leave out (which action, the status, the servers' addresses, the system's errors),
+/// as one line on stderr, for whoever runs the app from a terminal or reads its output.
+pub(crate) fn detail(doing: &str, detail: &str) {
+    eprintln!("SwiftChart: {doing}: {detail}");
 }
 
 /// `doing` says what the request was for, in the problem if it fails: "get changes".
@@ -1048,15 +1088,15 @@ async fn answer<T: DeserializeOwned>(
         return Err(Failure::UpdateRequired(refusal(response).await));
     }
     if !status.is_success() {
-        return Err(Failure::Problem(format!(
-            "Couldn't {doing}. The server answered {status}."
-        )));
+        detail(doing, &format!("the server answered {status}"));
+        return Err(Failure::Problem(TRY_AGAIN.to_owned()));
     }
     response.json().await.map_err(|error| {
-        Failure::Problem(format!(
-            "Couldn't {doing}. The server's answer wasn't understood ({}).",
-            reason(&error)
-        ))
+        detail(
+            doing,
+            &format!("the answer wasn't understood ({})", reason(&error)),
+        );
+        Failure::Problem(TRY_AGAIN.to_owned())
     })
 }
 
@@ -1064,7 +1104,7 @@ async fn answer<T: DeserializeOwned>(
 async fn refusal(response: Response) -> String {
     match response.json::<Refusal>().await {
         Ok(refusal) => refusal.problem,
-        Err(_) => "Update needed. The server syncs only with a newer SwiftChart.".to_owned(),
+        Err(_) => "Update needed. Install a newer SwiftChart.".to_owned(),
     }
 }
 
@@ -1284,12 +1324,7 @@ pub(crate) mod tests {
         let report = client(&[&address]).round(&store).await;
 
         assert_eq!(report.server, None);
-        assert!(
-            report
-                .problem
-                .unwrap()
-                .starts_with(&format!("Couldn't connect to {address} ("))
-        );
+        assert_eq!(report.problem.as_deref(), Some("Offline."));
         assert_eq!(store::lock(&store).pending(10).unwrap().len(), 1);
     }
 
@@ -1301,12 +1336,7 @@ pub(crate) mod tests {
         let report = client(&[&server.url]).round(&store).await;
 
         assert_eq!(report.server, None);
-        assert!(
-            report
-                .problem
-                .unwrap()
-                .starts_with(&format!("Couldn't connect to {} (", server.url))
-        );
+        assert_eq!(report.problem.as_deref(), Some("Offline."));
     }
 
     /// The cloud app answers 503 to a push when it can't reach the on-prem app.
@@ -1325,10 +1355,7 @@ pub(crate) mod tests {
         let report = client(&[&server.url]).round(&store).await;
 
         assert_eq!(report.server.as_deref(), Some(server.url.as_str()));
-        assert_eq!(
-            report.problem.as_deref(),
-            Some("Couldn't send changes. The server answered 503 Service Unavailable.")
-        );
+        assert_eq!(report.problem.as_deref(), Some("Try again."));
         let local = store::lock(&store);
         assert_eq!(local.pending(10).unwrap().len(), 1);
         assert_eq!(local.watermark().unwrap(), "42", "the pull still counts");
@@ -1523,7 +1550,7 @@ pub(crate) mod tests {
                     head.push_str(&line.to_ascii_lowercase());
                 }
                 seen.lock().unwrap().push(head);
-                let body = r#"{"problem":"Update needed. The clinic's server syncs only with SwiftChart 0.3.0 or later."}"#;
+                let body = r#"{"problem":"Update needed. Install SwiftChart 0.3.0 or later."}"#;
                 write!(
                     stream,
                     "HTTP/1.1 426 Upgrade Required\r\nEhr-Desktop-Minimum: 0.3.0\r\nContent-Type: application/json\r\n\
@@ -1538,8 +1565,7 @@ pub(crate) mod tests {
         let client = client_with(&[&url], &credentials);
 
         let report = client.round(&store).await;
-        let problem =
-            "Update needed. The clinic's server syncs only with SwiftChart 0.3.0 or later.";
+        let problem = "Update needed. Install SwiftChart 0.3.0 or later.";
         assert_eq!(report.problem.as_deref(), Some(problem));
         assert!(client.take_update_required());
         assert!(!client.take_update_required(), "once");
@@ -1809,6 +1835,8 @@ pub(crate) mod tests {
                         notes: vec![],
                         clinic_time_zone: None,
                         latest_vitals: None,
+                        family_name: None,
+                        given_name: None,
                     }],
                 )
                 .unwrap();
@@ -2084,10 +2112,7 @@ pub(crate) mod tests {
 
         let report = client.round(&store).await;
 
-        assert_eq!(
-            report.problem.as_deref(),
-            Some("Couldn't get changes. The server answered 403 Forbidden.")
-        );
+        assert_eq!(report.problem.as_deref(), Some("Try again."));
         assert_eq!(client.account().as_deref(), Some("Dr. Example"));
         assert_eq!(saved(&credentials), Some(session()));
     }
@@ -2129,7 +2154,24 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(client.account().as_deref(), Some("Dr. Example"));
+        assert_eq!(client.clinic_time_zone(), None, "none from an older server");
         assert_eq!(saved(&credentials), Some(session()));
+
+        let mut zoned = session();
+        zoned["clinicTimeZone"] = json!("America/Chicago");
+        let answer = zoned.clone();
+        let newer = FakeServer::start(move |_| (200, answer.to_string()));
+        let kept = self::credentials(None);
+        let client = client_with(&[&newer.url], &kept);
+        client
+            .sign_in("clinician@example.com", "a password", "123456")
+            .await
+            .unwrap();
+        assert_eq!(
+            client.clinic_time_zone().as_deref(),
+            Some("America/Chicago")
+        );
+        assert_eq!(saved(&kept), Some(zoned));
     }
 
     /// The first server to answer decides, so a wrong code is never tried twice.
@@ -2170,11 +2212,7 @@ pub(crate) mod tests {
             .sign_in("clinician@example.com", "a password", "123456")
             .await;
 
-        assert!(
-            signed_in
-                .unwrap_err()
-                .starts_with(&format!("Couldn't connect to {address} ("))
-        );
+        assert_eq!(signed_in.unwrap_err(), "Offline.");
     }
 
     #[tokio::test]
@@ -2238,6 +2276,8 @@ pub(crate) mod tests {
                     notes: vec![],
                     clinic_time_zone: None,
                     latest_vitals: None,
+                    family_name: None,
+                    given_name: None,
                 }],
             )
             .unwrap();

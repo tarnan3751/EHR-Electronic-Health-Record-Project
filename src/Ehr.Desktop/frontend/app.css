@@ -1,317 +1,551 @@
 /* What the desktop screen has that the web pages don't. Everything else is the web apps' shared tokens and
    components (css/tokens.css, css/ehr.css), copied here by tools/brand/sync.cs; like them, this uses the token
-   variables only. */
+   variables only, and type in a token style's sizes (tokens.css: body 16/24, body-sm 14/20, label 14/20 semibold).
 
-/* In the app bar: the signed-in name and "Sign out", beside the connection status and "Sync now". */
-.desktop-account {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
+   All of it is in ehr.css's last layer, pages, where its pages' own rules are: so it is placed after the shared
+   components, as a page's rules are, but within the cascade's layers, so ehr.css's print rules and its rules for a
+   narrow window still apply to it. Unlayered, it would beat all of them. */
 
-/* A form on its own, as the web's sign-in is: a card at the form's width (sc-card's padding outside it). */
-.desktop-card {
-  max-width: calc(var(--width-form) + 2 * var(--space-8));
-}
+@layer pages {
 
-/* The sign-in stands alone on its screen, in the middle as the lock's card is. */
-#sign-in {
-  margin: max(var(--space-4), 6vh) auto 0;
-}
+  /* The app bar stays at the top of the window as the page scrolls, so the connection status is always in view (docs/brand:
+     Desktop app), above the patient banner, which sticks under it. One row at every width the window takes (900px
+     and up): nothing in it wraps, and if the links still don't fit (an account with both roles, at the narrowest
+     window) they scroll sideways in their own row rather than push the status onto a second one. */
+  #app-bar {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    flex-wrap: nowrap;
+  }
 
-#sign-in > .sc-btn {
-  align-self: stretch;
-}
+  #app-bar > .sc-appbar__brand,
+  #app-bar > .sc-appbar__end {
+    flex: none;
+  }
 
-/* A view's title takes the focus when its link is chosen, and a screen's heading when the screen opens, so a screen
-   reader says where it is; neither shows a ring. */
-.sc-page h1[tabindex="-1"]:focus,
-.sc-page h2[tabindex="-1"]:focus {
-  outline: none;
-}
+  #app-bar > .sc-appbar__nav {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
 
-/* A notice with its buttons under it (an update, a sign-in needed), apart from what follows. */
-#update,
-#sign-in-needed {
-  margin: 0 0 var(--space-6);
-}
+  #app-bar .sc-appbar__account {
+    flex: none;
+  }
 
-#update > .sc-notice,
-#sign-in-needed > .sc-notice {
-  margin-bottom: var(--space-3);
-}
+  /* In the app bar: the signed-in name and "Sign out", beside the connection status and "Sync now". */
+  .desktop-account {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+  }
 
-/* The foot of every screen: what's waiting, when a server was last asked, and the version. */
-.desktop-status {
-  margin: var(--space-8) 0 0;
-}
+  /* Under 80rem, the bar's parts sit closer and a long account name is cut short with an ellipsis, so the bar fits one
+     row from 900px (with the rules after this one). */
+  @media (max-width: 80rem) {
+    #app-bar {
+      gap: 0 var(--space-3);
+      padding-inline: var(--space-4);
+    }
 
-/* The Patients view's chart: the banner and the notices apart from what follows; a signed note, a card set in on its
-   panel, its parts under small captions. */
-#patient-banner,
-#patient-emergency,
-#patient-actions,
-#patients-notice,
-#patient-notice,
-#patient-sensitive {
-  margin: 0 0 var(--space-4);
-}
+    #app-bar .sc-appbar__nav,
+    #app-bar .sc-appbar__account {
+      gap: var(--space-3);
+    }
 
-.desktop-note {
-  margin: 0 0 var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-}
+    #app-bar .sc-appbar__account::after {
+      margin-left: 0;
+    }
 
-.desktop-note > summary {
-  padding: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
+    #app-bar > .sc-appbar__end,
+    .desktop-account {
+      gap: var(--space-3);
+    }
 
-.desktop-note h4 {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
+    #app-bar .sc-appbar__user {
+      max-width: 8rem;
+    }
 
-.desktop-note p {
-  margin: 0;
-}
+    #app-bar .sc-appbar__signout {
+      padding: 0 var(--space-2);
+    }
+  }
 
-/* The downloaded charts: one button per patient, in a column, framed. */
-.desktop-panel {
-  max-width: var(--width-reading);
-  padding: var(--space-1) var(--space-4);
-  background: var(--surface-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
+  /* Narrower than the window's default (1200px), the status says "Online" with the server's name out of sight (read
+     by a screen reader, and in the status's tooltip). */
+  @media (max-width: 74.9375rem) {
+    #app-bar .desktop-conn__where {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+  }
 
-.desktop-panel > li {
-  padding: var(--space-1) 0;
-}
+  /* An account with both roles has seven links: in a window under 64rem the account's name is out of sight too (read
+     by a screen reader; the lock names the account), so they fit beside the status. */
+  @media (max-width: 64rem) {
+    #app-bar:has(a[data-view="staff"]:not([hidden])):has(a[data-view="patients-view"]:not([hidden])) .sc-appbar__user {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+  }
 
-.desktop-panel > li > .sc-btn--quiet {
-  padding-inline: 0;
-}
+  /* The patient banner, in the Patients chart and an offline chart, sticks directly under the app bar. It is drawn in
+     the page's column, so its words start where the page's do, and its ground and hairline run out to the window's
+     edges, as the web's banner does across the page: painted outside its box (a border image's outset), which neither
+     widens the page nor moves anything, so nothing scrolls past its ends. */
+  .sc-page .sc-banner {
+    top: var(--appbar-height);
+    padding-inline: 0;
+    border-image: linear-gradient(var(--surface-raised) calc(100% - 1px), var(--line) 0) 0 fill / 0 / 0 100vmax;
+  }
 
-/* The open chart's patient: the banner's name and details, at the top of its panel. */
-.desktop-patient {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-6);
-  margin: 0 0 var(--space-4);
-  padding: 0 0 var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
+  /* From 80rem a table's headers follow the page down (ehr.css; under it the table scrolls in its container, and they
+     stay with it): here they stop under the app bar, and on a patient's screens under the banner too (one line of it:
+     its padding, the name's line and its hairline), not behind them. */
+  @media (min-width: 80.0625rem) {
+    .sc-page .sc-table-wrap:not(.sc-table-wrap--wide, .sc-staff) .sc-table thead th {
+      top: var(--appbar-height);
+    }
 
-.desktop-patient > * {
-  margin: 0;
-}
+    .sc-page :is(#patient-screen, #offline-chart) .sc-table-wrap:not(.sc-table-wrap--wide) .sc-table thead th {
+      top: calc(var(--appbar-height) + 2 * var(--space-3) + 24px + 1px);
+    }
+  }
 
-#offline-chart {
-  margin: var(--space-4) 0 var(--space-8);
-}
+  /* The offline chart's banner sticks within the whole open chart, not just its own wrapper. */
+  #chart-banner {
+    display: contents;
+  }
 
-/* The open chart's record: allergies, medications and diagnoses side by side, then the visits and signed notes
-   across the panel, each under a caption. */
-.desktop-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-5) var(--space-6);
-  align-items: start;
-  margin: 0 0 var(--space-6);
-}
+  /* A screen about one patient (the Patients chart and the screens over it, an offline chart, an appointment) starts
+     with the banner, directly under the app bar as the web's does (docs/brand: "the patient banner sits directly under
+     the app bar"): the page's top padding is taken back, so no band of the page's ground shows above it, then the way
+     back, then the title, at the web's spacing (the page head 24px under the banner). Unless a notice about the whole
+     window (a sync problem, an update, a sign-in needed, a failed command) is shown above the views: then the banner
+     follows it, as before. */
+  .sc-page :is(#patient-banner, #chart-banner > .sc-banner, [data-screen="appointment"] > .sc-banner) {
+    margin: 0 0 var(--space-8);
+  }
 
-.desktop-summary > :nth-child(n + 4) {
-  grid-column: 1 / -1;
-}
+  .sc-page:not(:has(> :is(#sync-problem, #update, #sign-in-needed, #request-error):not([hidden])))
+    :is(#patient-banner, #chart-banner > .sc-banner, [data-screen="appointment"] > .sc-banner:first-child) {
+    margin-top: calc(-1 * var(--space-8));
+  }
 
-.desktop-summary h4 {
-  margin: 0 0 var(--space-1);
-  color: var(--ink-muted);
-}
+  /* What the keyboard moves to as the page scrolls lands clear of the app bar, and of the banner where there is one. */
+  html {
+    scroll-padding-top: calc(var(--appbar-height) + var(--space-4));
+  }
 
-.desktop-summary .sc-list {
-  margin: 0;
-}
+  html:has(.sc-page .sc-banner:not([hidden])) {
+    scroll-padding-top: calc(var(--appbar-height) + 6rem);
+  }
 
-.desktop-summary p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-}
+  /* A form on its own, as the web's sign-in is: a card at the form's width (sc-card's padding outside it). */
+  .desktop-card {
+    max-width: calc(var(--width-form) + 2 * var(--space-8));
+  }
 
-/* A signed note: a recessed card, its parts under small captions. */
-.desktop-summary details {
-  margin: 0 0 var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface-subtle);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
+  /* The sign-in stands alone on its screen, in the middle as the lock's card is. */
+  #sign-in {
+    margin: var(--space-8) auto 0;
+  }
 
-.desktop-summary summary {
-  padding: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
+  #sign-in > .sc-btn {
+    align-self: stretch;
+  }
 
-.desktop-summary h5 {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
+  /* A view's title takes the focus when its link is chosen, and a screen's heading when the screen opens, so a screen
+     reader says where it is; neither shows a ring. */
+  .sc-page h1[tabindex="-1"]:focus,
+  .sc-page h2[tabindex="-1"]:focus {
+    outline: none;
+  }
 
-.desktop-summary .sc-note__text {
-  font-size: 16px;
-  line-height: 24px;
-}
+  /* A notice with its buttons under it (an update, a sign-in needed), apart from what follows. */
+  #update,
+  #sign-in-needed {
+    margin: 0 0 var(--space-6);
+  }
 
-/* What the clinician adds to the open chart, under a hairline: the new draft and dictation, then what's saved. */
-.desktop-work {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-8);
-  align-items: start;
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
-}
+  #update > .sc-notice,
+  #sign-in-needed > .sc-notice {
+    margin-bottom: var(--space-3);
+  }
 
-.desktop-work .sc-form {
-  max-width: none;
-  margin: 0;
-}
+  /* A place for the answer to an action (Download my charts, Save draft, a phrase saved): nothing until there is one,
+     then the notice, apart from what follows. */
+  .desktop-answer:empty {
+    display: none;
+  }
 
-.desktop-work h4 {
-  margin: var(--space-6) 0 var(--space-2);
-}
+  .desktop-answer > * {
+    margin: 0 0 var(--space-4);
+  }
 
-.desktop-work > div > h4:first-child {
-  margin-top: 0;
-}
+  .sc-form > .desktop-answer > *,
+  .sc-quicktext-form > .desktop-answer > * {
+    margin: 0;
+  }
 
-.desktop-work .sc-actions + .sc-muted {
-  margin: var(--space-2) 0 0;
-  font-size: 14px;
-  line-height: 20px;
-}
+  .sc-actions + .desktop-answer {
+    margin-top: var(--space-4);
+  }
 
-.desktop-work .sc-list {
-  margin: 0;
-}
+  /* Offline charts: Download my charts apart from the list under it, in a window of any width. */
+  #offline-charts > .sc-actions {
+    margin-bottom: var(--space-4);
+  }
 
-/* The phrases' panel: the form, then the list, with no rule above its first line. */
-.desktop-phrases {
-  max-width: var(--width-content);
-}
+  .sc-quicktext-form > .desktop-answer {
+    grid-column: 1 / -1;
+  }
 
-.desktop-phrases > .sc-quicktexts {
-  margin: 0;
-  border-top: 0;
-}
+  /* The foot of every screen: what's waiting, when a server was last asked, and the version. */
+  .desktop-status {
+    margin: var(--space-8) 0 0;
+  }
 
-.desktop-phrases > .sc-quicktext-form:not([hidden]) + .sc-quicktexts {
-  border-top: 1px solid var(--line);
-}
+  /* The Patients view's chart: the notices apart from what follows. */
+  #patient-emergency,
+  #patient-answer > .sc-notice,
+  #patients-notice,
+  #patient-notice,
+  #patient-sensitive {
+    margin: 0 0 var(--space-4);
+  }
 
-.desktop-phrases > .sc-quicktexts > li:last-child {
-  border-bottom: 0;
-}
+  /* A signed note, in the Patients chart and in an offline chart alike: a card set in on its panel (sc-panel .sc-result,
+     surface-subtle), its summary line in the label style, its parts under captions in the label style, muted, as a
+     panel's sub-heads are (sc-panel > h3), and its text in the body style. */
+  .desktop-note {
+    margin: 0 0 var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+  }
 
-/* A saved draft: its state, its text as typed, and what can be done with it. */
-.desktop-draft__state {
-  margin: 0 0 var(--space-1);
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--ink-muted);
-}
+  .desktop-note > summary {
+    padding: 0;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+  }
 
-.desktop-draft__body {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 24px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+  .desktop-note :is(h4, .desktop-note__label) {
+    margin: var(--space-3) 0 var(--space-1);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
 
-/* The lock (the expansion plan's step 19a): while it's up, the app bar and the page are out of sight, kept as they
-   were (they're inert too, js/lock.js), and the lock fills the window on the page's own ground. */
-body.desktop-locked {
-  overflow: hidden;
-}
+  .desktop-note p {
+    margin: 0;
+  }
 
-.desktop-locked > .sc-appbar,
-.desktop-locked > .sc-page {
-  visibility: hidden;
-}
+  /* The downloaded charts: one button per patient, in a column, framed; with none, the empty line in its place. */
+  .desktop-panel {
+    max-width: var(--width-reading);
+    padding: var(--space-1) var(--space-4);
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+  }
 
-.desktop-lock {
-  position: fixed;
-  inset: 0;
-  overflow-y: auto;
-  padding: max(var(--space-12), 10vh) var(--space-4) var(--space-8);
-  background: var(--surface-page);
-}
+  .desktop-panel > li {
+    padding: var(--space-1) 0;
+  }
 
-.desktop-lock[hidden] {
-  display: none;
-}
+  .desktop-panel > li > .sc-btn--quiet {
+    padding-inline: 0;
+  }
 
-.desktop-lock__form {
-  margin: 0 auto;
-}
+  #no-charts {
+    max-width: var(--width-reading);
+  }
 
-.desktop-lock__form > * {
-  margin: 0;
-}
+  #offline-chart {
+    margin: 0 0 var(--space-8);
+  }
 
-/* Its one way in takes the card's width, as the sign-in's does; who is signed in, and the way out, sit under a
-   hairline. */
-.desktop-lock__form > .sc-actions {
-  align-self: stretch;
-}
+  /* The open chart's record: allergies, medications and diagnoses side by side, then the visits and signed notes
+     across the panel, each under a caption: its heading (an h2 under the banner's h1) in the label style, muted, as a
+     panel's sub-heads are. */
+  .desktop-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5) var(--space-6);
+    align-items: start;
+    margin: 0 0 var(--space-6);
+  }
 
-#lock-submit,
-#quit {
-  flex: 1 1 auto;
-}
+  .desktop-summary > :nth-child(n + 4) {
+    grid-column: 1 / -1;
+  }
 
-#lock-sign-out {
-  padding-inline: 0;
-}
+  .desktop-summary h2,
+  .desktop-work h2 {
+    margin: 0 0 var(--space-1);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+  }
 
-.desktop-lock__form > p.sc-muted {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
-}
+  .desktop-summary h2 {
+    color: var(--ink-muted);
+  }
 
-/* The administrator's screens (js/admin/): a notice above what it's about, apart from it; "Try again" under the notice
-   that needs a server; the audit log's ways to older and newer events on one line; the staff list apart from the form
-   under it. */
-.desktop-notices > *,
-.desktop-notice {
-  margin: 0 0 var(--space-6);
-}
+  .desktop-summary .sc-list {
+    margin: 0;
+  }
 
-.desktop-notice > .sc-notice {
-  margin-bottom: var(--space-3);
-}
+  .desktop-summary > p,
+  .desktop-summary > section > p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 20px;
+  }
 
-.desktop-paging {
-  display: flex;
-  gap: var(--space-6);
-}
+  /* What the clinician adds to the open chart, under a hairline: the new draft and dictation, then what's saved. */
+  .desktop-work {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-8);
+    align-items: start;
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
+  }
 
-#staff-list {
-  margin: 0 0 var(--space-8);
+  .desktop-work .sc-form {
+    max-width: none;
+    margin: 0;
+  }
+
+  .desktop-work h2 {
+    margin: var(--space-6) 0 var(--space-2);
+  }
+
+  .desktop-work > div > h2:first-child {
+    margin-top: 0;
+  }
+
+  .desktop-work .sc-actions + .sc-muted {
+    margin: var(--space-2) 0 0;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .desktop-work .sc-list,
+  #no-drafts {
+    margin: 0;
+  }
+
+  /* The phrases' panel: the form, then the list, with no rule above its first line. */
+  .desktop-phrases {
+    max-width: var(--width-content);
+  }
+
+  .desktop-phrases > .sc-quicktexts {
+    margin: 0;
+    border-top: 0;
+  }
+
+  .desktop-phrases > .sc-quicktext-form:not([hidden]) + .sc-quicktexts {
+    border-top: 1px solid var(--line);
+  }
+
+  .desktop-phrases > .sc-quicktexts > li:last-child {
+    border-bottom: 0;
+  }
+
+  /* No phrases: the empty line under the form, apart from it. */
+  .desktop-phrases > #no-phrases {
+    margin: var(--space-4) 0 0;
+  }
+
+  /* A saved draft: its state, its text as typed, and what can be done with it. */
+  .desktop-draft__state {
+    margin: 0 0 var(--space-1);
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--ink-muted);
+  }
+
+  .desktop-draft__body {
+    margin: 0 0 var(--space-2);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 24px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* The lock (the expansion plan's step 19a): while it's up, the app bar and the page are out of sight, kept as they
+     were (they're inert too, js/lock.js), and the lock fills the window on the page's own ground. */
+  body.desktop-locked {
+    overflow: hidden;
+  }
+
+  .desktop-locked > .sc-appbar,
+  .desktop-locked > .sc-page {
+    visibility: hidden;
+  }
+
+  .desktop-lock {
+    position: fixed;
+    inset: 0;
+    overflow-y: auto;
+    padding: var(--space-16) var(--space-4) var(--space-8);
+    background: var(--surface-page);
+  }
+
+  .desktop-lock[hidden] {
+    display: none;
+  }
+
+  .desktop-lock__form {
+    margin: 0 auto;
+  }
+
+  .desktop-lock__form > * {
+    margin: 0;
+  }
+
+  /* Its one way in takes the card's width, as the sign-in's does; who is signed in, and the way out, sit under a
+     hairline. */
+  .desktop-lock__form > .sc-actions {
+    align-self: stretch;
+  }
+
+  #lock-submit,
+  #quit {
+    flex: 1 1 auto;
+  }
+
+  #lock-sign-out {
+    padding-inline: 0;
+  }
+
+  .desktop-lock__form > p.sc-muted {
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
+  }
+
+  /* The administrator's screens (js/admin/): a notice above what it's about, apart from it; "Try again" under the notice
+     that needs a server; the audit log's ways to older and newer events on one line; the staff list apart from the form
+     under it. */
+  .desktop-notices > *,
+  .desktop-notice {
+    margin: 0 0 var(--space-6);
+  }
+
+  .desktop-notice > .sc-notice {
+    margin-bottom: var(--space-3);
+  }
+
+  .desktop-paging {
+    display: flex;
+    gap: var(--space-6);
+  }
+
+  #staff-list {
+    margin: 0 0 var(--space-8);
+  }
+
+  /* Staff (js/admin/staff.js): an email breaks only after its "@", where staff.js puts a <wbr>, never inside a word; a
+     long name and the status wrap between words; and in a window too narrow for a row's actions on one line they wrap
+     onto a second, so nothing in the row is cut off. */
+  #staff-list .sc-staff td:nth-child(2) {
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+
+  #staff-list .sc-staff td:first-child,
+  #staff-list .sc-staff td:nth-child(4) {
+    white-space: normal;
+  }
+
+  @media (max-width: 64rem) {
+    #staff-list .sc-staff .sc-table__actions {
+      width: 19rem;
+      white-space: normal;
+    }
+
+    #staff-list .sc-staff .sc-table__actions .sc-actions {
+      flex-wrap: wrap;
+    }
+  }
+
+  /* The audit log's filters (js/admin/audit.js), four to a row at every width the window takes (900px and up), so the
+     related ones stay together: the choices; the patient's ID (two wide, ehr.css) with From and To beside it; the flag
+     and Show. */
+  #audit-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* A date field left empty and out of focus shows no date, where WebKit draws today's in grey: its text and each of
+     its parts (WebKitGTK colours the month, day and year itself). Focused or filled, it shows as any field. Each part
+     in a rule of its own, so one an engine doesn't know can't drop the others. */
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-fields-wrapper {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-text {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-month-field {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-day-field {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .sc-audit__filters input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit-year-field {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+  }
+
+  /* Booking and rescheduling (js/schedule/parts.js, whenFields): side by side, the fields line up by their tops, so a
+     field with a hint ("24-hour clock, as 14:30.") or a message under it doesn't push its box above its neighbour's; the
+     reason, the longest label, takes the form's width. */
+  .sc-form:has(> .sc-field > :is([id^="book-"], [id^="reschedule-"])[id$="-reason"]) {
+    align-items: start;
+  }
+
+  .sc-form > .sc-field:has(> :is([id^="book-"], [id^="reschedule-"])[id$="-reason"]) {
+    grid-column: 1 / -1;
+  }
+
+  /* The chart's ways on (js/patients/chart.js): links in the page head, as the web chart's panel heads carry theirs. */
+  #patient-links a {
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  #patient-links a:hover,
+  #patient-links a:focus-visible {
+    text-decoration: underline;
+  }
 }

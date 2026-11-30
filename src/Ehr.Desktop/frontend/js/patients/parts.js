@@ -1,31 +1,12 @@
-// What the Patients view's screens share: times on the clinic's clock, the notices the Rust side words, whether a
-// sign-out is under way, and the way between the list and a chart. Imports only dom.js.
+// What the Patients view's screens share: the notices the Rust side words, whether a
+// sign-out is under way, and the way between the list and a chart. Imports only dom.js and time.js.
 
 import { el } from '../dom.js';
+import { clinicTime } from '../time.js';
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-// A moment as the staff pages write it on the clinic's clock (ClinicTime.Format): "Nov 15, 2026 14:05 CST", or with
-// `withTime` false the day alone, "Nov 15, 2026", as ClinicTime.Plain's "MMM d, yyyy". With no zone, or one this
-// machine doesn't know, in UTC, labeled. The label is this machine's short name for the zone where the server may be
-// configured with its own (Ehr:Clinic:TimeZoneAbbreviations).
-export function clinicTime(moment, zone, withTime = true) {
-  const date = new Date(moment);
-  if (Number.isNaN(date.getTime())) return String(moment);
-  const write = (timeZone) => {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-      timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-      hourCycle: 'h23', timeZoneName: 'short',
-    }).formatToParts(date).map((part) => [part.type, part.value]));
-    const day = `${MONTHS[Number(parts.month) - 1]} ${parts.day}, ${parts.year}`;
-    return withTime ? `${day} ${parts.hour}:${parts.minute} ${timeZone === 'UTC' ? 'UTC' : parts.timeZoneName}` : day;
-  };
-  try {
-    return write(zone || 'UTC');
-  } catch {
-    return write('UTC');
-  }
-}
+// Times on the clinic's clock are time.js's; clinicTime stays here under its name for the screens that import it from
+// this module.
+export { clinicTime } from '../time.js';
 
 // What each place shows: a redraw with the same notice leaves it alone, so the focus stays on what follows it and a
 // role="status" place isn't announced again after every sync round.
@@ -77,6 +58,9 @@ export function showList() {
   screens.list();
 }
 
-export function showChart(patient) {
-  screens.chart(patient);
+// Opens `patient`'s chart. `back`, for a chart opened from another view ({ words: "Back to inbox", go }): its page head
+// offers that way back first, beside the way to the list. The caller shows the Patients view first (showView, state.js),
+// keeping its own view current in the app bar while the chart is up.
+export function showChart(patient, { back = null } = {}) {
+  screens.chart(patient, { back });
 }

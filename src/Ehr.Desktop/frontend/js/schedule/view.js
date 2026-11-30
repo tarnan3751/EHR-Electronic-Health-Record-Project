@@ -5,10 +5,11 @@
 // nothing here works one out from this computer's. Nothing is kept here: the day is asked of the server each time it is
 // shown (src-tauri/src/schedule.rs), and each patient it names is a read the server records, so never from a redraw.
 
-import { byId, el } from '../dom.js';
+import { busy, byId, cell, el, empty, failureNotice, focusAnswer, link, loading, table } from '../dom.js';
 import { screens } from '../screens.js';
-import { ask, busy, cell, failureNotice, link, loading, table } from '../admin/common.js';
-import { forgetAppointment, openAppointment } from './appointment.js';
+import { ask } from '../admin/common.js';
+import { showView } from '../state.js';
+import { forgetAppointment, openAppointment, setReturnToAppointment } from './appointment.js';
 import { forgetUnconfirmed, statusTag } from './parts.js';
 
 const section = byId('schedule');
@@ -75,7 +76,7 @@ function draw(day) {
   const heading = el('div', { className: 'sc-sectionhead' }, el('h2', { tabIndex: -1, textContent: day.heading }), nav);
 
   if (!day.appointments.length) {
-    place.replaceChildren(...take(), heading, el('p', { className: 'sc-empty', textContent: 'No appointments on this day.' }));
+    place.replaceChildren(...take(), heading, empty('No appointments on this day.'));
     return;
   }
   const rows = day.appointments.map((appointment) => {
@@ -131,20 +132,35 @@ function clear() {
   section.querySelector('[data-screen="appointment"]').replaceChildren();
 }
 
+// The focus once a day is drawn: the notice carried to it, which answers what the person did (dom.js answerNotice),
+// or else the day's heading.
+const focusDay = () => focusAnswer(place) || place.querySelector('h2')?.focus();
+
 // The Schedule view on `day` for `clinician` (null for the server's defaults), chosen as in the app bar, with `notice`
-// above the day: how a booking whose outcome wasn't confirmed shows whether it was made.
+// above the day: how a booking whose outcome wasn't confirmed shows whether it was made. The notice takes the focus.
 export function openScheduleDay(clinician, day, notice = null) {
   carried = notice;
   const viewLink = document.querySelector('#views a[data-view="schedule"]');
   if (viewLink?.getAttribute('aria-current') === 'page') {
     leaveAppointment();
     asked = { clinician, day: day || null };
-    load(() => place.querySelector('h2')?.focus());
+    load(focusDay);
   } else {
     pending = { clinician, day: day || null };
     viewLink?.click();
   }
 }
+
+// Back from a chart an appointment's "Open chart" opened: the view on the day it showed, the appointment over it again,
+// the focus on its title.
+setReturnToAppointment(async (patient, id) => {
+  pending = { ...asked };
+  if (!(await showView('schedule'))) {
+    pending = null;
+    return;
+  }
+  await openAppointment(shown, patient, id);
+});
 
 export const scheduleView = {
   id: 'schedule',
@@ -155,9 +171,11 @@ export const scheduleView = {
     forgetAppointment();
     shown.main();
     section.querySelector('[data-screen="appointment"]').replaceChildren();
+    // Opened by openScheduleDay with a notice: once the day is drawn, the notice takes the focus from the view's title.
+    const answering = pending != null && carried != null;
     asked = pending ?? { clinician: null, day: null };
     pending = null;
-    load();
+    load(answering ? focusDay : undefined);
   },
   // Left for another view: whatever appointment was being opened is forgotten.
   leave() {

@@ -3,10 +3,11 @@
 // answers (Forms/Response.cshtml). Every form is a sensitive item: the screen shows only how many there are until the
 // clinician asks, and the server records the asking. Asked of the server each time it's shown; nothing is kept.
 
-import { announced, ask, busy, failureNotice, loading, showFields } from '../admin/common.js';
-import { button, el, field, notice } from '../dom.js';
-import { clinicTime } from '../patients/parts.js';
-import { draw, head, muted, select, sheet, tag } from './common.js';
+import { ask } from '../admin/common.js';
+import { answerNotice, asAnswer, backLink, busy, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, pageHead, showFields, tag, title, trendFigure } from '../dom.js';
+import { clinicTime } from '../time.js';
+import { chartChanged } from '../chart-editing/flow.js';
+import { draw, head, select, sheet } from './common.js';
 
 const WHY_NOT = {
   'not-on-panel': 'To ask for a pre-visit form, add this patient to My patients.',
@@ -22,7 +23,8 @@ export function openForms(patient, screen, params) {
 }
 
 // Draws the forms list, asking the server for it. `state.sensitive`: whether to show the forms; `state.notice`: a
-// notice to show above, such as "Form asked for."; `state.focus`: what takes the focus instead of the heading.
+// notice that answers the person's action, such as "Form asked for.", which takes the focus; `state.focus`: what takes
+// the focus instead (the toggle that drew the list again, a form's Answers).
 async function drawForms(patient, screen, state) {
   if (!screen.element.childElementCount) draw(screen, [...head(screen, 'Pre-visit forms'), loading()], false);
   const { value: forms, failed } = await ask('chart_forms', { patient: patient.id, sensitive: state.sensitive });
@@ -38,14 +40,16 @@ async function drawForms(patient, screen, state) {
   content.push(...sensitiveNotice(forms, state, again));
   content.push(askSheet(patient, screen, forms, state, again));
   if (forms.sensitiveShown) content.push(...shownForms(patient, screen, forms, zone, state));
-  if (!draw(screen, content, !state.focus)) return;
-  if (state.focus) screen.element.querySelector(state.focus)?.focus();
+  // Nothing asked for yet: the list's one empty line, as when the forms are shown and there are none.
+  else if (!(forms.hidden > 0)) content.push(el('h3', { textContent: 'Forms by visit' }), empty('No pre-visit forms.'));
+  draw(screen, content, state.focus ?? true);
 }
 
+// The toggle is a link, as on the web's page and the lists screen, and keeps the focus once the screen is drawn again.
 function sensitiveNotice(forms, state, again) {
   const toggle = (words, sensitive) => {
-    const control = button(words, () => busy(control, () => again({ sensitive, focus: '[data-sensitive-toggle]' })), 'sc-btn sc-btn--compact');
-    control.dataset.sensitiveToggle = '';
+    const control = link(words, () => again({ sensitive, focus: '[data-toggle="sensitive"]' }));
+    control.dataset.toggle = 'sensitive';
     return control;
   };
   if (forms.sensitiveShown) {
@@ -69,7 +73,7 @@ function askSheet(patient, screen, forms, state, again) {
   const zone = forms.clinicTimeZone;
   const appointment = select(forms.upcoming.map((a) => [a.id, `${clinicTime(a.startsAt, zone)} with ${a.clinician}`]));
   const questionnaire = select(forms.questionnaires.map((q) => [q.code, q.title]));
-  const submit = el('button', { type: 'submit', className: 'sc-btn sc-btn--primary', textContent: 'Ask for form' });
+  const submit = el('button', { type: 'submit', className: 'sc-btn sc-btn--primary', textContent: 'Ask for a form' });
   const notices = el('div');
   // Its two fields share the width (sc-formgrid), so a long appointment isn't cut short beside an empty column.
   const form = el('form', { className: 'sc-form sc-formgrid', noValidate: true }, notices,
@@ -82,23 +86,28 @@ function askSheet(patient, screen, forms, state, again) {
     }));
     if (!screen.isOpen()) return;
     if (answer.value) {
-      const done = announced(notice(answer.value.message, '', 'success'), 'success');
-      done.tabIndex = -1;
-      done.dataset.done = '';
-      await again({ sensitive: state.sensitive, notice: done, focus: '[data-done]' });
+      chartChanged(patient.id);
+      await again({ sensitive: state.sensitive, notice: answerNotice(answer.value.message) });
       return;
     }
     const fields = answer.failed.kind === 'refused' ? answer.failed.fields : {};
     showFields(form, fields);
     // The page says it once, above the form: "Not asked. Appointment and questionnaire are required."
-    const why = failureNotice(Object.keys(fields).length ? { ...answer.failed, words: Object.values(fields)[0][0] } : answer.failed, 'Not asked.');
-    if (!why) return;
-    if (answer.failed.kind === 'unknown') {
-      await again({ sensitive: state.sensitive, notice: why });
+    if (Object.keys(fields).length) {
+      // The cursor in the first field to fix, the notice announced.
+      notices.replaceChildren(failureNotice({ ...answer.failed, words: Object.values(fields)[0][0] }, 'Not asked.'));
+      (form.querySelector('[aria-invalid="true"]') ?? appointment).focus();
       return;
     }
+    if (answer.failed.kind === 'unknown') {
+      chartChanged(patient.id);
+      await again({ sensitive: state.sensitive, notice: answerNotice('Not confirmed.', 'Check the pre-visit forms before asking again.', 'warning') });
+      return;
+    }
+    const why = asAnswer(failureNotice(answer.failed, 'Not asked.'));
+    if (!why) return;
     notices.replaceChildren(why);
-    (form.querySelector('[aria-invalid="true"]') ?? appointment).focus();
+    focusAnswer(notices);
   });
   return sheet('Ask for a form', el('div', {}, form));
 }
@@ -107,10 +116,10 @@ function askSheet(patient, screen, forms, state, again) {
 function shownForms(patient, screen, forms, zone, state) {
   const content = [];
   if (forms.trends.length) {
-    content.push(el('h3', { textContent: 'Scores over time' }), el('div', { className: 'sc-trends' }, ...forms.trends.map(trendFigure)));
+    content.push(el('h3', { textContent: 'Scores over time' }), el('div', { className: 'sc-trends' }, ...forms.trends.map(trend)));
   }
   content.push(el('h3', { textContent: 'Forms by visit' }));
-  if (!forms.forms.length) content.push(el('p', { className: 'sc-empty', textContent: 'No pre-visit forms.' }));
+  if (!forms.forms.length) content.push(empty('No pre-visit forms.'));
   const visits = new Map();
   for (const form of forms.forms) {
     if (!visits.has(form.appointmentId)) visits.set(form.appointmentId, []);
@@ -118,7 +127,7 @@ function shownForms(patient, screen, forms, zone, state) {
   }
   for (const [appointment, visit] of visits) {
     const first = visit[0];
-    const title = el('h4', { className: 'sc-panel__title', id: `form-visit-${appointment}` },
+    const title = el('h3', { className: 'sc-panel__title', id: `form-visit-${appointment}` },
       `${clinicTime(first.appointmentStartsAt, zone)} with ${first.appointmentClinician} `, tag(first.appointmentStatus));
     const section = el('section', { className: 'sc-panel sc-sheet' }, title,
       el('ul', { className: 'sc-list' }, ...visit.map((form) => formItem(patient, screen, form, zone, state))));
@@ -141,7 +150,8 @@ function formItem(patient, screen, form, zone, state) {
     if (answered.followUp) item.append(' ', tag('Needs follow-up', 'warning'));
     for (const number of answered.needsReview) item.append(' ', tag(`An answer needs review: question ${number}`, 'danger'));
     item.append(el('br'), el('span', { className: 'sc-muted', textContent: `Answered ${clinicTime(answered.answeredAt, zone)} by ${answered.answeredBy}` }));
-    const open = button('Answers', () => busy(open, () => openAnswers(patient, screen, answered.id, state)), 'sc-btn sc-btn--compact');
+    // A link, as on the web's page: it opens the form's answers.
+    const open = link('Answers', () => openAnswers(patient, screen, answered.id, state));
     open.setAttribute('aria-label', `Answers: ${form.title}, ${clinicTime(answered.answeredAt, zone)}`);
     item.append(' ', el('span', { className: 'sc-list__actions' }, open));
   } else if (form.state === 'closed') {
@@ -157,19 +167,11 @@ function formItem(patient, screen, form, zone, state) {
 }
 
 // One form's answers, in place of the list; its way back is to the list, asked of the server again, the focus on
-// the form's Answers button.
+// the form's Answers link.
 async function openAnswers(patient, screen, response, state) {
   const { value: form, failed } = await ask('chart_form_answers', { patient: patient.id, response });
   const back = () => drawForms(patient, screen, { sensitive: true, focus: `[data-form] [aria-label^="Answers"]` });
-  const heading = () => {
-    const [, title] = head(screen, 'Pre-visit form');
-    const link = el('a', { className: 'sc-back', href: '#', textContent: 'Back to pre-visit forms' });
-    link.addEventListener('click', (event) => {
-      event.preventDefault();
-      back();
-    });
-    return [el('div', { className: 'sc-pagehead' }, el('p', {}, link)), title];
-  };
+  const heading = () => [pageHead(backLink('Back to pre-visit forms', back)), title(2, 'Pre-visit form')];
   if (!form) {
     const why = failureNotice(failed, 'Not shown.', () => openAnswers(patient, screen, response, state));
     if (why) draw(screen, [...heading(), why]);
@@ -204,34 +206,8 @@ async function openAnswers(patient, screen, response, state) {
 // One questionnaire's scores over time, as the page draws it (_Trend.cshtml, docs/brand: sc-trend), every place on the
 // chart the server's: the band under the follow-up value, the line, each score (a diamond when it needs follow-up), the
 // sentence that says what it shows, and every score in a table, so the chart is never the only way to read them.
-const SVG = 'http://www.w3.org/2000/svg';
-
-function svg(tag, attributes) {
-  const element = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, String(value));
-  return element;
-}
-
-function trendFigure(trend) {
-  const chart = svg('svg', {
-    class: 'sc-trend__chart', viewBox: `0 0 ${trend.width} ${trend.height}`, role: 'img', focusable: 'false',
-    'aria-label': `Chart of ${trend.title.toLowerCase()}, described under it`,
-  });
-  if (trend.band) chart.append(svg('rect', { class: 'sc-trend__range', x: 0, y: trend.band.y, width: trend.width, height: trend.band.height }));
-  chart.append(svg('polyline', { class: 'sc-trend__line', points: trend.line }));
-  for (const point of trend.points) {
-    const [x, y] = [Number(point.x), Number(point.y)];
-    chart.append(point.outside
-      ? svg('rect', { class: 'sc-trend__point sc-trend__point--outside', x: x - 4, y: y - 4, width: 8, height: 8, transform: `rotate(45 ${point.x} ${point.y})` })
-      : svg('circle', { class: 'sc-trend__point', cx: point.x, cy: point.y, r: 3.5 }));
-  }
-  const summary = el('p', { className: 'sc-trend__summary', textContent: trend.summary });
-  if (trend.note) summary.append(el('span', { className: 'sc-visually-hidden', textContent: ` ${trend.note}` }));
-  const rows = trend.rows.map((row) => el('tr', {}, el('td', { className: 'sc-table__mono', textContent: row.taken }), el('td', { className: 'sc-table__mono', textContent: row.value })));
-  const figure = el('figure', { className: 'sc-trend' }, el('figcaption', { className: 'sc-trend__title', textContent: trend.title }), chart, summary,
-    el('details', { className: 'sc-trend__values' }, el('summary', { textContent: 'The values as a table' }), el('div', { className: 'sc-table-wrap' },
-      el('table', { className: 'sc-table' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col', textContent: `Taken (${trend.clockName})` }), el('th', { scope: 'col', textContent: 'Value' }))),
-        el('tbody', {}, ...rows)))));
-  figure.dataset.trend = trend.code;
-  return figure;
-}
+const trend = (shown) => trendFigure({
+  code: shown.code, title: shown.title, unit: null, summary: shown.summary, note: shown.note, clockName: shown.clockName,
+  chart: { width: shown.width, height: shown.height, band: shown.band, line: shown.line, points: shown.points },
+  rows: shown.rows.map((row) => [row.taken, row.value]),
+});

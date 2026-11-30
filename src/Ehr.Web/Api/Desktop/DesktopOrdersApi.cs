@@ -379,7 +379,7 @@ static class DesktopOrdersApi
 
             if (await phi.OrderResultsAsync(id, orderId, cancellationToken) is not { } order)
             {
-                return _ => Results.NotFound(new Refusal("No such order for this patient."));
+                return _ => Results.NotFound(new Refusal("Order not found."));
             }
 
             var connected = order.OpenToResults && await results.LabConnectedAsync(cancellationToken);
@@ -400,7 +400,7 @@ static class DesktopOrdersApi
 
             if (await phi.OrderResultsAsync(id, orderId, cancellationToken) is not { } order)
             {
-                return Results.NotFound(new Refusal("No such order for this patient."));
+                return Results.NotFound(new Refusal("Order not found."));
             }
 
             var errors = LabResults.CheckEntry(order, request.Values ?? [], request.CollectedAt, clinic, out var values, out var collected);
@@ -432,7 +432,7 @@ static class DesktopOrdersApi
 
             if (await phi.OrderResultsAsync(id, orderId, cancellationToken) is not { } order)
             {
-                return Results.NotFound(new Refusal("No such order for this patient."));
+                return Results.NotFound(new Refusal("Order not found."));
             }
 
             if (order.Acknowledgeable(request.Seen) && await results.AcknowledgeAsync(id, orderId, cancellationToken))
@@ -461,7 +461,7 @@ static class DesktopOrdersApi
 
             var refill = await phi.RefillRequestAsync(id, requestId, cancellationToken);
             return copy => refill is null
-                ? Results.NotFound(new Refusal("No such refill request for this patient."))
+                ? Results.NotFound(new Refusal("Refill request not found."))
                 : Results.Ok(Shown(refill, onPrem.IsReachable, copy, clinic.Id));
         }, cancellationToken);
 
@@ -478,7 +478,7 @@ static class DesktopOrdersApi
 
             if (await phi.RefillRequestAsync(id, requestId, cancellationToken) is null)
             {
-                return Results.NotFound(new Refusal("No such refill request for this patient."));
+                return Results.NotFound(new Refusal("Refill request not found."));
             }
 
             switch (await refills.DeclineAsync(id, requestId, request.Message, cancellationToken))
@@ -500,7 +500,7 @@ static class DesktopOrdersApi
     // A refill request the form can't approve: not this patient's, or answered or no longer renewable.
     static IResult? RefillClosed(OrderForm form) =>
         form.Refill is not { } refill
-            ? Results.NotFound(new Refusal("No such refill request for this patient."))
+            ? Results.NotFound(new Refusal("Refill request not found."))
             : !refill.Renewable
             ? Conflict($"Not saved. {RefillWords(refill.Waiting ? SignRefusal.NotRenewable : SignRefusal.Answered)}", OrderRefusalCodes.RefillClosed)
             : null;
@@ -511,7 +511,7 @@ static class DesktopOrdersApi
     // or decided already, as the page finds them.
     static IResult? ProposalClosed(OrderForm form) =>
         form.Proposal is null || Areas.Clinical.Pages.Patients.Notes.ProposedFromDictation.From(form.Proposal) is not { } proposed
-            ? Results.NotFound(new Refusal("No such proposal for this patient."))
+            ? Results.NotFound(new Refusal("Proposal not found."))
             : !proposed.Waiting
             ? Conflict(ProposalDecidedWords, OrderRefusalCodes.ProposalDecided)
             : null;
@@ -551,7 +551,7 @@ static class DesktopOrdersApi
                 $"{test.Value!.Value.ToString("0.####", CultureInfo.InvariantCulture)} {Units.Shown(test.Unit)}".TrimEnd(), test.Flag,
                 test.Range.Length > 0 ? $"{test.Range} {Units.Shown(test.Unit)}".TrimEnd() : "", test.CollectedAt!.Value))],
             [.. waiting.Select(test => new WaitingTest(test.Code, TestNames.Short(test.Code, test.Display), TestNames.Full(test.Code, test.Display),
-                $"({(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))}{(test.Range.Length > 0 ? $"; reference {test.Range}" : null)})"))],
+                $"({(string.IsNullOrEmpty(test.Unit) ? "no unit" : Units.Shown(test.Unit))}{(test.Range.Length > 0 ? $"; reference range {test.Range}" : null)})"))],
             filed.Count(test => test.Flag is not null), order.AcknowledgedBy, order.AcknowledgedAt, order.Seen, onPanel,
             writable && order.HasResults && order.AcknowledgedAt is null,
             order.OpenToResults, writable && order.OpenToResults, labConnected, clinic.ClockName,

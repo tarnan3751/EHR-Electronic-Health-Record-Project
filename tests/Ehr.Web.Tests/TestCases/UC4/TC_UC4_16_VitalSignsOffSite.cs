@@ -45,7 +45,7 @@ public class TC_UC4_16_VitalSignsOffSite(WebApps apps) : IClassFixture<WebApps>
         var cutOff = Client(apps.CloudCutOff, session.Jar);
         var readOnly = await cutOff.GetStringAsync(Path(patient), Cancel);
         Assert.Contains($"data-trend=\"{HeartRate}\"", readOnly);
-        Assert.Contains("Latest 64 per minute, down from 72.", Words(readOnly));
+        Assert.Contains("Latest 64 per minute. First 72 per minute.", Words(readOnly));
         Assert.Contains("sc-notice--band", readOnly);
         Assert.DoesNotContain("data-record-vitals", readOnly);
         using var notSaved = await cutOff.PostAsync(Path(patient), Form(("__RequestVerificationToken", token), ($"Values[{HeartRate}]", "90"), ("TakenAt", "2026-11-01T08:00")), Cancel);

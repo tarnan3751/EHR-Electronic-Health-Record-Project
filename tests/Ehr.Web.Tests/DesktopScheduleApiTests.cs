@@ -30,7 +30,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
     static string Book(Guid patient) => $"/api/desktop/patients/{patient}/appointments";
 
     static readonly string NotYours =
-        "Not one of your patients. Break the glass to open their chart: access is audited and lasts 4 hours. The patient can see this access in the portal.";
+        "Not one of your patients.";
 
     // The day as the schedule page shows it: its heading, its neighbours, each row's clinic-clock time, patient, reason and
     // status; every patient named one recorded read with the schedule's part, the same rows the page records.
@@ -191,7 +191,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.True(answer.CanChange);
         Assert.Null(answer.Note);
         Assert.Equal([10, 15, 20, 30, 45, 60], answer.Form.Lengths);
-        Assert.Equal(("Time, UTC", 200, 500), (answer.Form.TimeLabel, answer.Form.ReasonMaxLength, answer.Form.CancelReasonMaxLength));
+        Assert.Equal(("Time (UTC)", 200, 500), (answer.Form.TimeLabel, answer.Form.ReasonMaxLength, answer.Form.CancelReasonMaxLength));
         var desktopReads = (await ReadsAsync(clinician.Id, patient)).Skip(before.Count).ToList();
         Assert.Equal(["patients appointments"], desktopReads);
 
@@ -341,6 +341,8 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
             HttpStatusCode.BadRequest, ("day", "Day must be a date in the form year-month-day."));
         await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "9am", minutes = 3, reason = " " }),
             HttpStatusCode.BadRequest, ("time", "Time must be hours and minutes on the 24-hour clock."), ("minutes", "Length is required."), ("reason", "Reason is required."));
+        await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = " ", minutes = 20, reason = Reason }),
+            HttpStatusCode.BadRequest, ("time", "Time is required."));
         await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = "2020-01-01", time = "09:00", minutes = 20, reason = Reason }),
             HttpStatusCode.BadRequest, ("day", "Day and time must be in the future."));
         await AssertFieldsAsync(await JsonAsync(apps.OnPrem, HttpMethod.Post, path, token, new { version, day = Day(46), time = "11:10", minutes = 20, reason = Reason }),
@@ -400,7 +402,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal((clinician.Id, DateTime.UtcNow.Date.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), 20),
             (form.Clinician, form.Day, form.Minutes));
         Assert.Contains(form.Clinicians, c => c.Id == clinician.Id && c.Name == "Dr. Desk Books");
-        Assert.Equal(("Deskbooking", "Time, UTC"), (form.Patient.FamilyName, form.Form.TimeLabel));
+        Assert.Equal(("Deskbooking", "Time (UTC)"), (form.Patient.FamilyName, form.Form.TimeLabel));
 
 
         var booked = await AnswerAsync<AppointmentBooked>(await JsonAsync(apps.OnPrem, HttpMethod.Post, Book(viaDesktop), token,
@@ -492,7 +494,7 @@ public class DesktopScheduleApiTests(WebApps apps) : IClassFixture<WebApps>
 
         var form = await ReadAsync<BookingForm>(chicago, NewForm(patient), token);
         Assert.Equal(clock.Today.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), form.Day);
-        Assert.Equal("Time, clinic time", form.Form.TimeLabel);
+        Assert.Equal("Time (clinic time)", form.Form.TimeLabel);
         await AnswerAsync<AppointmentBooked>(await JsonAsync(chicago, HttpMethod.Post, Book(patient), token,
             new { clinician = clinician.Id, day = Day(52), time = "23:30", minutes = 20, reason = Reason }));
 
