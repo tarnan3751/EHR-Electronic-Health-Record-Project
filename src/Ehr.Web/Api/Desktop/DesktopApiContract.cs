@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Ehr.Web.Api.Desktop;
 
 // The JSON that DesktopApi receives and sends (camelCase on the wire).
@@ -34,7 +36,34 @@ public sealed record CachedChart(
     // The latest signed notes that aren't sensitive, newest first, each with its addenda in order (step 10).
     IReadOnlyList<CachedNote>? Notes = null,
     // The clinic's time zone, an IANA name (step 10d): the desktop shows this copy's times in it, labeled.
-    string? ClinicTimeZone = null);
+    string? ClinicTimeZone = null,
+    // The newest value of each vital sign, as the web chart shows them (step 9), on the patients route's chart only:
+    // the offline copy leaves it out, as before.
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CachedVital>? LatestVitals = null);
+
+// A vital sign's newest value, formatted and flagged by the server, so the desktop never works out a reference range.
+// Display: the chart's short name ("Blood pressure" for the one reading's two numbers). Shown: the value as the chart
+// shows it ("126/80"), and Unit as it shows the unit ("mmHg"). Flags: "High", "Low" or "Needs follow-up", each once.
+// Direction: "up" or "down" from the reading before, PreviousShown, when the chart's query held one.
+public sealed record CachedVital(
+    string Code, string Display, string Shown, string? Unit, DateTimeOffset TakenAt, IReadOnlyList<string> Flags, string? Direction,
+    string? PreviousShown);
+
+// A patient as the desktop's panel and search list them. OnPanel: on the clinician's panel, so its chart opens in the
+// desktop app; a patient off it is listed by a search, and their chart opens only in the web app.
+public sealed record ListedPatient(Guid Id, string FamilyName, string GivenName, string Mrn, DateOnly BirthDate, bool OnPanel);
+
+// The patients route's panel or search: the patients listed, whether more matched than the limit, and which copy answered.
+public sealed record PatientList(IReadOnlyList<ListedPatient> Patients, bool More, CopyOf Copy);
+
+// The patients route's chart, and which copy answered.
+public sealed record ChartAnswer(CachedChart Chart, CopyOf Copy);
+
+// Which copy answered (the audit source names for on-prem and cloud) and that snapshot's watermark, as text
+// (ChangeLog.WatermarkAsync). The watermark only orders answers: the cloud's copy replays the clinic database's own
+// transactions, so a copy that lags answers with a watermark no higher than a newer one's, and the desktop need not
+// let it overwrite what it keeps.
+public sealed record CopyOf(string Site, string Watermark);
 
 // History: the note's History as signed or, for a note signed in Subjective, Objective, Assessment and Plan (step 14),
 // its Subjective and Objective, each under its heading, so a build that knows only History shows all of it.

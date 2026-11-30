@@ -2,7 +2,9 @@ using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Globalization;
 using Ehr.Data;
+using Ehr.Domain.Authorization;
 using Ehr.Domain.QuickTexts;
+using Ehr.Web.Api.Desktop;
 using Microsoft.EntityFrameworkCore;
 
 namespace Ehr.Web.Api.Sync;
@@ -20,9 +22,12 @@ public static class QuickTextSync
 {
     public const int MaxOperations = 100;
 
+    // The whole group takes the Desktop policy, a clinician's or an administrator's token (quick text holds nothing that
+    // is PHI), and refuses a build older than the minimum (DesktopVersionFilter). Here rather than in Program.cs, so the
+    // desktop's endpoints can be checked as they are mapped (Ehr.Architecture.Tests).
     public static RouteGroupBuilder MapQuickTextSync(this IEndpointRouteBuilder endpoints)
     {
-        var sync = endpoints.MapGroup("/api/sync/quick-texts");
+        var sync = endpoints.MapGroup("/api/sync/quick-texts").RequireAuthorization(EhrPolicies.Desktop).RequireDesktopVersion();
         sync.MapGet("/", PullAsync);
         sync.MapPost("/", PushAsync);
         return sync;

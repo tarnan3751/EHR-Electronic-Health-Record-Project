@@ -260,6 +260,30 @@ public class OffSiteOutageTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(HttpStatusCode.OK, quickTexts.StatusCode);
     }
 
+    // The desktop app's patients during an outage: GETs, so the cloud app answers them from the replica, naming its copy,
+    // and queues their reads, the chart's with the offline copy's part.
+    [Fact]
+    public async Task The_desktop_apps_patients_are_read_from_the_replica_and_their_reads_queued()
+    {
+        var clinician = await apps.CreateStaffAsync("Dr. Desktop Patients Away", StaffRoles.Clinician);
+        var patient = await apps.InsertPatientAsync("Demo", "Desktoppatientsaway");
+        await apps.AssignAsync(clinician, patient);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
+        await ShipAsync(apps.CloudCutOff);
+
+        var panel = await DesktopPatientsApiTests.ReadAsync<Ehr.Web.Api.Desktop.PatientList>(apps.CloudCutOff, "/api/desktop/patients/panel", token);
+        var search = await DesktopPatientsApiTests.ReadAsync<Ehr.Web.Api.Desktop.PatientList>(
+            apps.CloudCutOff, $"/api/desktop/patients/search?mrn={WebApps.MrnOf(patient)}", token);
+        var chart = await DesktopPatientsApiTests.ReadAsync<Ehr.Web.Api.Desktop.ChartAnswer>(apps.CloudCutOff, $"/api/desktop/patients/{patient}/chart", token);
+
+        Assert.Equal(patient, Assert.Single(panel.Patients).Id);
+        Assert.Equal(patient, Assert.Single(search.Patients).Id);
+        Assert.Equal(patient, chart.Chart.Id);
+        Assert.All(new[] { panel.Copy, search.Copy, chart.Copy }, copy => Assert.Equal(AuditSources.Cloud, copy.Site));
+        Assert.Equal(["patients offline", "patients panel", "patients search"], QueuedReads(apps.CloudCutOff)
+            .Where(e => e.PatientId == patient && e.ActorId == clinician.Id).Select(e => $"{e.TableName} {e.Part}").Order(StringComparer.Ordinal));
+    }
+
     // UC 9 during an outage: the dictation page still names the patient, one queued read, and the API is refused.
     [Fact]
     public async Task The_dictation_page_read_is_audited_and_dictation_is_refused()

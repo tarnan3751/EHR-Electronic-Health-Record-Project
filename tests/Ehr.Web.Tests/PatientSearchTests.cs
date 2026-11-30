@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
+using Ehr.Domain.Patients;
 using Ehr.Web.CloudAudit;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -152,6 +153,42 @@ public partial class PatientSearchTests(WebApps apps) : IClassFixture<WebApps>
         var html = await ReadAsync(response);
         Assert.Contains(message, html);
         Assert.DoesNotContain("Search results", html);
+    }
+
+    // The page's rules are the shared criteria's (PatientSearchCriteria), which the desktop app's search takes too
+    // (DesktopPatientsApiTests): what each field may hold, trimmed, and the field each problem is about.
+    [Theory]
+    [InlineData(null, null, null, "criteria Enter a name, date of birth or MRN.")]
+    [InlineData(" ", "", "\t", "criteria Enter a name, date of birth or MRN.")]
+    [InlineData("Q", null, null, "name Name must be at least 2 letters.")]
+    [InlineData(" Q ", null, null, "name Name must be at least 2 letters.")]
+    [InlineData("TOOLONG", null, null, "name Name must be 100 characters or fewer.")]
+    [InlineData("ab\0cd", null, null, "name Name contains an unsupported character.")]
+    [InlineData("Ada", "1980-02-30", null, "birthdate Date of birth must be a full date, such as 1980-05-02.")]
+    [InlineData(null, "2999-01-01", null, "birthdate Date of birth must be in the past.")]
+    [InlineData(null, null, "777777777777777777777", "mrn MRN must be 20 characters or fewer.")]
+    [InlineData(null, null, "12\u000145", "mrn MRN contains an unsupported character.")]
+    [InlineData("Q", "1980-02", "12\045", "name Name must be at least 2 letters.", "birthdate Date of birth must be a full date, such as 1980-05-02.",
+        "mrn MRN contains an unsupported character.")]
+    public void Criteria_that_cannot_be_searched_say_why_field_by_field(string? name, string? birthdate, string? mrn, params string[] problems)
+    {
+        var (criteria, found) = PatientSearchCriteria.Check(name?.Replace("TOOLONG", new string('a', 101), StringComparison.Ordinal), birthdate, mrn);
+
+        Assert.Null(criteria);
+        Assert.Equal(problems, found.Select(problem => $"{problem.Field} {problem.Message}"));
+    }
+
+    [Theory]
+    [InlineData(" Ada ", " 1980-05-02 ", " A123 ", "Ada", "1980-05-02", "A123")]
+    [InlineData("", null, "A123", null, null, "A123")]
+    [InlineData(null, "1980-05-02", " ", null, "1980-05-02", null)]
+    public void Criteria_that_can_be_searched_are_trimmed_and_an_empty_field_is_none(
+        string? name, string? birthdate, string? mrn, string? searchedName, string? searchedBirthdate, string? searchedMrn)
+    {
+        var (criteria, problems) = PatientSearchCriteria.Check(name, birthdate, mrn);
+
+        Assert.Empty(problems);
+        Assert.Equal(new PatientSearchCriteria(searchedName, searchedBirthdate is null ? null : DateOnly.Parse(searchedBirthdate, System.Globalization.CultureInfo.InvariantCulture), searchedMrn), criteria);
     }
 
     // The name is a prefix, whatever it holds: %, _ and \ match only themselves.

@@ -134,6 +134,11 @@ copy older than it would have, so the offline charts now say how old they are: "
 recorded with each download, by this computer's clock, in the encrypted store (`charts.rs`); charts downloaded by an
 earlier build say "Offline charts updated: date unknown.", until they are downloaded again.
 
+The server also answers the clinician's panel, a search and one chart on their panel through read-only GETs, which
+the cloud app answers from its copy with the clinic's server cut off, each answer naming its copy and a watermark, for a
+desktop that keeps what they answer for when no server answers (see "Desktop API" in [docs/apis.md](apis.md#desktop-api));
+the app doesn't use them yet, and the offline charts are still downloaded as above.
+
 ## When the 30 days pass offline (the plan's step 20)
 
 A sign-in's session lets the app open its offline copy for 30 days (the sign-in's `offlineAccess`). A computer that
