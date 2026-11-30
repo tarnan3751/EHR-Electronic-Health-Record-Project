@@ -39,10 +39,10 @@ jobs:
   web:
     name: Web app
     runs-on: ubuntu-latest
-    # The test step alone takes 17 to 25 minutes on a runner, with the tests of the expansion plan's phase 4 (step 9
-    # reached the first limit of 15; step 13e's last run took 27 minutes 41 seconds of the 30, and step 13c2's was
-    # cancelled at them).
-    timeout-minutes: 45
+    # The test step alone takes 26 to 42 minutes on a runner, by how fast the runner is, with the desktop API's tests
+    # (step 9 reached the first limit of 15; step 13e's last run took 27 minutes 41 seconds of the 30, and step 13c2's
+    # was cancelled at them; the desktop API's last steps were cancelled at 45 on slow runners, with nothing failing).
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,8 +75,24 @@ jobs:
       - name: Check the Tailscale policy file
         run: dotnet run infra/tailscale/check.cs
 
+      # The output is kept as well as shown, so that a failure can be named below.
       - name: Test
-        run: dotnet test --solution Ehr.slnx --configuration Release --no-build
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet test --solution Ehr.slnx --configuration Release --no-build 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      # The step's log is very long, and a failure is reported where it happened, far from
+      # the end: each failed test's name and what it said, again, where it can be found. The output's color codes are
+      # taken out first, so that a line reads "failed <test>" whether or not the run colored it.
+      - name: Name the failed tests
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/test.log" ]; then
+            sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/test.log" \
+              | grep --text --after-context=40 '^failed ' || echo "No test is reported as failed."
+          fi
 
   stack:
     name: Server stack
