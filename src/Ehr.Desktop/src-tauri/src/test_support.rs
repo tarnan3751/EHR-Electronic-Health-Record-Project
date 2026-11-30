@@ -20,6 +20,8 @@ pub type Request = (String, Option<String>, String);
 pub struct FakeServer {
     pub url: String,
     requests: Arc<Mutex<Vec<Request>>>,
+    /// Each request's Ehr-Last-Save header, if any, in the same order (request.rs).
+    last_saves: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl FakeServer {
@@ -38,11 +40,14 @@ impl FakeServer {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
+        let last_saves = Arc::new(Mutex::new(Vec::new()));
+        let seen_last_saves = Arc::clone(&last_saves);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let stream = stream.unwrap();
-                let request = read_request(&stream);
+                let (request, last_save) = read_request_and_last_save(&stream);
                 let (status, json, headers) = respond(&request);
+                seen_last_saves.lock().unwrap().push(last_save);
                 seen.lock().unwrap().push(request);
                 if status == HANG_UP {
                     continue;
@@ -61,21 +66,35 @@ impl FakeServer {
                 .unwrap();
             }
         });
-        FakeServer { url, requests }
+        FakeServer {
+            url,
+            requests,
+            last_saves,
+        }
     }
 
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
     }
+
+    pub fn last_saves(&self) -> Vec<Option<String>> {
+        self.last_saves.lock().unwrap().clone()
+    }
 }
 
 /// Reads one request from `stream`, as `FakeServer` does.
 pub fn read_request(stream: &TcpStream) -> Request {
+    read_request_and_last_save(stream).0
+}
+
+/// read_request, with the request's Ehr-Last-Save header, if any.
+fn read_request_and_last_save(stream: &TcpStream) -> (Request, Option<String>) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let mut length = 0;
     let mut authorization = None;
+    let mut last_save = None;
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).unwrap();
@@ -87,6 +106,8 @@ pub fn read_request(stream: &TcpStream) -> Request {
                 length = value.trim().parse().unwrap();
             } else if name.eq_ignore_ascii_case("authorization") {
                 authorization = Some(value.trim().to_owned());
+            } else if name.eq_ignore_ascii_case("ehr-last-save") {
+                last_save = Some(value.trim().to_owned());
             }
         }
     }
@@ -94,9 +115,12 @@ pub fn read_request(stream: &TcpStream) -> Request {
     reader.read_exact(&mut body).unwrap();
     let method_and_path = line.rsplit_once(' ').unwrap().0.to_owned();
     (
-        method_and_path,
-        authorization,
-        String::from_utf8(body).unwrap(),
+        (
+            method_and_path,
+            authorization,
+            String::from_utf8(body).unwrap(),
+        ),
+        last_save,
     )
 }
 
