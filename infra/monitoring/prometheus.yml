@@ -1,8 +1,8 @@
 # What Prometheus watches in the local stack's monitoring profile (infra/compose/compose.yaml, infra/compose/README.md
 # "Monitoring"), every 15 seconds: the three sites and the clinic as the cloud reaches it (blackbox.yml), the primary's
-# replication slots, and the host's disk with Barman's backup state. alerts.yml says when that is worth an email, and
-# alertmanager.yml where the email goes. Nothing it collects is patient data. infra/deploy/README.md says what changes
-# on real servers.
+# replication slots, the host's disk, and Barman's backup state from the backup host's node exporter. alerts.yml says
+# when that is worth an email, and alertmanager.yml where the email goes. Nothing it collects is patient data.
+# infra/deploy/README.md says what changes on real servers.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -51,6 +51,10 @@ scrape_configs:
       - targets: [postgres-exporter:9187]
         labels: {database: primary}
 
+  # Each host's disks and memory. The stack runs one node exporter, which stands in for the backup server's: it reads
+  # Barman's state from the file Barman's loop writes (infra/barman/entrypoint.sh). On real servers this job lists the
+  # cloud server's own node exporter, the clinic's and the backup server's, the last two at their Tailscale addresses,
+  # and Barman's metrics come from the backup server's alone (infra/deploy/README.md, "Monitoring").
   - job_name: node
     static_configs:
       - targets: [node-exporter:9100]

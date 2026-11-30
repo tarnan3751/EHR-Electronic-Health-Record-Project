@@ -67,4 +67,4 @@
 
 ## Not built yet
 
-Hosting it (a deployment on a clinic server and a cloud server is prepared, in `infra/deploy/README.md`, and has never been run against a server), editing visits, sending orders to a pharmacy, a real lab's interface (step 12's door is there for one; a simulated lab uses it), and the later steps of the plan. `docs/expansion/PLAN.md` is the plan for these and the rest.
+Hosting it (a deployment on a clinic server, a cloud server and a backup server is prepared, in `infra/deploy/README.md`, and has never been run against a server), editing visits, sending orders to a pharmacy, a real lab's interface (step 12's door is there for one; a simulated lab uses it), and the later steps of the plan. `docs/expansion/PLAN.md` is the plan for these and the rest.
