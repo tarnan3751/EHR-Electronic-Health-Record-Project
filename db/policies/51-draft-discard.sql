@@ -8,6 +8,14 @@ CREATE OR REPLACE FUNCTION ehr.guard_draft_discard() RETURNS trigger
     SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
+    -- A draft is never written already discarded: its text is emptied only as a discard updates the row, so one inserted
+    -- with the time set would be frozen and hidden with whatever text it was given.
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.discarded_at IS NOT NULL THEN
+            RAISE EXCEPTION 'A draft cannot be written already discarded' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
     -- A discarded draft is never edited, signed (signing advances its version) or brought back.
     IF OLD.discarded_at IS NOT NULL THEN
         RAISE EXCEPTION 'The draft is discarded and cannot be changed' USING ERRCODE = '23514';
@@ -43,7 +51,7 @@ $$;
 REVOKE ALL ON FUNCTION ehr.guard_draft_discard() FROM PUBLIC;
 -- Named to run before clinical_drafts_guard: triggers of one kind run in name order.
 CREATE OR REPLACE TRIGGER clinical_drafts_discard
-    BEFORE UPDATE ON ehr.clinical_drafts
+    BEFORE INSERT OR UPDATE ON ehr.clinical_drafts
     FOR EACH ROW EXECUTE FUNCTION ehr.guard_draft_discard();
 
 -- No dictation is started into a discarded draft. The draft's row is locked first, as every review change locks it
