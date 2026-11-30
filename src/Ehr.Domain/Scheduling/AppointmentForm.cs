@@ -1,15 +1,16 @@
 using System.Globalization;
 using Ehr.Data.Scheduling;
-using Ehr.Domain.Scheduling;
+using Ehr.Domain.Time;
 
-namespace Ehr.Web.Areas.Clinical.Pages.Schedule;
+namespace Ehr.Domain.Scheduling;
 
 // What the booking and rescheduling forms have in common: a day, a time (the clinic's clock, step 10d; stored in UTC), a length and
-// a reason, and what is wrong with them.
+// a reason, and what is wrong with them. The web's schedule pages and the desktop's schedule API (AppointmentDesk) both
+// hold a form to these rules, with these words.
 public static class AppointmentForm
 {
     // The start, or null with the fields' messages added to errors.
-    public static DateTimeOffset? Check(Ehr.Domain.Time.ClinicTime clinic, string? day, string? time, int minutes, string? reason, Dictionary<string, string> errors)
+    public static DateTimeOffset? Check(ClinicTime clinic, string? day, string? time, int minutes, string? reason, Dictionary<string, string> errors)
     {
         DateTimeOffset? start = null;
         if (!DateOnly.TryParseExact(day?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
@@ -19,6 +20,16 @@ public static class AppointmentForm
         else if (!TimeOnly.TryParseExact(time?.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var clock))
         {
             errors["Time"] = "Time must be hours and minutes on the 24-hour clock.";
+        }
+        else if (date < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-2))
+        {
+            // Days before yesterday, worked out without the clock's moment, which a day such as 0001-01-01 has none of.
+            errors["Day"] = "Day and time must be in the future.";
+        }
+        else if (date > DateOnly.FromDateTime(DateTime.UtcNow).AddYears(3))
+        {
+            // The same for days after the next two years, 9999-12-31 among them.
+            errors["Day"] = "Day must be within the next two years.";
         }
         else
         {
@@ -55,7 +66,12 @@ public static class AppointmentForm
         return errors.Count == 0 ? start : null;
     }
 
+    // Whether a day is near enough to today for the schedule to show it, with the days either side: a hundred years
+    // either way, so a calendar's bounds can always be worked out.
+    public static bool Plausible(DateOnly day) =>
+        day.Year > DateTime.UtcNow.Year - 100 && day.Year < DateTime.UtcNow.Year + 100;
+
     // "09:30 to 09:50 CST": the clinic's clock, labeled.
-    public static string Time(Ehr.Domain.Time.ClinicTime clinic, AppointmentEntry appointment) =>
+    public static string Time(ClinicTime clinic, AppointmentEntry appointment) =>
         clinic.Range(appointment.StartsAt, appointment.StartsAt.AddMinutes(appointment.Minutes));
 }

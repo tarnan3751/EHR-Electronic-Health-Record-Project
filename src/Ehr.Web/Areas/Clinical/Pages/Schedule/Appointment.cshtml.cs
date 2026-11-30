@@ -1,6 +1,3 @@
-using System.Globalization;
-using Ehr.Data.Scheduling;
-using Ehr.Domain.Patients;
 using Ehr.Domain.Phi;
 using Ehr.Domain.Scheduling;
 using Ehr.Web.Forwarding;
@@ -13,9 +10,10 @@ namespace Ehr.Web.Areas.Clinical.Pages.Schedule;
 // panel, the four things that can happen to it: reschedule, cancel (with a reason), check the patient in, which starts
 // their visit, or mark a no-show. Open to whoever the chart is open to; the read is one recorded read of the patient.
 // The database holds each change to those moves and refuses anything else (db/policies/80-appointments.sql). An
-// appointment that someone else changed first isn't changed again: the page says so.
+// appointment that someone else changed first isn't changed again: the page says so. Who may open and change it, and
+// what is wrong with a form, are the schedule's rules (AppointmentDesk), which the desktop's schedule follows too.
 [ShownIfNotSaved(nameof(Reason), nameof(CancelReason))]
-public class AppointmentModel(PhiReader phi, PatientAssignments assignments, BreakGlass breakGlass, Appointments appointments, Ehr.Domain.Time.ClinicTime clinic) : PageModel
+public class AppointmentModel(AppointmentDesk desk, Ehr.Domain.Time.ClinicTime clinic) : PageModel
 {
     [BindProperty]
     public string? Day { get; set; }
@@ -40,7 +38,7 @@ public class AppointmentModel(PhiReader phi, PatientAssignments assignments, Bre
 
     public bool OnPanel { get; private set; }
 
-    public bool CanChange => OnPanel && Detail.Appointment.Status == AppointmentStatus.Booked;
+    public bool CanChange => OnPanel && Detail.Appointment.Status == Ehr.Data.Scheduling.AppointmentStatus.Booked;
 
     public IReadOnlyDictionary<string, string> Errors { get; private set; } = new Dictionary<string, string>();
 
@@ -69,27 +67,14 @@ public class AppointmentModel(PhiReader phi, PatientAssignments assignments, Bre
             return refused;
         }
 
-        var errors = new Dictionary<string, string>();
-        var start = AppointmentForm.Check(clinic, Day, Time, Minutes, Reason, errors);
-        if (errors.Count == 0)
+        var change = await desk.RescheduleAsync(appointmentId, Version, Day, Time, Minutes, Reason, HttpContext.RequestAborted);
+        if (change.Errors.Count == 0)
         {
-            var result = await appointments.RescheduleAsync(appointmentId, Version, start!.Value, Minutes, Reason!, HttpContext.RequestAborted);
-            if (result == AppointmentResult.Overlap)
-            {
-                errors["Time"] = "This clinician is already booked at that time.";
-                Response.StatusCode = StatusCodes.Status409Conflict;
-            }
-            else
-            {
-                return Done(result, appointmentId, "rescheduled");
-            }
-        }
-        else
-        {
-            Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
+            return Done(change.Result!.Value, appointmentId, "rescheduled");
         }
 
-        Errors = errors;
+        Response.StatusCode = change.Result == AppointmentResult.Overlap ? StatusCodes.Status409Conflict : StatusCodes.Status422UnprocessableEntity;
+        Errors = change.Errors;
         return Page();
     }
 
@@ -100,29 +85,24 @@ public class AppointmentModel(PhiReader phi, PatientAssignments assignments, Bre
             return refused;
         }
 
-        var reason = CancelReason?.Trim();
-        if (string.IsNullOrEmpty(reason) || reason.Length > Appointments.MaximumReasonLength)
+        var change = await desk.CancelAsync(appointmentId, Version, CancelReason, HttpContext.RequestAborted);
+        if (change.Errors.Count > 0)
         {
-            Errors = new Dictionary<string, string>
-            {
-                ["CancelReason"] = string.IsNullOrEmpty(reason)
-                    ? "Reason for cancelling is required."
-                    : $"Reason for cancelling must be {Appointments.MaximumReasonLength} characters or fewer.",
-            };
+            Errors = change.Errors;
             Fill();
             Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
             return Page();
         }
 
-        return Done(await appointments.CancelAsync(appointmentId, Version, reason, HttpContext.RequestAborted), appointmentId, "cancelled");
+        return Done(change.Result!.Value, appointmentId, "cancelled");
     }
 
     public async Task<IActionResult> OnPostCheckInAsync(Guid appointmentId) =>
         await LoadAsync(appointmentId, changing: true) ?? Done(
-            await appointments.CheckInAsync(appointmentId, Version, Detail.Patient.Id, Detail.Appointment.Reason, HttpContext.RequestAborted), appointmentId, "checked-in");
+            (await desk.CheckInAsync(Detail, Version, HttpContext.RequestAborted)).Result!.Value, appointmentId, "checked-in");
 
     public async Task<IActionResult> OnPostNoShowAsync(Guid appointmentId) =>
-        await LoadAsync(appointmentId, changing: true) ?? Done(await appointments.NoShowAsync(appointmentId, Version, HttpContext.RequestAborted), appointmentId, "no-show");
+        await LoadAsync(appointmentId, changing: true) ?? Done((await desk.NoShowAsync(appointmentId, Version, HttpContext.RequestAborted)).Result!.Value, appointmentId, "no-show");
 
     IActionResult Done(AppointmentResult result, Guid appointmentId, string saved)
     {
@@ -155,29 +135,22 @@ public class AppointmentModel(PhiReader phi, PatientAssignments assignments, Bre
         Version = appointment.Version;
     }
 
-    // The gate, then the one recorded read. Null when the page may be shown. A change needs the patient on the panel.
+    // The gate, then the one recorded read (AppointmentDesk.OpenAsync). Null when the page may be shown. A change needs
+    // the patient on the panel; a chart not open to the clinician sends them to it, which asks for emergency access.
     async Task<IActionResult?> LoadAsync(Guid appointmentId, bool changing = false)
     {
         Response.Headers.CacheControl = "no-store";
-        // The gate first, as on the chart: whose appointment it is, then whether the chart is open to this clinician,
-        // and only then the read, which is recorded.
-        if (await phi.AppointmentPatientAsync(appointmentId, HttpContext.RequestAborted) is not { } patient)
+        var opening = await desk.OpenAsync(appointmentId, changing, patient: null, HttpContext.RequestAborted);
+        switch (opening.Access)
         {
-            return NotFound();
+            case AppointmentAccess.Missing:
+                return NotFound();
+            case AppointmentAccess.Closed or AppointmentAccess.PanelOnly:
+                return RedirectToPage("/Patients/Chart", new { id = opening.Patient });
         }
 
-        OnPanel = await assignments.IsOnPanelAsync(patient, HttpContext.RequestAborted);
-        if (!OnPanel && (changing || await breakGlass.ActiveUntilAsync(patient, HttpContext.RequestAborted) is null))
-        {
-            return RedirectToPage("/Patients/Chart", new { id = patient });
-        }
-
-        if (await phi.AppointmentAsync(appointmentId, HttpContext.RequestAborted) is not { } detail)
-        {
-            return NotFound();
-        }
-
-        Detail = detail;
+        OnPanel = opening.OnPanel;
+        Detail = opening.Detail!;
         return null;
     }
 }
