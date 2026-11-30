@@ -19,6 +19,7 @@
 mod api;
 mod capture;
 mod key;
+mod patients;
 mod rules;
 mod store;
 mod sync;
@@ -382,6 +383,117 @@ fn offline_chart(app: State<'_, App>, patient: Uuid) -> Result<OfflineChart, Str
             recordings,
         })
     })
+}
+
+/// Said to an account that isn't a clinician's; the page doesn't offer the Patients view (frontend/js/views.js).
+const PATIENTS_ARE_FOR_CLINICIANS: &str = "Patients are for clinicians.";
+
+impl App {
+    /// What the Patients view's commands use, once the window is unlocked and the session is a clinician's within its
+    /// 30 days: the sync client and the store.
+    fn for_patients(&self) -> Result<(&sync::Sync, &Mutex<Store>), String> {
+        self.unlocked()?;
+        if self.deleted().is_some() {
+            return Err(DELETED.to_owned());
+        }
+        let sync = self.sync()?;
+        if sync.account().is_some() && !sync.is_clinician() {
+            return Err(PATIENTS_ARE_FOR_CLINICIANS.to_owned());
+        }
+        sync.with_clinician(None, |_| Ok(()))?;
+        let store = self
+            .store
+            .as_ref()
+            .map_err(|problem| format!("The local database couldn't be opened ({problem})."))?;
+        Ok((sync, store))
+    }
+
+    /// After a request a person asked for: the sign-in's end goes to the lock, and a too-old build to the update check.
+    fn after_request(&self, handle: &AppHandle) {
+        self.take_ending(handle);
+        if self.sync().is_ok_and(sync::Sync::take_update_required) {
+            self.updates.check_now();
+        }
+    }
+}
+
+/// The Patients view's My patients, from the store (patients.rs).
+#[tauri::command]
+fn patients_panel(app: State<'_, App>) -> Result<patients::PanelView, String> {
+    patients_panel_in(&app)
+}
+
+fn patients_panel_in(app: &App) -> Result<patients::PanelView, String> {
+    let (sync, store) = app.for_patients()?;
+    patients::panel(sync, &store::lock(store))
+}
+
+/// Asks the server for My patients, keeps the answer, and says "changed". Only when the view opens or Refresh is
+/// pressed: never from the page's redraw, nor the background round.
+#[tauri::command]
+async fn refresh_patients_panel(
+    app: State<'_, App>,
+    handle: AppHandle,
+) -> Result<patients::Refresh, String> {
+    let (sync, store) = app.for_patients()?;
+    let refreshed = patients::refresh_panel(sync, store).await;
+    app.after_request(&handle);
+    if refreshed.as_ref().is_ok_and(|refreshed| refreshed.changed) {
+        let _ = handle.emit("changed", ());
+    }
+    refreshed
+}
+
+/// A search, submitted or as the person types (`live`). Nothing found is kept.
+#[tauri::command]
+async fn search_patients(
+    app: State<'_, App>,
+    handle: AppHandle,
+    name: String,
+    birthdate: String,
+    mrn: String,
+    live: bool,
+) -> Result<patients::Found, String> {
+    let (sync, store) = app.for_patients()?;
+    let found = patients::search(sync, store, &name, &birthdate, &mrn, live).await;
+    app.after_request(&handle);
+    found
+}
+
+/// One chart, from the store, and when it was fetched.
+#[tauri::command]
+fn patient_chart(app: State<'_, App>, patient: Uuid) -> Result<patients::ChartView, String> {
+    patient_chart_in(&app, patient)
+}
+
+fn patient_chart_in(app: &App, patient: Uuid) -> Result<patients::ChartView, String> {
+    let (sync, store) = app.for_patients()?;
+    patients::chart(sync, &store::lock(store), patient)
+}
+
+/// Asks the server for one chart and keeps it, or removes it when the server refuses it. When the chart opens or
+/// Refresh is pressed only.
+#[tauri::command]
+async fn refresh_patient_chart(
+    app: State<'_, App>,
+    handle: AppHandle,
+    patient: Uuid,
+) -> Result<patients::Refresh, String> {
+    let (sync, store) = app.for_patients()?;
+    let refreshed = patients::refresh_chart(sync, store, patient).await;
+    app.after_request(&handle);
+    if refreshed.as_ref().is_ok_and(|refreshed| refreshed.changed) {
+        let _ = handle.emit("changed", ());
+    }
+    refreshed
+}
+
+/// A patient's chart in the web app: for a patient off the panel, where emergency access is started, and for what the
+/// app doesn't show.
+#[tauri::command]
+fn open_patient_in_browser(app: State<'_, App>, patient: Uuid) -> Result<(), String> {
+    app.for_patients()?;
+    open_web(&app, &format!("/patients/{patient}"))
 }
 
 #[tauri::command]
@@ -802,9 +914,15 @@ const NOT_OPENED: &str = "Not opened. The browser couldn't be started.";
 /// answered. The page gives no address, so the browser is only ever sent to a server this build was made for.
 #[tauri::command]
 fn open_in_browser(app: State<'_, App>) -> Result<(), String> {
+    open_web(&app, "")
+}
+
+/// Opens `path` ("" for the start page, or a page such as "/patients/{id}") in the web app at the server that last
+/// answered a round, in the computer's browser.
+fn open_web(app: &App, path: &str) -> Result<(), String> {
     let server = app.status().server.clone();
     let server = server.ok_or("Not opened. No server can be reached.")?;
-    let mut browser = browser_command(&server)
+    let mut browser = browser_command(&format!("{server}{path}"))
         .and_then(|mut command| command.spawn().ok())
         .ok_or(NOT_OPENED)?;
     // Waited for apart, since on Linux the opener can last as long as the browser it starts.
@@ -1097,6 +1215,12 @@ fn main() {
             dismiss_update,
             restart_for_update,
             open_in_browser,
+            patients_panel,
+            refresh_patients_panel,
+            search_patients,
+            patient_chart,
+            refresh_patient_chart,
+            open_patient_in_browser,
         ]))
         .run(tauri::generate_context!())
         .expect("failed to run the SwiftChart desktop app");
@@ -1331,6 +1455,62 @@ mod tests {
         assert!(sync.with_clinician(None, Ok).is_err());
     }
 
+    /// An App over kept_session_with_roles, as it starts: locked.
+    fn app_with_roles(roles: Option<&[&str]>) -> App {
+        let (store, sync) =
+            kept_session_with_roles(vec![SIGNED_IN_WITH.to_owned()], 4_102_444_800, false, roles);
+        let (lock, _) = starting_lock(&store, &sync);
+        App {
+            store,
+            sync,
+            status: Mutex::new(Status::default()),
+            wake: Notify::new(),
+            lock: Mutex::new(lock),
+            notice: Mutex::new(None),
+            database: None,
+            deleted: Mutex::new(None),
+            version: "0.2.0".to_owned(),
+            updates: updates::Updates::default(),
+        }
+    }
+
+    /// Every Patients command checks the lock first: while it's up, nothing is read from the store or asked of a
+    /// server (the async commands begin with for_patients). Unlocked, the same clinician reads them.
+    #[test]
+    fn the_patient_commands_are_refused_while_locked() {
+        let app = app_with_roles(Some(&["Clinician"]));
+        let patient = Uuid::now_v7();
+
+        assert_eq!(patients_panel_in(&app).unwrap_err(), LOCKED);
+        assert_eq!(patient_chart_in(&app, patient).unwrap_err(), LOCKED);
+        assert_eq!(app.for_patients().err(), Some(LOCKED.to_owned()));
+
+        app.lock().unlocked(Moment::now());
+        assert!(patients_panel_in(&app).unwrap().patients.is_empty());
+        assert!(patient_chart_in(&app, patient).unwrap().chart.is_none());
+        assert!(app.for_patients().is_ok());
+    }
+
+    /// An administrator's sign-in is offered no Patients view, and its commands refuse it, unlocked or not.
+    #[test]
+    fn the_patient_commands_are_refused_to_an_administrator() {
+        let app = app_with_roles(Some(&["Admin"]));
+        app.lock().unlocked(Moment::now());
+
+        assert_eq!(
+            patients_panel_in(&app).unwrap_err(),
+            PATIENTS_ARE_FOR_CLINICIANS
+        );
+        assert_eq!(
+            patient_chart_in(&app, Uuid::now_v7()).unwrap_err(),
+            PATIENTS_ARE_FOR_CLINICIANS
+        );
+        assert_eq!(
+            app.for_patients().err(),
+            Some(PATIENTS_ARE_FOR_CLINICIANS.to_owned())
+        );
+    }
+
     /// A clinician's kept sign-in, from a server that says the roles or from an older one that doesn't, is a
     /// clinician's to the page.
     #[test]
@@ -1379,6 +1559,12 @@ mod tests {
             "dismiss_update",
             "restart_for_update",
             "open_in_browser",
+            "patients_panel",
+            "refresh_patients_panel",
+            "search_patients",
+            "patient_chart",
+            "refresh_patient_chart",
+            "open_patient_in_browser",
             "a_command_added_later",
         ];
         assert!(commands.iter().all(|command| !open_after_deletion(command)));

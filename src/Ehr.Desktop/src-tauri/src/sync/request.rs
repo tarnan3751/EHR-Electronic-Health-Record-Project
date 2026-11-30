@@ -101,13 +101,6 @@ impl Sync {
     /// `doing` says what for, in the words of a failure: "download charts" makes "Couldn't download charts. …" and
     /// "Sign in again to download charts.". For a request a person asked for, never from the background round; the
     /// command checks the lock first.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no screen GETs yet: the first native screen's will"
-        )
-    )]
     pub async fn get<T: DeserializeOwned>(
         &self,
         doing: &str,

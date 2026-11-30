@@ -1,0 +1,70 @@
+// The Patients view, for the registry (views.js): a clinician's panel and search (list.js) and, an inner screen of it,
+// one chart (chart.js), with the way back. The Rust side keeps what the server answers and shows it when none answers
+// (src-tauri/src/patients.rs). The server is asked only when the view opens, a chart opens, a search runs or Refresh is
+// pressed: never from a redraw, since the server records each read per patient.
+//
+// The inner screen: both screens are in the view's section, one shown. Opening a chart hides the list, as it was, and
+// moves the focus to the chart's heading; Back shows the list again, as it was, with the focus on its heading, as
+// views.js focuses a view's; leaving the view, or signing out, goes back to the list. The lock covers it as it is, so
+// unlocking finds the same chart.
+
+import { byId } from '../dom.js';
+import { clearChart, closeChart, drawChart, openChart } from './chart.js';
+import { clearList, drawPanel, isSearching, refreshPanel } from './list.js';
+import { setScreens } from './parts.js';
+
+let onChart = false;
+
+function showList(focus = true) {
+  closeChart();
+  onChart = false;
+  byId('patient-screen').hidden = true;
+  byId('patients-list').hidden = false;
+  if (focus) byId('patients-list').querySelector('h1').focus();
+}
+
+function showChart(patient) {
+  onChart = true;
+  byId('patient-back').textContent = isSearching() ? 'Back to search' : 'Back to patients';
+  byId('patients-list').hidden = true;
+  byId('patient-screen').hidden = false;
+  openChart(patient);
+}
+
+setScreens({ list: showList, chart: showChart });
+byId('patient-back').addEventListener('click', (event) => {
+  event.preventDefault();
+  showList();
+});
+
+let signedInBefore = false;
+
+export const patientsView = {
+  id: 'patients-view',
+  // An administrator's sign-in has no patients: neither the view nor its link.
+  clinicianOnly: true,
+  async open() {
+    showList(false);
+    await drawPanel(true);
+    await refreshPanel();
+  },
+  leave() {
+    if (onChart) showList(false);
+  },
+  render(view, signedIn) {
+    const clinician = signedIn && view.lock.clinician;
+    if (!clinician) {
+      if (signedInBefore) {
+        showList(false);
+        clearChart();
+        clearList();
+      }
+      signedInBefore = false;
+      return;
+    }
+    signedInBefore = true;
+    if (byId('patients-view').hidden) return;
+    if (onChart) drawChart();
+    else drawPanel();
+  },
+};
