@@ -37,15 +37,13 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
         }
 
         // The account's old password, if it had one, has stopped working; the link is the only way back in.
-        SetupLink = Links.Build(links.Value.ClinicalBaseUrl, $"/sign-in/setup?user={member.Id}&token={Uri.EscapeDataString(reissued.Token!)}");
+        SetupLink = Links.StaffSetup(links.Value, member.Id, reissued.Token!);
         return null;
     });
 
     public Task<IActionResult> OnPostResetAuthenticatorAsync(Guid id) => ActOnAsync(id, async member =>
     {
-        var passkeys = await accounts.ResetAuthenticatorAsync(member, HttpContext.RequestAborted);
-        Message = $"Authenticator reset for {member.DisplayName}."
-            + (passkeys switch { 0 => "", 1 => " Their passkey was removed.", _ => $" Their {passkeys} passkeys were removed." });
+        Message = ResetMessage(member, await accounts.ResetAuthenticatorAsync(member, HttpContext.RequestAborted));
         return null;
     });
 
@@ -54,14 +52,14 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
         await accounts.DisableAsync(member, HttpContext.RequestAborted);
         // Disabling ends the account's desktop sign-ins, a clinician's or an administrator's, but deletes nothing on
         // their computers: revoking them does, before or after (DesktopSignIns, the expansion plan's step 20).
-        Message = $"{member.DisplayName} is disabled. Revoke their desktop sign-ins now.";
+        Message = DisabledMessage(member);
         return null;
     });
 
     public Task<IActionResult> OnPostEnableAsync(Guid id) => ActOnAsync(id, async member =>
     {
         await accounts.EnableAsync(member, HttpContext.RequestAborted);
-        Message = $"{member.DisplayName} can sign in again.";
+        Message = EnabledMessage(member);
         return null;
     });
 
@@ -70,10 +68,10 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
     async Task<IActionResult> ActOnAsync(Guid id, Func<StaffUser, Task<string?>> action)
     {
         ModelState.Clear();
-        var member = id == CurrentUserId ? null : await accounts.FindAsync(id);
+        var member = await accounts.FindOtherAsync(id, CurrentUserId);
         if (member is null)
         {
-            ModelState.AddModelError("", "That account is not one you can change here.");
+            ModelState.AddModelError("", StaffAccounts.NotYoursToChange);
         }
         else if (await action(member) is { } problem)
         {
@@ -90,20 +88,10 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
 
     public async Task<IActionResult> OnPostAsync()
     {
-        var roles = new List<string>();
-        if (Input.Clinician)
-        {
-            roles.Add(StaffRoles.Clinician);
-        }
-
-        if (Input.Admin)
-        {
-            roles.Add(StaffRoles.Admin);
-        }
-
+        var roles = Input.Roles();
         if (roles.Count == 0)
         {
-            ModelState.AddModelError("", "Select at least one role.");
+            ModelState.AddModelError("", InviteForm.NoRole);
         }
 
         if (ModelState.IsValid)
@@ -111,7 +99,7 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
             var invitation = await accounts.InviteAsync(Input.Email!, Input.DisplayName!, roles, HttpContext.RequestAborted);
             if (invitation.Result.Succeeded)
             {
-                SetupLink = Links.Build(links.Value.ClinicalBaseUrl, $"/sign-in/setup?user={invitation.User!.Id}&token={Uri.EscapeDataString(invitation.Token!)}");
+                SetupLink = Links.StaffSetup(links.Value, invitation.User!.Id, invitation.Token!);
                 ModelState.Clear();
                 Input = new InviteForm();
             }
@@ -128,6 +116,16 @@ public class StaffModel(StaffAccounts accounts, IOptions<SiteAddresses> links) :
         return Page();
     }
 
+    // What the page says once an action is done, which the desktop app's administration says too (Api/Desktop).
+    public static string ResetMessage(StaffUser member, int passkeys) =>
+        $"Authenticator reset for {member.DisplayName}."
+        + (passkeys switch { 0 => "", 1 => " Their passkey was removed.", _ => $" Their {passkeys} passkeys were removed." });
+
+    public static string DisabledMessage(StaffUser member) => $"{member.DisplayName} is disabled. Revoke their desktop sign-ins now.";
+
+    public static string EnabledMessage(StaffUser member) => $"{member.DisplayName} can sign in again.";
+
+    // An account's status in the table, and in the desktop app's list of accounts.
     public static string StatusOf(StaffUser member) =>
         StaffAccounts.IsDisabled(member) ? "Disabled"
         : member.LockoutEnd is { } until && until > DateTimeOffset.UtcNow ? $"Locked until {until:u}"

@@ -72,6 +72,11 @@ public static class InboxItemKind
 
     public static readonly string[] All = [Message, Result, RefillRequest, EmergencyAccessReview, Addendum, SummaryWithdrawn, FormAlert, UnroutedResult];
 
+    // The kinds an administrator is given as an administrator, whatever other roles the account holds: an emergency
+    // access to review (db/policies/72-emergency-access-review.sql) and results no clinician could receive
+    // (75-results.sql). Every other kind goes to a clinician. The desktop app's administration lists these alone.
+    public static readonly string[] ForAdministrators = [EmergencyAccessReview, UnroutedResult];
+
     // What the inbox calls each kind.
     public static readonly IReadOnlyDictionary<string, string> Names = new Dictionary<string, string>
     {

@@ -53,17 +53,8 @@ public class AuditModel(AuditLog log, StaffAccounts accounts, EmergencyAccessRev
     public async Task OnGetAsync()
     {
         Staff = await accounts.ListAsync(HttpContext.RequestAborted);
-        var filter = new AuditFilter(
-            Flagged ? AuditActions.BreakGlass : Action,
-            Actor,
-            Patient,
-            From is { } from ? new DateTimeOffset(from.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) : null,
-            Before ?? (To is { } to ? new DateTimeOffset(to.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) : null),
-            Part,
-            Review is AuditReviewFilter.Waiting or AuditReviewFilter.NotAppropriate ? Review : null);
-        Log = await log.ReadAsync(filter, HttpContext.RequestAborted);
-        Reviews = await reviews.ReviewsAsync(
-            [.. Log.Events.Where(e => e.Action == AuditActions.BreakGlass && e.RowId is not null).Select(e => e.RowId!.Value)], HttpContext.RequestAborted);
+        Log = await log.ReadAsync(AuditFilter.Of(Action, Part, Actor, Patient, From, To, Flagged, Review, Before), HttpContext.RequestAborted);
+        Reviews = await reviews.ReviewsOfAsync(Log.Events, HttpContext.RequestAborted);
     }
 
     // The same filter, continued before the oldest event shown.

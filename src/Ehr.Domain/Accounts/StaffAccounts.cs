@@ -21,6 +21,16 @@ public sealed class StaffAccounts(UserManager<StaffUser> users, EhrDbContext db,
 
     public Task<StaffUser?> FindAsync(Guid id) => users.FindByIdAsync(id.ToString());
 
+    // What an administrator is told when the account asked for is their own, or none: they act on other accounts only,
+    // so an administrator never disables, resets or reissues the setup link of their own account. The staff page and
+    // the desktop app's administration (Api/Desktop) both say it.
+    public const string NotYoursToChange = "That account is not one you can change here.";
+
+    // The account an administrator may act on, by its ID: any staff account but their own. Null for their own and for
+    // an ID with no account, which are refused alike (NotYoursToChange).
+    public async Task<StaffUser?> FindOtherAsync(Guid id, Guid administratorId) =>
+        id == administratorId ? null : await FindAsync(id);
+
     // Creates the account and returns the token for its setup link. The link is the invitation; the admin passes it
     // on, and it works once.
     public async Task<Invitation> InviteAsync(string email, string displayName, IReadOnlyList<string> roles, CancellationToken cancellationToken)

@@ -29,6 +29,11 @@ public static class EhrPolicies
     // drafts written on them and the recordings made there.
     public const string DesktopClinician = "DesktopClinician";
 
+    // The desktop app's administration, with its session token: an administrator's account only. What the web's admin
+    // pages offer: staff accounts, their desktop sign-ins, the audit log, emergency accesses to review and the
+    // administrator's inbox.
+    public const string DesktopAdmin = "DesktopAdmin";
+
     public static AuthorizationOptions AddEhrPolicies(this AuthorizationOptions options)
     {
         options.AddPolicy(Staff, policy => policy
@@ -56,6 +61,10 @@ public static class EhrPolicies
             .AddAuthenticationSchemes(AccountSchemes.Desktop)
             .RequireAuthenticatedUser()
             .RequireRole(StaffRoles.Clinician));
+        options.AddPolicy(DesktopAdmin, policy => policy
+            .AddAuthenticationSchemes(AccountSchemes.Desktop)
+            .RequireAuthenticatedUser()
+            .RequireRole(StaffRoles.Admin));
 
         // Nothing is anonymous unless it says so: an endpoint with no policy of its own still needs a signed-in user.
         options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();

@@ -1,4 +1,3 @@
-using Ehr.Data.Audit;
 using Ehr.Domain.Audit;
 using Ehr.Web.Forwarding;
 using Microsoft.AspNetCore.Mvc;
@@ -53,18 +52,9 @@ public class EmergencyAccessModel(EmergencyAccessReviews reviews) : PageModel
         }
 
         Access = access;
-        if (Outcome is null || !EmergencyAccessOutcomes.All.Contains(Outcome))
+        foreach (var (field, problem) in EmergencyAccessReviews.Check(Outcome, Note))
         {
-            Errors[nameof(Outcome)] = "Select whether it was appropriate.";
-        }
-
-        if (string.IsNullOrEmpty(Note))
-        {
-            Errors[nameof(Note)] = "Note is required.";
-        }
-        else if (Note.Length is < 10 or > 500)
-        {
-            Errors[nameof(Note)] = "Note must be 10 to 500 characters.";
+            Errors[field] = problem;
         }
 
         if (Errors.Count > 0)
@@ -81,14 +71,7 @@ public class EmergencyAccessModel(EmergencyAccessReviews reviews) : PageModel
             case ReviewOutcome.NotFound:
                 return NotFound();
             default:
-                Problem = outcome switch
-                {
-                    ReviewOutcome.AlreadyReviewed => "Someone reviewed this access first.",
-                    ReviewOutcome.NotEnded => "This access is still in force. Review it once it ends.",
-                    ReviewOutcome.OwnAccess => "This is your own access. Another administrator reviews it.",
-                    ReviewOutcome.NoteLength => "Note must be 10 to 500 characters.",
-                    _ => "Select whether it was appropriate.",
-                };
+                Problem = EmergencyAccessReviews.Problem(outcome);
                 Access = (await reviews.ReadAsync(id, HttpContext.RequestAborted))!;
                 return Page();
         }

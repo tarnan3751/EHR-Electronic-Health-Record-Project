@@ -22,6 +22,11 @@ public class DesktopSignInsModel(StaffAccounts accounts, DesktopSessions session
     // Sign-ins not yet ended by a sign-out or a revocation, expired ones included.
     public int Unended { get; private set; }
 
+    // What the staff page says once revoking is done, which the desktop app's administration says too (Api/Desktop).
+    public static string RevokedMessage(StaffUser member, int revoked) => revoked == 0
+        ? $"{member.DisplayName} had no desktop sign-in to revoke."
+        : $"{member.DisplayName}'s desktop sign-ins are revoked. Each computer that holds one deletes what SwiftChart keeps there the next time it reaches a server.";
+
     // Shown on the staff page, where this goes once done.
     [TempData]
     public string? Message { get; set; }
@@ -46,10 +51,7 @@ public class DesktopSignInsModel(StaffAccounts accounts, DesktopSessions session
         }
 
         var administrator = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var revoked = await sessions.RevokeAllAsync(id, administrator, HttpContext.RequestAborted);
-        Message = revoked == 0
-            ? $"{member.DisplayName} had no desktop sign-in to revoke."
-            : $"{member.DisplayName}'s desktop sign-ins are revoked. Each computer that holds one deletes what SwiftChart keeps there the next time it reaches a server.";
+        Message = RevokedMessage(member, await sessions.RevokeAllAsync(id, administrator, HttpContext.RequestAborted));
         return RedirectToPage("/Admin/Staff");
     }
 }
