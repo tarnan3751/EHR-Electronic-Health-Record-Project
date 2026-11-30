@@ -98,7 +98,53 @@
         if (savedRevision === sentRevision && revision !== savedRevision) schedule();
     }
 
+    // Quick text: a shortcut typed as a word of its own, then a space or a new line, becomes its phrase. `caret` is just
+    // after that space. Shortcuts are stored in lowercase, so .NAD is .nad. Gives where the shortcut is and the phrase to
+    // put there, or nothing. The desktop app's drafts do the same (src/Ehr.Desktop/frontend/app.js).
+    function expansion(text, caret, phrases) {
+        if (caret < 2 || !/\s/.test(text[caret - 1])) return null;
+        const end = caret - 1;
+        const start = text.slice(0, end).search(/\S+$/);
+        if (start < 0) return null;
+        const word = text.slice(start, end).toLowerCase();
+        const phrase = phrases.find(({ shortcut }) => shortcut === word);
+        return phrase ? { start, end, body: phrase.body } : null;
+    }
+
     if (editor) {
+        // The phrases, fetched once when the editor opens. Until they arrive, or if they can't be had, nothing expands.
+        let phrases = [];
+        let expanding = false;
+        if (editor.dataset.quickTexts) {
+            void (async () => {
+                try {
+                    const response = await fetch(editor.dataset.quickTexts, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+                    if (response.ok && !response.redirected && response.headers.get('Content-Type')?.includes('application/json')) {
+                        const listed = await response.json();
+                        if (Array.isArray(listed)) phrases = listed;
+                    }
+                } catch { /* A shortcut stays as typed. */ }
+            })();
+        }
+        // Only what was typed is expanded: never pasted text, a deletion or an undo. The phrase goes in as typing does
+        // where the browser lets it, so undo still works in the field afterwards: in Chromium one undo brings the
+        // shortcut back; how far one goes is the browser's choice. Put in directly, the phrase left undo doing nothing
+        // in the desktop app's web view. Putting it in calls this listener again, which waits.
+        fields.forEach(field => field.addEventListener('input', event => {
+            if (expanding || event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
+            if (field.selectionStart !== field.selectionEnd) return;
+            const found = expansion(field.value, field.selectionStart, phrases);
+            if (!found) return;
+            expanding = true;
+            try {
+                field.setSelectionRange(found.start, found.end);
+                if (!document.execCommand('insertText', false, found.body)) field.setRangeText(found.body, found.start, found.end);
+            } finally {
+                expanding = false;
+            }
+            const after = found.start + found.body.length + 1;
+            field.setSelectionRange(after, after);
+        }));
         fields.forEach(field => field.addEventListener('input', () => {
             revision++;
             setStatus('Unsaved changes');
