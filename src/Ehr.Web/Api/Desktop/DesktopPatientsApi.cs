@@ -97,6 +97,7 @@ static class DesktopPatientsApi
         patients.MapPost("/{id:guid}/emergency-access", StartEmergencyAccessAsync);
         patients.MapPost("/{id:guid}/assign", AssignAsync);
         patients.MapPost("/{id:guid}/unassign", UnassignAsync);
+        patients.MapDesktopMessages();
         return patients;
     }
 

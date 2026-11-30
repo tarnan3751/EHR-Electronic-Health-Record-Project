@@ -6,6 +6,7 @@
 // Imports go one way: a module imports only modules after it in this list, so there are no cycles.
 //   main.js, sign-in.js, lock.js, status.js, views.js,
 //   orders/view.js, orders/refill.js, orders/form.js, orders/discontinue.js, orders/results.js, orders/common.js,
+//   main.js, sign-in.js, lock.js, status.js, views.js, inbox/view.js, inbox/messages.js,
 //   patients/view.js, patients/list.js, patients/chart.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,

@@ -1,5 +1,6 @@
 @page "/inbox"
 @using Ehr.Data.Inbox
+@using Ehr.Domain.Inbox
 @model Ehr.Web.Areas.Clinical.Pages.Inbox.IndexModel
 @inject Ehr.Web.Forwarding.OnPremStatus OnPrem
 @{
@@ -8,14 +9,9 @@
     ViewData["Title"] = "Inbox";
     var clinician = User.IsInRole(StaffRoles.Clinician);
 
-    // An order's results are done by acknowledging them on their own page, which records who and when, an
-    // administrator's item for results no clinician could receive too (step 18a), a refill request by answering it
-    // (step 13d), and an emergency access by reviewing it (step 18). Anything else, a result item with no order behind
-    // it included, is marked done here.
-    bool MarkedHere(Ehr.Domain.Phi.InboxEntry item) =>
-        OnPrem.IsReachable && !((item.Kind is InboxItemKind.Result or InboxItemKind.UnroutedResult) && item.SourceTable == "orders")
-        && !(item.Kind == InboxItemKind.RefillRequest && item.SourceTable == "refill_requests")
-        && !(item.Kind == InboxItemKind.EmergencyAccessReview && item.SourceTable == "break_glass_accesses");
+    // Which items are marked done here, and where each opens, are the inbox's rules (InboxActions), the desktop's too.
+    bool MarkedHere(Ehr.Domain.Phi.InboxEntry item) => OnPrem.IsReachable && InboxActions.MarkedHere(item);
+    string? Opens(Ehr.Domain.Phi.InboxEntry item) => clinician ? InboxActions.ClinicianLink(item)?.Target : null;
 }
 <h1>Inbox</h1>
 <nav aria-label="Inbox views">
@@ -83,26 +79,26 @@ else
                         }
                         <td class="sc-table__actions">
                             <div class="sc-actions">
-                                @if (clinician && item.Kind == InboxItemKind.FormAlert && item.SourceTable == "questionnaire_responses" && item.PatientId is { } formPatient && item.DoneAt is null)
+                                @if (Opens(item) == InboxLink.FormAnswers && item.PatientId is { } formPatient)
                                 {
                                     <a asp-page="/Patients/Forms/Response" asp-route-patientId="@formPatient" asp-route-responseId="@item.SourceId" data-inbox-source>Open the answers</a>
                                 }
-                                @if (clinician && item.Kind == InboxItemKind.Result && item.SourceTable == "orders" && item.PatientId is not null)
+                                @if (Opens(item) == InboxLink.Results)
                                 {
                                     @* Where it gets acknowledged, which is what marks it done. *@
                                     <a asp-page="/Patients/Orders/Results" asp-route-patientId="@item.PatientId" asp-route-orderId="@item.SourceId" data-inbox-source>Open the results</a>
                                 }
-                                @if (clinician && item.Kind == InboxItemKind.Addendum && item.SourceTable == "clinical_notes" && item.PatientId is not null)
+                                @if (Opens(item) == InboxLink.Note && item.Kind == InboxItemKind.Addendum)
                                 {
                                     @* Step 10b: someone else added to a note this clinician signed. *@
                                     <a asp-page="/Patients/Notes/View" asp-route-patientId="@item.PatientId" asp-route-noteId="@item.SourceId" asp-fragment="addenda" data-inbox-source>Open the note</a>
                                 }
-                                @if (clinician && item.Kind == InboxItemKind.SummaryWithdrawn && item.SourceTable == "clinical_notes" && item.PatientId is not null)
+                                @if (Opens(item) == InboxLink.Note && item.Kind == InboxItemKind.SummaryWithdrawn)
                                 {
                                     @* Step 13a: someone else withdrew a visit summary this clinician released. *@
                                     <a asp-page="/Patients/Notes/View" asp-route-patientId="@item.PatientId" asp-route-noteId="@item.SourceId" asp-fragment="summary" data-inbox-source>Open the note</a>
                                 }
-                                @if (clinician && item.Kind == InboxItemKind.RefillRequest && item.SourceTable == "refill_requests" && item.PatientId is not null)
+                                @if (Opens(item) == InboxLink.Refill)
                                 {
                                     @* Step 13d: where it gets answered, which is what marks it done. *@
                                     <a asp-page="/Patients/Refills/Review" asp-route-patientId="@item.PatientId" asp-route-requestId="@item.SourceId" data-inbox-source>Review the request</a>
@@ -112,7 +108,7 @@ else
                                     @* Step 18: where it gets reviewed, which is what marks it done, for every administrator. *@
                                     <a asp-page="/Admin/EmergencyAccess" asp-route-id="@item.SourceId" data-inbox-source>Review the access</a>
                                 }
-                                @if (clinician && item.SourceTable == "message_threads" && item.PatientId is not null)
+                                @if (Opens(item) == InboxLink.Conversation)
                                 {
                                     @* Where it came from: the conversation, which is where it gets answered. *@
                                     <a asp-page="/Patients/Messages/Thread" asp-route-patientId="@item.PatientId" asp-route-threadId="@item.SourceId" data-inbox-source>Open the conversation</a>

@@ -57,6 +57,8 @@ public static class DesktopApi
         data.MapDesktopPatients();
         // Orders, results and refill requests (DesktopOrdersApi.cs), under the same group.
         data.MapDesktopOrders();
+        // The clinician's inbox (DesktopInboxApi.cs).
+        data.MapDesktopInbox();
         // What the web's admin pages offer, an administrator's only (DesktopAdminApi).
         desktop.MapDesktopAdmin();
         return endpoints;
