@@ -41,8 +41,9 @@ let signedInBefore = false;
 
 export const patientsView = {
   id: 'patients-view',
-  // An administrator's sign-in has no patients: neither the view nor its link.
-  clinicianOnly: true,
+  // An administrator's sign-in has no patients: neither the view nor its link. A clinician's opens here.
+  for: 'clinician',
+  start: true,
   async open() {
     showList(false);
     await drawPanel(true);
@@ -50,6 +51,12 @@ export const patientsView = {
   },
   leave() {
     if (onChart) showList(false);
+  },
+  // Signed out: nothing of the panel or a chart stays on the page.
+  close() {
+    showList(false);
+    clearChart();
+    clearList();
   },
   render(view, signedIn) {
     const clinician = signedIn && view.lock.clinician;
