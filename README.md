@@ -133,7 +133,7 @@ Dictation runs on the clinic's server only. MedASR transcribes English, Whisper 
 
 ## Deployment and operations
 
-A deployment is two machines joined by Tailscale: a clinic server that owns every write, and a cloud server with the read-only replica, the Barman backups and monitoring. [infra/deploy/README.md](infra/deploy/README.md) is the guide. It has never been run against a server. The local stack rehearses failures, backups, point-in-time restore and alerts ([infra/compose/README.md](infra/compose/README.md)). [docs/configuration.md](docs/configuration.md) lists the settings the apps need outside Development.
+A deployment is three machines joined by Tailscale: a clinic server that owns every write, a cloud server with the read-only replica and monitoring, and a backup server that runs Barman alone, so the backups can't be reached from the internet-facing cloud server. [infra/deploy/README.md](infra/deploy/README.md) is the guide. It has never been run against a server. The local stack rehearses failures, backups, point-in-time restore and alerts ([infra/compose/README.md](infra/compose/README.md)). [docs/configuration.md](docs/configuration.md) lists the settings the apps need outside Development.
 
 ## Security model
 
@@ -178,7 +178,7 @@ Each is built for `linux/amd64` and `linux/arm64` and tagged `1.0.0` and `latest
 | [docs/apis.md](docs/apis.md) | The FHIR API, the desktop API and the lab interface |
 | [docs/desktop-install.md](docs/desktop-install.md) | Installing and updating the desktop app |
 | [infra/compose/README.md](infra/compose/README.md) | The local server stack |
-| [infra/deploy/README.md](infra/deploy/README.md) | Deploying to a clinic server and a cloud server |
+| [infra/deploy/README.md](infra/deploy/README.md) | Deploying to a clinic server, a cloud server and a backup server |
 | [docs/brand/README.md](docs/brand/README.md) | The brand guide |
 | [docs/expansion/PLAN.md](docs/expansion/PLAN.md) | The expansion plan and its decision log |
 | [docs/expansion/reference-data.md](docs/expansion/reference-data.md) | The standard code lists and where they come from |
