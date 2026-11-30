@@ -406,6 +406,74 @@ public class DesktopAdminApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Contains(signIns.Events, e => e.Details?.Contains("test desktop") == true);
     }
 
+    // The audit route's filters each narrow the page, and its paging continues: a second page with `before` holds the
+    // older events, none of the first's; a page before everything is empty, not an error.
+    [Fact]
+    public async Task The_audit_logs_filters_narrow_it_and_its_pages_continue()
+    {
+        var reader = await apps.CreateStaffAsync("Dr. Audit Pages", StaffRoles.Clinician);
+        var other = await apps.CreateStaffAsync("Dr. Audit Other", StaffRoles.Clinician);
+        var patient = await apps.InsertPatientAsync("Synthetic", "Desktop-paged");
+        // As the superuser, the way a seed would: 105 chart reads by one clinician and 3 offline reads by another.
+        await apps.QueryAsync(
+            """
+            INSERT INTO ehr.audit_events (id, occurred_at, actor_id, action, table_name, row_id, patient_id, source, part)
+            SELECT gen_random_uuid(), now() - g * interval '1 second', CASE WHEN g <= 105 THEN @reader ELSE @other END, 'read', 'patients', @patient,
+                @patient, 'onprem', CASE WHEN g <= 105 THEN 'chart' ELSE 'offline' END
+            FROM generate_series(1, 108) g RETURNING id
+            """,
+            ("reader", reader.Id), ("other", other.Id), ("patient", patient));
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, await apps.CreateStaffAsync("Desktop Page Reader", StaffRoles.Admin));
+        async Task<AuditLogPage> PageAsync(string query) =>
+            await ReadAsync<AuditLogPage>(await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/audit?patient={patient}{query}", token, null));
+
+        // Besides those, the patient's own row was recorded as it was inserted.
+        var total = int.Parse((await apps.QueryAsync("SELECT count(*)::text FROM ehr.audit_events WHERE patient_id = @p", ("p", patient))).Single(),
+            System.Globalization.CultureInfo.InvariantCulture);
+        var first = await PageAsync("");
+        Assert.Equal((100, true), (first.Events.Count, first.More));
+        Assert.All(first.Events, e => Assert.Equal(patient, e.PatientId));
+        var second = await PageAsync($"&before={Uri.EscapeDataString(first.OlderBefore!.Value.ToString("O"))}");
+        Assert.Equal((total - 100, false), (second.Events.Count, second.More));
+        Assert.True(total >= 108);
+        Assert.Empty(first.Events.Select(e => e.Id).Intersect(second.Events.Select(e => e.Id)));
+
+        Assert.Equal(3, (await PageAsync($"&actor={other.Id}")).Events.Count);
+        Assert.Equal(3, (await PageAsync("&part=offline")).Events.Count);
+        Assert.Equal(100, (await PageAsync($"&actor={reader.Id}&part=chart")).Events.Count);
+        Assert.Empty((await PageAsync($"&action={AuditActions.Update}")).Events);
+        Assert.Empty((await PageAsync("&flagged=true")).Events);
+        Assert.Empty((await PageAsync("&review=waiting")).Events);
+        var tomorrow = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var yesterday = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-2).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Empty((await PageAsync($"&from={tomorrow}")).Events);
+        Assert.Empty((await PageAsync($"&to={yesterday}")).Events);
+
+        var beforeEverything = await PageAsync("&before=2000-01-01T00:00:00Z");
+        Assert.Equal((0, false), (beforeEverything.Events.Count, beforeEverything.More));
+    }
+
+    // A disabled administrator's token, issued before, is refused at the next call.
+    [Fact]
+    public async Task A_disabled_administrators_token_is_refused_at_the_next_call()
+    {
+        var leaving = await apps.CreateStaffAsync("Leaving Admin", StaffRoles.Admin);
+        var leavingToken = await apps.DesktopSignInAsync(apps.OnPrem, leaving);
+        var token = await apps.DesktopSignInAsync(apps.OnPrem, await apps.CreateStaffAsync("Disabling Admin", StaffRoles.Admin));
+        using (var before = await SendAsync(apps.OnPrem, HttpMethod.Get, $"{Admin}/staff", leavingToken, null))
+        {
+            Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        }
+
+        await ReadAsync<AdminDone>(await SendAsync(apps.OnPrem, HttpMethod.Post, $"{Admin}/staff/{leaving.Id}/disable", token, null));
+
+        foreach (var site in new[] { apps.OnPrem, apps.Cloud })
+        {
+            using var refused = await SendAsync(site, HttpMethod.Get, $"{Admin}/staff", leavingToken, null);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        }
+    }
+
     // The review page's access and its review, from the desktop: what the page shows, the review saved as the page saves
     // it, recorded the same, and every refusal in the page's words with nothing saved.
     [Fact]
