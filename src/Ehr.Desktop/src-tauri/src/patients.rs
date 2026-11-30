@@ -980,8 +980,30 @@ pub struct EmergencyUntil {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EmergencyChartAnswer {
-    chart: Chart,
+    chart: NamedChart,
     emergency_access: Option<EmergencyUntil>,
+}
+
+/// The chart as the patients API sends it, with the family and given names apart, which the panel's charts are named by
+/// ("Family, Given"), so the patient's name reads the same under emergency access as on the panel.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NamedChart {
+    #[serde(flatten)]
+    chart: Chart,
+    family_name: Option<String>,
+    given_name: Option<String>,
+}
+
+/// The patient as the panel would list them, for the chart's name, when the server named them apart.
+fn as_listed(chart: &Chart, family: Option<String>, given: Option<String>) -> Option<PanelPatient> {
+    Some(PanelPatient {
+        id: chart.id,
+        family_name: family?,
+        given_name: given?,
+        mrn: chart.mrn.clone(),
+        birth_date: chart.birth_date.clone(),
+    })
 }
 
 /// After "Add to my patients" or "Remove from my patients": whether the patient is on the panel now, and, off it, the
@@ -1017,6 +1039,7 @@ struct Held {
     token: String,
     patient: Uuid,
     chart: Chart,
+    listed: Option<PanelPatient>,
     until: String,
     until_millis: i64,
 }
@@ -1063,9 +1086,14 @@ pub fn forget_held_unless(sync: &Sync, open: bool) {
     }
 }
 
-fn emergency_view(chart: &Chart, until: &str, until_millis: i64) -> EmergencyChart {
+fn emergency_view(
+    chart: &Chart,
+    listed: Option<&PanelPatient>,
+    until: &str,
+    until_millis: i64,
+) -> EmergencyChart {
     EmergencyChart {
-        chart: Some(shown(chart, None)),
+        chart: Some(shown(chart, listed)),
         until: Some(until.to_owned()),
         until_millis: Some(until_millis),
         zone: chart.clinic_time_zone.clone(),
@@ -1090,7 +1118,7 @@ pub fn held_chart(sync: &Sync, patient: Uuid) -> Option<EmergencyChart> {
     emergency
         .held
         .as_ref()
-        .map(|h| emergency_view(&h.chart, &h.until, h.until_millis))
+        .map(|h| emergency_view(&h.chart, h.listed.as_ref(), &h.until, h.until_millis))
 }
 
 const PATIENTS: &str = "/api/desktop/patients";
@@ -1175,9 +1203,15 @@ pub async fn emergency_chart(
         });
     }
     let EmergencyChartAnswer {
-        chart,
+        chart:
+            NamedChart {
+                chart,
+                family_name,
+                given_name,
+            },
         emergency_access,
     } = answered.value;
+    let listed = as_listed(&chart, family_name, given_name);
     if chart.id != patient {
         return Err(Failed::Problem {
             words: "Couldn't open this chart. The server's answer wasn't understood.".to_owned(),
@@ -1220,11 +1254,12 @@ pub async fn emergency_chart(
             clock_disagrees: true,
         });
     }
-    let view = emergency_view(&chart, &until, until_millis);
+    let view = emergency_view(&chart, listed.as_ref(), &until, until_millis);
     emergency.held = Some(Held {
         token: answered.token,
         patient,
         chart,
+        listed,
         until,
         until_millis,
     });
@@ -2534,7 +2569,11 @@ mod tests {
         assert_eq!(opened.until.as_deref(), Some(UNTIL));
         assert_eq!(opened.until_millis, utc_millis(UNTIL));
         assert!(!opened.on_panel && !opened.clock_disagrees);
-        assert_eq!(opened.chart.unwrap().name, "Avery Synthetic");
+        assert_eq!(
+            opened.chart.unwrap().name,
+            "Avery Synthetic",
+            "named as sent when not named apart"
+        );
         assert_eq!(opened.zone.as_deref(), Some("America/Chicago"));
 
         // Held for a redraw of this chart, by this session, and nowhere in the store.
@@ -2839,6 +2878,28 @@ mod tests {
                 .kept_copy_problem
                 .unwrap()
                 .starts_with("The saved copy of this chart couldn't be removed")
+        );
+    }
+
+    /// Named apart by the server, the chart under emergency access is named as the panel names its charts: "Family, Given".
+    #[tokio::test]
+    async fn the_chart_under_emergency_access_is_named_as_the_panel_names_it() {
+        let server = FakeServer::start(|_| {
+            let mut chart = chart_json(PATIENT, "Penicillin");
+            chart["familyName"] = json!("Synthetic");
+            chart["givenName"] = json!("Avery");
+            (200, json!({ "chart": chart, "copy": copy("onprem", "7", None), "emergencyAccess": { "until": UNTIL } }).to_string())
+        });
+        let client = signed_in(&[&server.url]);
+        let opened = emergency_chart(&client, patient_id(), 1).await.unwrap();
+        assert_eq!(opened.chart.unwrap().name, "Synthetic, Avery");
+        assert_eq!(
+            held_chart(&client, patient_id())
+                .unwrap()
+                .chart
+                .unwrap()
+                .name,
+            "Synthetic, Avery"
         );
     }
 

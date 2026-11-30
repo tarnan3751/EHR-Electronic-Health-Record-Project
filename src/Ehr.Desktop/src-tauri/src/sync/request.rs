@@ -724,6 +724,53 @@ mod tests {
         assert!(next.requests().is_empty(), "a refusal stands");
     }
 
+    /// The dictation API's form (`{"message"}`, `{"errors": [...]}`) is read only when a body has neither a Refusal's
+    /// `problem` nor a ValidationProblem's fields: for each refusal status a `{problem}` body and a ValidationProblem read
+    /// as they always have, and a body with both `problem` and `message` reads `problem`.
+    #[tokio::test]
+    async fn the_dictation_apis_form_never_changes_a_refusals_words() {
+        let server = FakeServer::start(|request| {
+            let path = request.0.split_once(' ').unwrap().1;
+            let status: u16 = path[1..4].parse().unwrap();
+            let body = if path.ends_with("/problem") {
+                json!({ "problem": "Refused in the page's words." })
+            } else if path.ends_with("/both") {
+                json!({ "problem": "Refused in the page's words.", "message": "Not these words.", "errors": ["Nor these."] })
+            } else {
+                json!({ "title": "One or more validation errors occurred.", "status": status,
+                    "errors": { "reason": ["Reason is required."] } })
+            };
+            (status, body.to_string())
+        });
+        let client = signed_in(&[&server.url]);
+        for status in [400u16, 403, 404, 409, 422] {
+            for (kind, problem, fields) in [
+                ("problem", "Refused in the page's words.", BTreeMap::new()),
+                ("both", "Refused in the page's words.", BTreeMap::new()),
+                (
+                    "validation",
+                    "Reason is required.",
+                    BTreeMap::from([("reason".to_owned(), vec!["Reason is required.".to_owned()])]),
+                ),
+            ] {
+                let path = format!("/{status}/{kind}");
+                assert_eq!(
+                    client
+                        .post::<_, Value>("save", &path, Some(&()))
+                        .await
+                        .unwrap_err(),
+                    Failure::Refused {
+                        status,
+                        problem: problem.to_owned(),
+                        fields,
+                        copy: None
+                    },
+                    "{path}"
+                );
+            }
+        }
+    }
+
     /// The sign-in's end and a too-old build end where they end for the sync requests (sync.rs's
     /// only_the_revoked_marker_leads_to_the_wipe): the remote wipe's marker told to main.rs, the session kept until the
     /// wipe; the 12-hour marker told, the session kept; a plain 401 told, the session ended and its token kept; a 426

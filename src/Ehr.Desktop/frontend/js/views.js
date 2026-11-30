@@ -86,8 +86,12 @@ export function openViews(signedIn, accountRoles) {
   }
   roles = { clinician: accountRoles.clinician, admin: accountRoles.admin };
   if (signedIn && !(currentView && offered(byViewId(currentView)))) currentView = startView();
+  const opening = signedIn && !viewsOpen;
   viewsOpen = signedIn;
   renderViews();
+  // A sign-in lands on its view's heading, as choosing a view in the app bar does. Under the lock the page is inert, and
+  // the focus stays with the lock.
+  if (opening) byId(currentView).querySelector('h1')?.focus();
 }
 
 // While a sign-out is under way (sign-in.js): every view is emptied and hidden before the server is asked, which can

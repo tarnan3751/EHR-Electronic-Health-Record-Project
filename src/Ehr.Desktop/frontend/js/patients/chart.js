@@ -44,6 +44,9 @@ let onPanel = true;
 let refreshPanelList = async () => {};
 // Why the panel's change didn't happen, shown above the chart until the person does something else.
 let panelProblem = null;
+// After "Add to my patients" or "Remove from my patients", the panel's button keeps the focus through the redraws
+// that follow, until the person moves it.
+let focusPanelButton = false;
 
 export function setPanelRefresh(given) {
   refreshPanelList = given;
@@ -85,7 +88,10 @@ export function closeChart() {
   open = null;
   request++;
   // A pane says whose chart it was: it goes with it.
-  if (pane) byId('patient-chart').replaceChildren();
+  if (pane) {
+    byId('patient-chart').replaceChildren();
+    chartLayout();
+  }
   pane = null;
   clearPanelProblem();
   leaveEmergency();
@@ -103,6 +109,7 @@ function emptyChart() {
   byId('patient-banner').hidden = true;
   byId('patient-actions').replaceChildren();
   byId('patient-chart').replaceChildren();
+  chartLayout();
   byId('patient-sensitive').hidden = true;
   byId('patient-sensitive').replaceChildren();
   notice = null;
@@ -153,7 +160,15 @@ const paneNotice = (state, text, tone) =>
 // Shows `content` in place of the chart, as `kind`; a redraw leaves it.
 function showPane(kind, content) {
   pane = kind;
-  byId('patient-chart').replaceChildren(...content);
+  const place = byId('patient-chart');
+  // Full width, one thing under another, not the chart's columns.
+  place.className = 'sc-stack sc-form--wide';
+  place.replaceChildren(...content);
+}
+
+// The chart's own columns again, for a chart or nothing.
+function chartLayout() {
+  byId('patient-chart').className = 'sc-chart';
 }
 
 // The Reason page in place of the chart, with `above` (a notice) over it. Starting the access opens the chart, whatever
@@ -178,6 +193,8 @@ async function openEmergency(patient, above) {
   const mine = ++request;
   const asked = ++emergencyAsks;
   const refresh = byId('patient-refresh');
+  const refreshHadFocus = document.activeElement === refresh;
+  const wasShown = !!emergency;
   refresh.disabled = true;
   emergencyAsking++;
   let answer;
@@ -209,7 +226,10 @@ async function openEmergency(patient, above) {
     // The page ends the chart itself at the access's end, by this computer's clock, as Rust does.
     emergencyEnds = setTimeout(() => endEmergency('ended'), Math.min(Math.max(0, value.untilMillis - Date.now()), 2 ** 31 - 1));
     await drawChart();
-    if (emergency && open === patient) byId('patient-name').focus();
+    // Opened: the focus on the patient's name, as a chart that opens. Asked again (Refresh): back on Refresh, as on a
+    // panel chart.
+    if (refreshHadFocus) refresh.focus();
+    else if (!wasShown && emergency && open === patient) byId('patient-name').focus();
     return;
   }
   if (value) {
@@ -273,8 +293,14 @@ export async function drawChart(fresh = false) {
   drawBanner(view.chart);
   drawSensitive(view.chart);
   // The other screens about this patient (actions.js), offered once there is a chart to open them over, after the
-  // panel's own button.
-  byId('patient-actions').replaceChildren(...(view.chart ? [panelChange(patient), ...actionButtons()] : []));
+  // panel's own button. A button in the row with the focus, or the panel's button just pressed, keeps it.
+  const row = byId('patient-actions');
+  const had = row.contains(document.activeElement) ? document.activeElement : null;
+  const keepPanel = had?.dataset.panelChange !== undefined || (focusPanelButton && (!document.activeElement || document.activeElement === document.body));
+  row.replaceChildren(...(view.chart ? [panelChange(patient), ...actionButtons()] : []));
+  if (keepPanel) row.querySelector('[data-panel-change]')?.focus();
+  else if (had) [...row.querySelectorAll('button')].find((b) => b.textContent === had.textContent)?.focus();
+  chartLayout();
   // The notes open, and the one with the focus, stay so.
   const chartPlace = byId('patient-chart');
   const opened = new Set([...chartPlace.querySelectorAll('details[open]')].map((note) => note.dataset.note));
@@ -300,6 +326,7 @@ function drawNotice(patient) {
 function panelChange(patient) {
   return panelButton(patient, onPanel && !emergency, async (changed) => {
     clearPanelProblem();
+    focusPanelButton = true;
     onPanel = changed.onPanel;
     // Drawn again, whatever the chart says: its button changes.
     shownChart = '';
@@ -324,6 +351,8 @@ function panelChange(patient) {
       byId('patient-chart').before(panelProblem);
     }
     if (open === patient) byId('patient-actions').querySelector('[data-panel-change]')?.focus();
+    // Any later redraw keeps it there only while nothing else took the focus.
+    setTimeout(() => { focusPanelButton = false; }, 3000);
   }, async (why, reread) => {
     // Kept until the person does something else.
     clearPanelProblem();
@@ -388,7 +417,17 @@ listen('lock', ({ payload }) => {
 });
 // And at once when the page itself covers the window ("Lock now", lock.js), before Rust's event comes.
 new MutationObserver(() => {
-  if (document.body.classList.contains('desktop-locked')) endEmergency('locked');
+  if (document.body.classList.contains('desktop-locked')) {
+    endEmergency('locked');
+    return;
+  }
+  // Unlocked with the focus nowhere (what had it went with the lock): the "Closed" pane's "Open again", or the open
+  // chart's patient, as when it opens.
+  setTimeout(() => {
+    if (!open || (document.activeElement && document.activeElement !== document.body)) return;
+    if (pane === 'closed') byId('patient-chart').querySelector('button')?.focus();
+    else if (!pane && !byId('patient-screen').hidden) byId('patient-name').focus();
+  });
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
 byId('patient-refresh').addEventListener('click', refreshChart);

@@ -71,7 +71,8 @@ function askSheet(patient, screen, forms, state, again) {
   const questionnaire = select(forms.questionnaires.map((q) => [q.code, q.title]));
   const submit = el('button', { type: 'submit', className: 'sc-btn sc-btn--primary', textContent: 'Ask for form' });
   const notices = el('div');
-  const form = el('form', { className: 'sc-form', noValidate: true }, notices,
+  // Its two fields share the width (sc-formgrid), so a long appointment isn't cut short beside an empty column.
+  const form = el('form', { className: 'sc-form sc-formgrid', noValidate: true }, notices,
     field('Appointment', 'appointmentId', appointment), field('Questionnaire', 'questionnaire', questionnaire),
     el('div', { className: 'sc-actions' }, submit));
   form.addEventListener('submit', async (event) => {
@@ -99,7 +100,7 @@ function askSheet(patient, screen, forms, state, again) {
     notices.replaceChildren(why);
     (form.querySelector('[aria-invalid="true"]') ?? appointment).focus();
   });
-  return sheet('Ask for a form', form);
+  return sheet('Ask for a form', el('div', {}, form));
 }
 
 // The forms by visit, and the scores over time, once shown.
