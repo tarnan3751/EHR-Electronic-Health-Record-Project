@@ -10,9 +10,9 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients;
 // A patient's chart: demographics, allergies, medications, diagnoses, recent visits and active orders (UC 1). A patient
 // off the clinician's panel first asks for a reason (Reason, BreakGlass); then the read goes through the PHI reader,
 // which records it as one read of the patient, and a patient this clinician may not see is not found, which gives
-// nothing away. From here a clinician puts the patient on their panel or takes them off it, and issues the patient a
-// portal enrollment code. Who may open the chart, and add or remove the patient from it, is ChartAccess's rule, which
-// the desktop's patients API follows too. The search the clinician came from travels along (SearchQuery), for the way
+// nothing away. From here a clinician puts the patient on their panel or takes them off it, and issues a patient on
+// their panel a portal enrollment code (PatientEnrollments.MayIssue). Who may open the chart, and add or remove the
+// patient from it, is ChartAccess's rule, which the desktop's patients API follows too. The search the clinician came from travels along (SearchQuery), for the way
 // back to it.
 public class ChartModel(PhiReader phi, PatientAssignments assignments, ChartAccess access, PatientEnrollments enrollments, Ehr.Domain.Notes.ClinicalNotes notes, ChartLists lists) : PageModel
 {
@@ -184,8 +184,16 @@ public class ChartModel(PhiReader phi, PatientAssignments assignments, ChartAcce
         return RedirectToPage(Search.ChartRouteValues(id));
     }
 
+    // Issues a code for a patient on the clinician's panel only, as the desktop's route does (PatientEnrollments.MayIssue).
+    // Anyone else's post goes back to the chart before anything is read or recorded, as the chart's other writes do: under
+    // emergency access it says why in the button's place; a chart not open to them asks for a reason.
     public async Task<IActionResult> OnPostEnrollAsync(Guid id)
     {
+        if (!PatientEnrollments.MayIssue(await access.GateAsync(id, HttpContext.RequestAborted)))
+        {
+            return RedirectToPage(Search.ChartRouteValues(id));
+        }
+
         if (await LoadAsync(id) is { } refused)
         {
             return refused;
