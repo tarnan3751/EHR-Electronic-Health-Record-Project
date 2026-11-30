@@ -14,11 +14,16 @@ namespace Ehr.Web.Api.Desktop;
 // pages; everything else under /api/desktop, and the sync API, needs the session token it hands out. The JSON is in
 // DesktopApiContract.cs. The cloud app forwards these posts to the on-prem app, which can write (Forwarding/).
 //
+// The whole group takes the Desktop policy: a clinician's or an administrator's token. The desktop's patient data, the
+// offline charts, drafts and recordings, takes DesktopClinician too: an administrator's token gets a 403 there, as an
+// administrator's cookie is refused at the web's patient pages, and row-level security shows them no patient anyway.
+//
 // Sign-in, POST /api/desktop/sign-in: email, password, the authenticator code and the device's name. 200 with the
-// token, the session's 30-day end, until which the app may open its offline copy (OfflineAccess), and the account's
-// display name; 401 for a wrong email, password or code, or a locked account; 403 for an account that hasn't finished
-// its web setup or isn't a clinician. Each refusal says why. The token itself works for 12 hours: after that every
-// request with it gets a 401 saying the sign-in has ended (DesktopTokenHandler.SignInHeader), and the app signs in again.
+// token, the session's 30-day end, until which the app may open its offline copy (OfflineAccess), the account's display
+// name and its roles; 401 for a wrong email, password or code, or a locked account; 403 for an account that hasn't
+// finished its web setup or is neither a clinician nor an administrator. Each refusal says why. The token itself works
+// for 12 hours: after that every request with it gets a 401 saying the sign-in has ended
+// (DesktopTokenHandler.SignInHeader), and the app signs in again.
 //
 // Unlock, POST /api/desktop/unlock with the token: the password the app's lock asks for (the expansion plan's step 19a),
 // for the token's own account; the request names none. 204 when it's right; 403 with the reason when it's wrong or the
@@ -39,8 +44,9 @@ public static class DesktopApi
         desktop.MapPost("/unlock", UnlockAsync);
         desktop.MapPost("/sign-out", SignOutAsync);
         desktop.MapDesktopUpdates();
-        // The desktop's data, refused to a build older than the minimum (DesktopVersionFilter).
-        var data = desktop.MapGroup("").AddEndpointFilter<DesktopVersionFilter>();
+        // The desktop's patient data, a clinician's only, and refused to a build older than the minimum
+        // (DesktopVersionFilter).
+        var data = desktop.MapGroup("").RequireAuthorization(EhrPolicies.DesktopClinician).AddEndpointFilter<DesktopVersionFilter>();
         data.MapPost("/offline-panel", OfflinePanelAsync);
         data.MapDraftSync();
         data.MapOfflineDictation();
@@ -68,12 +74,12 @@ public static class DesktopApi
         {
             DesktopSignInOutcome.SignedIn => Results.Ok(new SignInResponse(
                 signIn.Token!, signIn.ExpiresAt!.Value, signIn.DisplayName!,
-                new OfflineAccess(signIn.ClinicianId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()))),
+                new OfflineAccess(signIn.AccountId!.Value, signIn.ExpiresAt!.Value.ToUnixTimeSeconds()), signIn.Roles!)),
             DesktopSignInOutcome.LockedOut => Results.Json(
                 new Refusal("Account locked. Try again in 15 minutes."), statusCode: StatusCodes.Status401Unauthorized),
             DesktopSignInOutcome.NotSetUp => Results.Json(
                 new Refusal("Finish setting up your account in the web app first."), statusCode: StatusCodes.Status403Forbidden),
-            DesktopSignInOutcome.NotAClinician => Results.Json(
+            DesktopSignInOutcome.NotAllowed => Results.Json(
                 new Refusal("This account can't use the desktop app."), statusCode: StatusCodes.Status403Forbidden),
             _ => Results.Json(new Refusal("Wrong email, password or code."), statusCode: StatusCodes.Status401Unauthorized),
         };

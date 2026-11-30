@@ -214,7 +214,7 @@ keeps what it holds. If it leaks, see the decision log's entry for what to do.
   `keyring:local-database-key@io.github.tarnan3751.swiftchart` and so on, as Seahorse, GNOME's Passwords and Keys,
   shows them).
 
-An administrator who revokes a clinician's desktop sign-ins has the app delete all of it the next time it reaches a
+An administrator who revokes an account's desktop sign-ins has the app delete all of it the next time it reaches a
 server, its key included; drafts and recordings it hadn't sent are lost (`docs/UC7.md`). Signing out keeps it.
 
 ## From a build named EHR

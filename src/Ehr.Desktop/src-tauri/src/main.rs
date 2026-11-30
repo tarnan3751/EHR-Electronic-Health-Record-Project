@@ -1,6 +1,6 @@
 //! The SwiftChart desktop app: a window over an encrypted local database (store.rs) that syncs with the servers in the
-//! background (sync.rs) while a clinician is signed in. The page (frontend/) calls the commands below and redraws on
-//! the "changed" event.
+//! background (sync.rs) while a clinician or an administrator is signed in. The page (frontend/) calls the commands
+//! below and redraws on the "changed" event.
 //!
 //! The window locks (the expansion plan's step 19a; ehr_desktop::lock decides when): after 15 idle minutes, at the
 //! sign-in's 12-hour end, when the server ends the session, and at every launch with a sign-in kept. The page covers
@@ -148,6 +148,7 @@ impl App {
             left: left.as_secs(),
             idle_minutes: times().idle.as_secs().div_ceil(60),
             account: self.sync().ok().and_then(sync::Sync::account),
+            clinician: self.sync().is_ok_and(sync::Sync::is_clinician),
             sign_in_ended,
             session_over,
             charts_updated,
@@ -237,6 +238,8 @@ struct LockView {
     idle_minutes: u64,
     /// Whose sign-in it is.
     account: Option<String>,
+    /// The sign-in is a clinician's, who has offline charts: the page offers them to no one else.
+    clinician: bool,
     /// The sign-in's 12 hours are over: a full sign-in is needed as soon as a server can complete one.
     sign_in_ended: bool,
     /// The server ended the session: the page stays as it is, under the lock.
@@ -252,7 +255,7 @@ struct LockView {
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 struct Status {
-    /// The name of the clinician signed in, from the session when the page asks; none while signed out.
+    /// The name of the person signed in, from the session when the page asks; none while signed out.
     account: Option<String>,
     /// The server that answered; none while offline.
     server: Option<String>,
@@ -523,7 +526,8 @@ async fn remember_sign_in(app: &App, email: &str, password: String) -> Result<()
         .map_err(|error| error.to_string())?;
     let store = app.store()?;
     let sync = app.sync()?;
-    sync.with_clinician(None, |owner| {
+    // A clinician's or an administrator's: the lock is the same for both.
+    sync.with_account(None, |owner| {
         store
             .unlock(|db| unlock::remember(db, owner, email, &verifier, unix_now(), sync.servers()))
             .map_err(Into::into)
@@ -669,8 +673,8 @@ const SESSION_OVER: &str = "Signed out. Sign in again.";
 /// The lock's password, checked on this computer against its hash, when no server could check it. Wrong ones are
 /// counted (ehr_desktop::unlock): after 5 it waits 15 minutes, after 10 only a full sign-in opens it.
 async fn open_here(app: &App, password: String) -> Result<(), String> {
-    // Not past the offline copy's 30 days, whatever the password.
-    app.sync()?.with_clinician(None, |_| Ok(()))?;
+    // Not past the offline copy's 30 days, whatever the password, for a clinician or an administrator.
+    app.sync()?.with_account(None, |_| Ok(()))?;
     let now = unix_now();
     let account = app
         .store()?
@@ -856,7 +860,7 @@ fn times() -> lock::Times {
 
 /// Locked from the start whenever a sign-in is kept, so quitting never skips the lock. A sign-in kept by an earlier
 /// build, which has no record of the lock's (ehr_desktop::unlock), is forgotten here: the server ends it at its 12
-/// hours anyway, and the clinician signs in again. A record with no sign-in goes too. So does a sign-in made with other
+/// hours anyway, and the person signs in again. A record with no sign-in goes too. So does a sign-in made with other
 /// servers than the app has now (a build made for others, or EHR_SYNC_SERVERS in a development build), before anything
 /// is sent to them: any server can answer yes to a
 /// password, and only those the sign-in was made with may answer for the lock (step 19a's final review). The second
@@ -870,13 +874,13 @@ fn starting_lock(
         .as_ref()
         .ok()
         .and_then(|store| store::lock(store).unlock(unlock::account).ok().flatten());
-    let clinician = sync.as_ref().ok().and_then(sync::Sync::clinician);
+    let account = sync.as_ref().ok().and_then(sync::Sync::account_id);
     let servers = sync.as_ref().ok().map(sync::Sync::servers);
-    let for_this_clinician = record
+    let for_this_account = record
         .as_ref()
-        .is_some_and(|record| clinician == Some(record.clinician_id));
+        .is_some_and(|record| account == Some(record.clinician_id));
     if let Some(record) = &record
-        && for_this_clinician
+        && for_this_account
         && servers == Some(record.servers.as_slice())
     {
         let signed_in_at =
@@ -900,7 +904,7 @@ fn starting_lock(
             let _ = store::lock(store).unlock(unlock::forget);
         }
     }
-    let notice = (for_this_clinician && sync.is_ok()).then_some(OTHER_SERVERS);
+    let notice = (for_this_account && sync.is_ok()).then_some(OTHER_SERVERS);
     (Lock::new(times(), None, false, now), notice)
 }
 
@@ -1152,6 +1156,16 @@ mod tests {
         offline_until: u64,
         ended: bool,
     ) -> (Result<Mutex<Store>, String>, Result<sync::Sync, String>) {
+        kept_session_with_roles(servers, offline_until, ended, None)
+    }
+
+    /// kept_session, with the account's `roles` as the sign-in said them, or none, as an older server's says none.
+    fn kept_session_with_roles(
+        servers: Vec<String>,
+        offline_until: u64,
+        ended: bool,
+        roles: Option<&[&str]>,
+    ) -> (Result<Mutex<Store>, String>, Result<sync::Sync, String>) {
         let store = Store::open(Path::new(":memory:"), &[7; 32]).unwrap();
         store
             .unlock(|db| {
@@ -1169,14 +1183,13 @@ mod tests {
         let entry = credentials
             .build(crate::key::SERVICE, "server-session", None)
             .unwrap();
-        entry
-            .set_password(
-                &serde_json::json!({ "token": "the-token", "displayName": "Dr. Example",
-                    "expiresAt": "2099-01-01T00:00:00Z", "ended": ended,
-                    "offlineAccess": { "clinicianId": CLINICIAN, "expiresUnixSeconds": offline_until } })
-                .to_string(),
-            )
-            .unwrap();
+        let mut session = serde_json::json!({ "token": "the-token", "displayName": "Dr. Example",
+            "expiresAt": "2099-01-01T00:00:00Z", "ended": ended,
+            "offlineAccess": { "clinicianId": CLINICIAN, "expiresUnixSeconds": offline_until } });
+        if let Some(roles) = roles {
+            session["roles"] = serde_json::json!(roles);
+        }
+        entry.set_password(&session.to_string()).unwrap();
         (
             Ok(Mutex::new(store)),
             sync::Sync::new(servers, entry, "0.2.0"),
@@ -1271,6 +1284,70 @@ mod tests {
         let sync = sync.unwrap();
         assert!(sync.session_ended());
         assert!(!sync.offline_available());
+    }
+
+    /// An administrator's kept sign-in starts on the lock as a clinician's does, and with no server to ask, their
+    /// password opens it on this computer, within the session's 30 days; the page is told the account isn't a
+    /// clinician's, so it offers no offline charts, and none are available.
+    #[tokio::test]
+    async fn an_administrators_kept_sign_in_locks_and_opens_without_offline_charts() {
+        let (store, sync) = kept_session_with_roles(
+            vec![SIGNED_IN_WITH.to_owned()],
+            4_102_444_800,
+            false,
+            Some(&["Admin"]),
+        );
+        let (lock, notice) = starting_lock(&store, &sync);
+        assert_eq!(notice, None);
+        let app = App {
+            store,
+            sync,
+            status: Mutex::new(Status::default()),
+            wake: Notify::new(),
+            lock: Mutex::new(lock),
+            notice: Mutex::new(None),
+            database: None,
+            deleted: Mutex::new(None),
+            version: "0.2.0".to_owned(),
+            updates: updates::Updates::default(),
+        };
+
+        let locked = app.lock_view();
+        let wrong = open_here(&app, "not the password".to_owned()).await;
+        let right = open_here(&app, "the password".to_owned()).await;
+
+        assert_eq!(
+            (locked.state, locked.need, locked.why),
+            ("locked", Some(Need::Password), Some(Why::Started))
+        );
+        assert_eq!(locked.account.as_deref(), Some("Dr. Example"));
+        assert!(!locked.clinician);
+        assert_eq!(wrong, Err("Wrong password.".to_owned()));
+        assert_eq!(right, Ok(()));
+        let sync = app.sync().unwrap();
+        assert!(!sync.offline_available());
+        assert!(sync.with_clinician(None, Ok).is_err());
+    }
+
+    /// A clinician's kept sign-in, from a server that says the roles or from an older one that doesn't, is a
+    /// clinician's to the page.
+    #[test]
+    fn a_clinicians_kept_sign_in_offers_the_offline_charts() {
+        for roles in [
+            None,
+            Some(&["Clinician"][..]),
+            Some(&["Admin", "Clinician"][..]),
+        ] {
+            let (_, sync) = kept_session_with_roles(
+                vec![SIGNED_IN_WITH.to_owned()],
+                4_102_444_800,
+                false,
+                roles,
+            );
+            let sync = sync.unwrap();
+            assert!(sync.is_clinician(), "{roles:?}");
+            assert!(sync.offline_available(), "{roles:?}");
+        }
     }
 
     /// Step 20's final review: once everything here was deleted, every command is refused but the page's view and Quit,

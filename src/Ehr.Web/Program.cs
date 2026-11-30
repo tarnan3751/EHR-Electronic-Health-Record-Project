@@ -258,7 +258,9 @@ app.UseAuthorization();
 app.MapStaticAssets().AllowAnonymous();
 app.MapRazorPages().WithStaticAssets();
 // The desktop app signs in at /api/desktop and sends the session token it gets with every sync request. Both APIs
-// take the Desktop policy: a clinician's session token, and nothing else (Api/Desktop, Api/Sync).
+// take the Desktop policy: a clinician's or an administrator's session token, and nothing else; the desktop's patient
+// data takes DesktopClinician too, a clinician's only (Api/Desktop, Api/Sync). Quick text is open to an administrator's
+// token as the Quick text page is to an administrator's cookie.
 app.MapDesktopApi();
 // Both refuse the desktop's data to a build older than Ehr:Desktop:MinimumVersion (DesktopUpdates.cs, step 20).
 app.MapQuickTextSync().RequireAuthorization(EhrPolicies.Desktop).AddEndpointFilter<DesktopVersionFilter>();

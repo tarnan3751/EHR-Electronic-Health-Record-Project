@@ -5,8 +5,10 @@ namespace Ehr.Web.Api.Desktop;
 // Code is the 6-digit code from the authenticator app, or a recovery code. Device is a short name for the computer.
 public sealed record SignInRequest(string? Email, string? Password, string? Code, string? Device);
 
-// Token is what the app keeps, and sends as "Authorization: Bearer <token>"; it is never shown again.
-public sealed record SignInResponse(string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess);
+// Token is what the app keeps, and sends as "Authorization: Bearer <token>"; it is never shown again. Roles are the
+// account's StaffRoles: the app offers the offline charts only to a clinician. A build from before Roles ignores it,
+// and a build with it takes a sign-in without it, from an older server, for a clinician's, the only kind there was.
+public sealed record SignInResponse(string Token, DateTimeOffset ExpiresAt, string DisplayName, OfflineAccess OfflineAccess, IReadOnlyList<string> Roles);
 
 // Why a sign-in or an unlock was refused, in words for the person.
 public sealed record Refusal(string Problem);
@@ -14,6 +16,10 @@ public sealed record Refusal(string Problem);
 // The password the app's lock asks for (step 19a). No email: the account is the token's.
 public sealed record UnlockRequest(string? Password);
 
+// Whose the app's offline copy and lock are, and until when the lock may open without a server: the session's 30 days.
+// ClinicianId is the account's id, an administrator's too, named so for the builds that read it: the app keys its lock,
+// and a clinician's offline charts and drafts, by it. An administrator's account has no charts or drafts: their token
+// is refused where those are downloaded and sent.
 public sealed record OfflineAccess(Guid ClinicianId, long ExpiresUnixSeconds);
 
 public sealed record CachedChart(
