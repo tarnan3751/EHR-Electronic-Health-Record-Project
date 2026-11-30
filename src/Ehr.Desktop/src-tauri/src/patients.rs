@@ -7,8 +7,10 @@
 //! - Every read here is one the person asked for: opening the view, opening a chart, a search, or Refresh (main.rs's
 //!   commands). Never the background round (sync.rs): the server records each read per patient.
 //! - An answer replaces what is kept when the clinic's own copy gave it (`onprem`, authoritative even after a restore),
-//!   or when its watermark is at least the kept one's (`replaces`); otherwise the kept copy, newer, stays, and the
-//!   person is told.
+//!   or when the cloud's copy gave it at or past the kept copy's write-ahead-log position (charts::replaces);
+//!   otherwise the kept copy, newer, stays, and the person is told. A watermark decides nothing.
+//! - A chart the server refuses goes only when the refusal names a copy that would replace the kept one by the same
+//!   rule: a lagging copy's refusal, or one that names no copy, leaves it for the clinic's server to settle.
 //! - Search results are never kept: a patient off the panel never enters the store. Offline, a search is a filter over
 //!   the kept panel list.
 //! - What is kept goes through `with_clinician(Some(&token), …)` with the token the request was made with, so a
@@ -23,20 +25,21 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::api::CopyOf;
 use crate::rules;
 use crate::store::{self, Store};
 use crate::sync::Sync;
-use crate::sync::request::Failure;
+use crate::sync::request::{Answered, Failure};
 
 const PANEL: &str = "/api/desktop/patients/panel";
 const SEARCH: &str = "/api/desktop/patients/search";
-/// The clinic's own copy (AuditSource's name for the on-prem app).
-const ONPREM: &str = "onprem";
 /// As many as the server lists for a search, and as the clinician types (PatientSearchCriteria).
 const LIMIT: usize = 50;
 const LIVE_LIMIT: usize = 20;
 /// As many as the panel lists (PatientSearchCriteria.PanelLimit).
 const PANEL_LIMIT: usize = 100;
+/// Said when the clinician who asked is no longer the one signed in, as Sync::with_clinician says it.
+const SIGNED_IN_SINCE: &str = "Sign in as a clinician to use offline charts.";
 
 /// A patient as the panel and a search list them (ListedPatient in DesktopApiContract.cs).
 #[derive(Deserialize)]
@@ -63,27 +66,28 @@ struct ChartAnswer {
     copy: CopyOf,
 }
 
-/// Which copy answered, and its snapshot's watermark, a transaction ID as text.
-#[derive(Deserialize)]
-struct CopyOf {
-    site: String,
-    watermark: String,
+/// Whether an answer from `copy` replaces what is kept: `kept` is None when nothing is, and otherwise the kept copy's
+/// position, if it has one (charts::replaces has the rule, and why).
+fn replaces(kept: Option<Option<&str>>, copy: &CopyOf) -> bool {
+    charts::replaces(kept, &copy.site, copy.position.as_deref())
 }
 
-/// Whether an answer from `copy` replaces what is kept, whose watermark is `kept`: always when the clinic's own copy
-/// answered, and otherwise when its watermark is at least the kept one. Watermarks are transaction IDs, compared as
-/// numbers as the server compares a pull's (QuickTextSync); one only orders answers (CopyOf in DesktopApiContract.cs).
-/// Nothing kept, or a copy kept with no watermark (a download's), is replaced.
-fn replaces(kept: Option<&str>, copy: &CopyOf) -> bool {
-    if copy.site == ONPREM {
-        return true;
-    }
-    let Some(kept) = kept.and_then(|kept| kept.parse::<u64>().ok()) else {
-        return true;
-    };
-    copy.watermark
-        .parse::<u64>()
-        .is_ok_and(|answer| answer >= kept)
+/// Keeps a download of the offline charts for the clinician who asked for it, with the copy and position its headers
+/// named, so that the Patients view's next answer for one of its charts is kept over it by `replaces`.
+pub fn keep_download(
+    sync: &Sync,
+    store: &mut Store,
+    downloaded: &Answered<Vec<Chart>>,
+) -> Result<(), String> {
+    let copy = downloaded
+        .copy
+        .as_ref()
+        .map(|copy| (copy.site.as_str(), copy.position.as_deref()));
+    sync.with_clinician(Some(&downloaded.token), |owner| {
+        store
+            .replace_panel_from(owner, &downloaded.value, copy)
+            .map_err(Into::into)
+    })
 }
 
 /// A notice for the page (docs/brand: Notice): its tone, its state words and a sentence. `{at}` in either is a time,
@@ -250,7 +254,7 @@ pub async fn refresh_panel(sync: &Sync, store: &Mutex<Store>) -> Result<Refresh,
         let (_, kept) = db.panel_list(owner)?;
         let zone = db.clinic_zone(owner)?;
         if !replaces(
-            kept.as_ref().map(|kept| kept.watermark.as_str()),
+            kept.as_ref().map(|kept| kept.position.as_deref()),
             &list.copy,
         ) {
             return Ok(Refresh {
@@ -275,6 +279,7 @@ pub async fn refresh_panel(sync: &Sync, store: &Mutex<Store>) -> Result<Refresh,
             fetched_at: charts::now_millis(),
             watermark: list.copy.watermark,
             site: list.copy.site,
+            position: list.copy.position,
             more: list.more,
         };
         db.replace_panel_list(owner, &patients, &state)?;
@@ -367,30 +372,38 @@ pub async fn search(
             }
         })
     };
+    // Who asked: what is found goes to the page only while they are still the one signed in, as what a refresh keeps
+    // goes into the store only for them.
+    let asker = sync.with_clinician(None, Ok)?;
     match sync.get::<PatientList>("search", &path).await {
         Ok(answered) => {
             let list = answered.value;
-            Ok(found(
-                list.patients
-                    .iter()
-                    .map(|p| {
-                        patient(
-                            p.id,
-                            &p.family_name,
-                            &p.given_name,
-                            &p.mrn,
-                            &p.birth_date,
-                            p.on_panel,
-                        )
-                    })
-                    .collect(),
-                more(list.more),
-                None,
-            ))
+            sync.with_clinician(Some(&answered.token), |_| {
+                Ok(found(
+                    list.patients
+                        .iter()
+                        .map(|p| {
+                            patient(
+                                p.id,
+                                &p.family_name,
+                                &p.given_name,
+                                &p.mrn,
+                                &p.birth_date,
+                                p.on_panel,
+                            )
+                        })
+                        .collect(),
+                    more(list.more),
+                    None,
+                ))
+            })
         }
         Err(Failure::Unreachable(_)) => {
             let db = store::lock(store);
             sync.with_clinician(None, |owner| {
+                if owner != asker {
+                    return Err(SIGNED_IN_SINCE.to_owned());
+                }
                 let (saved, _) = db.panel_list(owner)?;
                 let mut matching: Vec<Patient> = saved
                     .iter()
@@ -813,8 +826,9 @@ fn note(note: &charts::SignedNote) -> NoteView {
     }
 }
 
-/// Asks the server for `patient`'s chart and keeps it, as `replaces` allows. Refused (no longer on the panel), the
-/// kept copy goes, its unsent drafts staying (charts::remove_chart).
+/// Asks the server for `patient`'s chart and keeps it, as `replaces` allows. Refused (no longer on the panel) by a copy
+/// that would replace the kept one, the kept copy goes, its unsent drafts staying (charts::remove_chart); refused by
+/// any other, it stays.
 pub async fn refresh_chart(
     sync: &Sync,
     store: &Mutex<Store>,
@@ -857,15 +871,32 @@ pub async fn refresh_chart(
                     Failure::Refused {
                         status: 403,
                         problem,
+                        copy,
                         ..
                     } => {
-                        if owner == asker {
+                        // Only a refusal from a copy whose answer would replace the kept chart's removes it: the
+                        // clinic's, or the cloud's at or past the kept copy's position. A lagging replica's refusal
+                        // may be of a patient added to the panel since, and one that names no copy (an authorization
+                        // policy's, or an older server's) says nothing of which copy refused: the chart, and the
+                        // unsent drafts it shows, stay for the clinic's server to settle.
+                        let removed = kept.as_ref().is_some_and(|kept| {
+                            copy.as_ref()
+                                .is_some_and(|copy| replaces(Some(kept.position.as_deref()), copy))
+                        });
+                        if removed {
                             db.remove_chart(owner, patient)?;
                         }
+                        // With the kept chart still on screen, the words say it wasn't refreshed, not that it
+                        // isn't open.
+                        let state = if kept.is_some() && !removed {
+                            "Not refreshed."
+                        } else {
+                            "Not opened."
+                        };
                         return Ok(Refresh {
-                            notice: Some(notice("danger", "Not opened.", &problem, None)),
+                            notice: Some(notice("danger", state, &problem, None)),
                             zone,
-                            changed: kept.is_some(),
+                            changed: removed,
                             open_in_browser: true,
                         });
                     }
@@ -890,10 +921,7 @@ pub async fn refresh_chart(
         }
         let kept = db.stored_chart(owner, patient)?;
         let zone = chart.clinic_time_zone.clone();
-        if !replaces(
-            kept.as_ref().and_then(|kept| kept.watermark.as_deref()),
-            &copy,
-        ) {
+        if !replaces(kept.as_ref().map(|kept| kept.position.as_deref()), &copy) {
             return Ok(Refresh {
                 notice: Some(kept_newer("copy", kept.and_then(|kept| kept.fetched_at))),
                 zone,
@@ -905,7 +933,7 @@ pub async fn refresh_chart(
             owner,
             &chart,
             charts::now_millis(),
-            (&copy.site, &copy.watermark),
+            (&copy.site, &copy.watermark, copy.position.as_deref()),
         )?;
         Ok(Refresh {
             notice: Some(notice("success", "Up to date.", "", None)),
@@ -958,16 +986,50 @@ mod tests {
         })
     }
 
+    /// A chart answer from a server too old to send a position.
     fn chart_answer(id: &str, allergy: &str, site: &str, watermark: &str) -> String {
-        json!({ "chart": chart_json(id, allergy), "copy": { "site": site, "watermark": watermark } }).to_string()
+        chart_answer_at(id, allergy, copy(site, watermark, None))
+    }
+
+    fn chart_answer_at(id: &str, allergy: &str, copy: Value) -> String {
+        json!({ "chart": chart_json(id, allergy), "copy": copy }).to_string()
+    }
+
+    /// The copy an answer names: with a position, as the server sends it now, or without, as an older one did.
+    fn copy(site: &str, watermark: &str, position: Option<&str>) -> Value {
+        match position {
+            Some(position) => json!({ "site": site, "watermark": watermark, "position": position }),
+            None => json!({ "site": site, "watermark": watermark }),
+        }
     }
 
     fn listed(id: &str, family: &str, given: &str, mrn: &str, on_panel: bool) -> Value {
         json!({ "id": id, "familyName": family, "givenName": given, "mrn": mrn, "birthDate": "1980-05-02", "onPanel": on_panel })
     }
 
+    /// A panel answer from a server too old to send a position.
     fn panel_answer(patients: &[Value], site: &str, watermark: &str) -> String {
-        json!({ "patients": patients, "more": false, "copy": { "site": site, "watermark": watermark } }).to_string()
+        panel_answer_at(patients, false, copy(site, watermark, None))
+    }
+
+    fn panel_answer_at(patients: &[Value], more: bool, copy: Value) -> String {
+        json!({ "patients": patients, "more": more, "copy": copy }).to_string()
+    }
+
+    /// Asks a server answering `answer` for the chart, as the person opening it does.
+    async fn open_from(store: &StdMutex<Store>, answer: String) -> Refresh {
+        let server = FakeServer::start(move |_| (200, answer.clone()));
+        refresh_chart(&signed_in(&[&server.url]), store, patient_id())
+            .await
+            .unwrap()
+    }
+
+    fn kept_position(store: &StdMutex<Store>) -> Option<String> {
+        store::lock(store)
+            .stored_chart(owner(), patient_id())
+            .unwrap()
+            .unwrap()
+            .position
     }
 
     fn patient_id() -> Uuid {
@@ -1103,31 +1165,191 @@ mod tests {
         );
     }
 
-    /// The cloud's copy lags the clinic's: an answer from it with a lower watermark than the kept chart's leaves the
-    /// kept chart, and says it is newer; one at least as new replaces it.
+    /// The cloud's copy, a read replica, lags the clinic's: an answer from it at a position behind the kept chart's
+    /// (the clinic's position bounds what its answer holds from above, the cloud's from below) leaves the kept chart,
+    /// and says it is newer.
     #[tokio::test]
-    async fn an_older_answer_from_the_cloud_copy_does_not_replace_a_newer_chart() {
+    async fn a_cloud_answer_behind_the_kept_copys_position_does_not_replace_it() {
         let store = memory_store();
-        let clinic =
-            FakeServer::start(|_| (200, chart_answer(PATIENT, "Penicillin", "onprem", "100")));
-        refresh_chart(&signed_in(&[&clinic.url]), &store, patient_id())
-            .await
-            .unwrap();
+        open_from(
+            &store,
+            chart_answer_at(
+                PATIENT,
+                "Penicillin",
+                copy("onprem", "100", Some("16/B374D848")),
+            ),
+        )
+        .await;
 
-        let lagging = FakeServer::start(|_| (200, chart_answer(PATIENT, "Latex", "cloud", "99")));
-        let refreshed = refresh_chart(&signed_in(&[&lagging.url]), &store, patient_id())
-            .await
+        // Behind in the low half, and behind in the high half with a larger low half.
+        for behind in ["16/B374D847", "15/FFFFFFFF"] {
+            let refreshed = open_from(
+                &store,
+                chart_answer_at(PATIENT, "Latex", copy("cloud", "101", Some(behind))),
+            )
+            .await;
+            assert!(!refreshed.changed, "{behind}");
+            assert_eq!(
+                refreshed.notice.unwrap().state,
+                "Saved copy is newer.",
+                "{behind}"
+            );
+            assert_eq!(kept_allergy(&store).as_deref(), Some("Penicillin"));
+            assert_eq!(kept_position(&store).as_deref(), Some("16/B374D848"));
+        }
+    }
+
+    /// A cloud answer at the kept chart's position, or past it, holds at least what the kept copy holds: it replaces
+    /// it, and its position is kept with it.
+    #[tokio::test]
+    async fn a_cloud_answer_at_or_past_it_does() {
+        let store = memory_store();
+        open_from(
+            &store,
+            chart_answer_at(
+                PATIENT,
+                "Penicillin",
+                copy("onprem", "100", Some("16/B374D848")),
+            ),
+        )
+        .await;
+
+        // Their watermarks, smaller than the kept copy's, decide nothing.
+        let at = open_from(
+            &store,
+            chart_answer_at(PATIENT, "Latex", copy("cloud", "50", Some("16/B374D848"))),
+        )
+        .await;
+        assert!(at.changed);
+        assert_eq!(kept_allergy(&store).as_deref(), Some("Latex"));
+
+        let past = open_from(
+            &store,
+            chart_answer_at(PATIENT, "Aspirin", copy("cloud", "40", Some("17/0"))),
+        )
+        .await;
+        assert!(past.changed);
+        assert_eq!(kept_allergy(&store).as_deref(), Some("Aspirin"));
+        let kept = store::lock(&store)
+            .stored_chart(owner(), patient_id())
+            .unwrap()
             .unwrap();
-        assert!(!refreshed.changed);
-        assert_eq!(refreshed.notice.unwrap().state, "Saved copy is newer.");
+        assert_eq!(
+            (kept.site.as_deref(), kept.position.as_deref()),
+            (Some("cloud"), Some("17/0"))
+        );
+    }
+
+    /// A watermark is no version: two answers with different data can carry the same one, and an answer behind the
+    /// kept copy can carry a larger one. Only the position decides.
+    #[tokio::test]
+    async fn equal_watermarks_decide_nothing() {
+        let store = memory_store();
+        open_from(
+            &store,
+            chart_answer_at(PATIENT, "Penicillin", copy("cloud", "100", Some("0/200"))),
+        )
+        .await;
+
+        let same_watermark_behind = open_from(
+            &store,
+            chart_answer_at(PATIENT, "Latex", copy("cloud", "100", Some("0/1FF"))),
+        )
+        .await;
+        assert!(!same_watermark_behind.changed);
+        let larger_watermark_behind = open_from(
+            &store,
+            chart_answer_at(PATIENT, "Latex", copy("cloud", "900", Some("0/1FF"))),
+        )
+        .await;
+        assert!(!larger_watermark_behind.changed);
         assert_eq!(kept_allergy(&store).as_deref(), Some("Penicillin"));
 
-        let caught_up =
-            FakeServer::start(|_| (200, chart_answer(PATIENT, "Latex", "cloud", "100")));
-        refresh_chart(&signed_in(&[&caught_up.url]), &store, patient_id())
-            .await
-            .unwrap();
+        let smaller_watermark_past = open_from(
+            &store,
+            chart_answer_at(PATIENT, "Latex", copy("cloud", "1", Some("0/201"))),
+        )
+        .await;
+        assert!(smaller_watermark_past.changed);
         assert_eq!(kept_allergy(&store).as_deref(), Some("Latex"));
+    }
+
+    /// A cloud answer from a server too old to send a position can't be ordered against a copy kept with one: it
+    /// never replaces it, whatever its watermark, until the clinic's server answers. Between two such servers the
+    /// cloud's answer replaces a copy kept with none, as before.
+    #[tokio::test]
+    async fn an_answer_without_a_position_never_replaces_a_copy_that_has_one() {
+        let store = memory_store();
+        open_from(
+            &store,
+            chart_answer_at(PATIENT, "Penicillin", copy("cloud", "100", Some("0/200"))),
+        )
+        .await;
+
+        let older_server = open_from(&store, chart_answer(PATIENT, "Latex", "cloud", "999")).await;
+        assert!(!older_server.changed);
+        assert_eq!(older_server.notice.unwrap().state, "Saved copy is newer.");
+        assert_eq!(kept_allergy(&store).as_deref(), Some("Penicillin"));
+
+        let clinic = open_from(&store, chart_answer(PATIENT, "Latex", "onprem", "1")).await;
+        assert!(clinic.changed, "the clinic's answer always replaces");
+        assert_eq!(kept_position(&store), None);
+        let legacy = open_from(&store, chart_answer(PATIENT, "Aspirin", "cloud", "1")).await;
+        assert!(legacy.changed, "neither has a position");
+        assert_eq!(kept_allergy(&store).as_deref(), Some("Aspirin"));
+    }
+
+    /// A download keeps the copy and position its answer's headers named with each chart, so that the Patients view's
+    /// next answer for it is kept by the same rule: a lagging cloud answer doesn't replace it, one at its position
+    /// does. A download from a server that names none keeps none.
+    #[tokio::test]
+    async fn a_download_keeps_the_position_its_answer_named() {
+        let store = memory_store();
+        let download = FakeServer::start_with_headers(|_| {
+            (
+                200,
+                json!([chart_json(PATIENT, "Penicillin")]).to_string(),
+                "Ehr-Copy-Site: onprem\r\nEhr-Copy-Position: 16/B374D848\r\n".to_owned(),
+            )
+        });
+        let client = signed_in(&[&download.url]);
+        let downloaded = client.download_panel().await.unwrap();
+        keep_download(&client, &mut store::lock(&store), &downloaded).unwrap();
+
+        let kept = store::lock(&store)
+            .stored_chart(owner(), patient_id())
+            .unwrap()
+            .unwrap();
+        assert!(kept.downloaded);
+        assert_eq!(
+            (kept.site.as_deref(), kept.position.as_deref()),
+            (Some("onprem"), Some("16/B374D848"))
+        );
+        let lagging = open_from(
+            &store,
+            chart_answer_at(PATIENT, "Latex", copy("cloud", "100", Some("16/B374D000"))),
+        )
+        .await;
+        assert!(!lagging.changed);
+        assert_eq!(kept_allergy(&store).as_deref(), Some("Penicillin"));
+        let caught_up = open_from(
+            &store,
+            chart_answer_at(PATIENT, "Latex", copy("cloud", "100", Some("16/B374D848"))),
+        )
+        .await;
+        assert!(caught_up.changed);
+        assert_eq!(kept_allergy(&store).as_deref(), Some("Latex"));
+
+        let older =
+            FakeServer::start(|_| (200, json!([chart_json(PATIENT, "Aspirin")]).to_string()));
+        let client = signed_in(&[&older.url]);
+        let downloaded = client.download_panel().await.unwrap();
+        keep_download(&client, &mut store::lock(&store), &downloaded).unwrap();
+        let kept = store::lock(&store)
+            .stored_chart(owner(), patient_id())
+            .unwrap()
+            .unwrap();
+        assert_eq!((kept.site, kept.position), (None, None));
     }
 
     /// The clinic's own copy is authoritative, even after a restore leaves its watermark lower: its answer always
@@ -1155,37 +1377,118 @@ mod tests {
         assert_eq!(kept.watermark.as_deref(), Some("7"));
     }
 
-    /// A chart the server refuses (no longer on the panel) is removed from this computer, its unsent drafts kept, and
-    /// the server's words are shown with the way to the web app.
-    #[tokio::test]
-    async fn a_refused_chart_is_removed_and_its_unsent_drafts_kept() {
-        let store = memory_store();
-        let patient = patient_id();
-        store::lock(&store)
-            .replace_panel(
-                owner(),
-                &[serde_json::from_value(chart_json(PATIENT, "Penicillin")).unwrap()],
-            )
-            .unwrap();
-        store::lock(&store)
-            .save_clinical_draft(owner(), patient, "Synthetic draft")
-            .unwrap();
-        let words = "Not one of your patients. Open their chart in the web app, where emergency access can be started.";
-        let refuses = FakeServer::start(move |_| (403, json!({ "problem": words }).to_string()));
+    const NOT_ON_PANEL: &str = "Not one of your patients. Open their chart in the web app, where emergency access can be started.";
 
-        let refreshed = refresh_chart(&signed_in(&[&refuses.url]), &store, patient)
-            .await
+    /// A downloaded chart, kept at `position` as the clinic's server named it, with an unsent draft.
+    fn downloaded_with_a_draft(position: Option<&str>) -> StdMutex<Store> {
+        let store = memory_store();
+        let mut db = store::lock(&store);
+        db.replace_panel_from(
+            owner(),
+            &[serde_json::from_value(chart_json(PATIENT, "Penicillin")).unwrap()],
+            Some(("onprem", position)),
+        )
+        .unwrap();
+        db.save_clinical_draft(owner(), patient_id(), "Synthetic draft")
             .unwrap();
+        drop(db);
+        store
+    }
+
+    /// Refuses the chart, its body `body`.
+    async fn refused_by(store: &StdMutex<Store>, body: Value) -> Refresh {
+        let refuses = FakeServer::start(move |_| (403, body.to_string()));
+        refresh_chart(&signed_in(&[&refuses.url]), store, patient_id())
+            .await
+            .unwrap()
+    }
+
+    /// The clinic's own server refusing a chart (no longer on the panel) is authoritative: the chart is removed from
+    /// this computer, downloaded or not, its unsent drafts kept, and the server's words are shown with the way to the
+    /// web app.
+    #[tokio::test]
+    async fn the_clinics_refusal_removes_the_chart_and_keeps_its_unsent_drafts() {
+        let store = downloaded_with_a_draft(Some("16/B374D848"));
+
+        let refreshed = refused_by(
+            &store,
+            json!({ "problem": NOT_ON_PANEL, "code": "not-on-panel", "copy": copy("onprem", "1", Some("0/1")) }),
+        )
+        .await;
 
         assert_eq!(
             refreshed.notice,
-            Some(notice("danger", "Not opened.", words, None))
+            Some(notice("danger", "Not opened.", NOT_ON_PANEL, None))
         );
         assert!(refreshed.open_in_browser);
         assert!(refreshed.changed);
         let db = store::lock(&store);
-        assert!(db.stored_chart(owner(), patient).unwrap().is_none());
+        assert!(db.stored_chart(owner(), patient_id()).unwrap().is_none());
         assert_eq!(db.clinical_waiting(owner()).unwrap(), 1, "the draft stays");
+    }
+
+    /// A lagging replica's refusal may be of a patient added to the panel since: from a cloud copy behind the kept
+    /// chart's position, or one that names no position while the kept chart has one, it removes nothing. The words are
+    /// shown, and the chart and its unsent draft stay. A cloud refusal at or past the kept position removes it.
+    #[tokio::test]
+    async fn a_refusal_from_a_copy_that_is_behind_removes_nothing() {
+        let store = downloaded_with_a_draft(Some("16/B374D848"));
+
+        for copy in [
+            copy("cloud", "999", Some("16/B374D847")),
+            copy("cloud", "999", None),
+        ] {
+            let refreshed = refused_by(
+                &store,
+                json!({ "problem": NOT_ON_PANEL, "copy": copy.clone() }),
+            )
+            .await;
+            assert_eq!(
+                refreshed.notice,
+                Some(notice("danger", "Not refreshed.", NOT_ON_PANEL, None)),
+                "{copy}"
+            );
+            assert!(refreshed.open_in_browser, "{copy}");
+            assert!(!refreshed.changed, "{copy}");
+            let db = store::lock(&store);
+            let kept = db.stored_chart(owner(), patient_id()).unwrap().unwrap();
+            assert!(kept.downloaded, "{copy}");
+            assert_eq!(db.clinical_waiting(owner()).unwrap(), 1, "{copy}");
+        }
+
+        let caught_up = refused_by(
+            &store,
+            json!({ "problem": NOT_ON_PANEL, "copy": copy("cloud", "1", Some("16/B374D848")) }),
+        )
+        .await;
+        assert!(caught_up.changed);
+        assert!(
+            store::lock(&store)
+                .stored_chart(owner(), patient_id())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// A refusal that names no copy, an authorization policy's or an older server's, says nothing of which copy
+    /// refused: it removes nothing, even a chart kept with no position, and its words are shown.
+    #[tokio::test]
+    async fn a_refusal_without_a_copy_removes_nothing() {
+        for position in [Some("16/B374D848"), None] {
+            let store = downloaded_with_a_draft(position);
+
+            let refreshed = refused_by(&store, json!({ "problem": NOT_ON_PANEL })).await;
+
+            assert_eq!(
+                refreshed.notice,
+                Some(notice("danger", "Not refreshed.", NOT_ON_PANEL, None))
+            );
+            assert!(refreshed.open_in_browser);
+            assert!(!refreshed.changed);
+            let db = store::lock(&store);
+            assert!(db.stored_chart(owner(), patient_id()).unwrap().is_some());
+            assert_eq!(db.clinical_waiting(owner()).unwrap(), 1);
+        }
     }
 
     /// A search's results, on the panel and off it, are shown and never kept: the store holds nothing it didn't
@@ -1361,6 +1664,7 @@ mod tests {
                     fetched_at: 1,
                     watermark: "1".to_owned(),
                     site: "onprem".to_owned(),
+                    position: None,
                     more: false,
                 },
             )
@@ -1539,7 +1843,7 @@ mod tests {
             for n in [4, 5] {
                 let chart: Chart =
                     serde_json::from_value(chart_json(&id(n), "Penicillin")).unwrap();
-                db.keep_chart(owner(), &chart, 1, ("onprem", "100"))
+                db.keep_chart(owner(), &chart, 1, ("onprem", "100", None))
                     .unwrap();
             }
         }
@@ -1576,6 +1880,81 @@ mod tests {
         assert_eq!(view.zone.as_deref(), Some("America/Chicago"));
     }
 
+    /// Refreshes the panel from a server answering a list of one other patient, `more` or not, from `copy`.
+    async fn refresh_listing_another(store: &StdMutex<Store>, more: bool, copy: Value) -> Refresh {
+        let other = listed(
+            "018f0000-0000-7000-8000-000000000077",
+            "Example",
+            "Blake",
+            "SYN0000077",
+            true,
+        );
+        let answer = panel_answer_at(&[other], more, copy);
+        let server = FakeServer::start(move |_| (200, answer.clone()));
+        refresh_panel(&signed_in(&[&server.url]), store)
+            .await
+            .unwrap()
+    }
+
+    fn chart_kept(store: &StdMutex<Store>) -> bool {
+        store::lock(store)
+            .stored_chart(owner(), patient_id())
+            .unwrap()
+            .is_some()
+    }
+
+    /// The panel list holds only the first 100 of a larger panel: one that says more patients are on the panel than it
+    /// lists prunes no chart, since a chart opened for a patient past the hundredth is as much on the panel as before.
+    /// The same list, whole, prunes it.
+    #[tokio::test]
+    async fn a_panel_with_more_patients_than_it_lists_prunes_nothing() {
+        let store = memory_store();
+        open_from(
+            &store,
+            chart_answer_at(PATIENT, "Penicillin", copy("onprem", "1", Some("0/100"))),
+        )
+        .await;
+
+        let more = refresh_listing_another(&store, true, copy("onprem", "2", Some("0/200"))).await;
+        assert!(more.changed, "the list is kept");
+        assert!(chart_kept(&store), "not pruned");
+        assert!(
+            store::lock(&store)
+                .panel_list(owner())
+                .unwrap()
+                .1
+                .unwrap()
+                .more
+        );
+
+        refresh_listing_another(&store, false, copy("onprem", "3", Some("0/300"))).await;
+        assert!(!chart_kept(&store), "pruned by a whole list");
+    }
+
+    /// A list from the cloud's lagging copy, behind the position a chart was answered at, doesn't prune it: the patient
+    /// may be on the panel since. One that names no position doesn't prune a chart kept with one either; one at or past
+    /// its position does.
+    #[tokio::test]
+    async fn a_lagging_list_does_not_prune_a_chart_the_clinic_answered_later() {
+        let store = memory_store();
+        open_from(
+            &store,
+            chart_answer_at(PATIENT, "Penicillin", copy("onprem", "1", Some("0/300"))),
+        )
+        .await;
+
+        let lagging =
+            refresh_listing_another(&store, false, copy("cloud", "9", Some("0/200"))).await;
+        assert!(lagging.changed, "nothing kept to compare the list with");
+        assert!(chart_kept(&store), "behind the chart");
+        let older_server = refresh_listing_another(&store, false, copy("cloud", "9", None)).await;
+        assert!(!older_server.changed, "behind the kept list");
+        assert!(chart_kept(&store), "no position");
+
+        refresh_listing_another(&store, false, copy("cloud", "9", Some("0/300"))).await;
+        assert!(!chart_kept(&store), "at its position");
+    }
+
     /// The panel list follows the same rule as a chart: the cloud's lagging copy doesn't replace a newer list; with no
     /// server, the kept list is labeled offline; never fetched, it says it needs a server.
     #[tokio::test]
@@ -1589,23 +1968,50 @@ mod tests {
         let clinic = FakeServer::start(|_| {
             (
                 200,
-                panel_answer(
+                panel_answer_at(
                     &[listed(PATIENT, "Synthetic", "Avery", "SYN0000001", true)],
-                    "onprem",
-                    "100",
+                    false,
+                    copy("onprem", "100", Some("0/200")),
                 ),
             )
         });
         refresh_panel(&signed_in(&[&clinic.url]), &store)
             .await
             .unwrap();
-        let lagging = FakeServer::start(|_| (200, panel_answer(&[], "cloud", "50")));
-        let kept = refresh_panel(&signed_in(&[&lagging.url]), &store)
-            .await
-            .unwrap();
-        assert!(!kept.changed);
-        assert_eq!(kept.notice.unwrap().state, "Saved list is newer.");
-        assert_eq!(store::lock(&store).panel_list(owner()).unwrap().0.len(), 1);
+        for lagging in [
+            copy("cloud", "100", Some("0/1FF")),
+            copy("cloud", "500", None),
+        ] {
+            let answer = panel_answer_at(&[], false, lagging.clone());
+            let server = FakeServer::start(move |_| (200, answer.clone()));
+            let kept = refresh_panel(&signed_in(&[&server.url]), &store)
+                .await
+                .unwrap();
+            assert!(!kept.changed, "{lagging}");
+            assert_eq!(kept.notice.unwrap().state, "Saved list is newer.");
+            assert_eq!(store::lock(&store).panel_list(owner()).unwrap().0.len(), 1);
+        }
+        let caught_up = FakeServer::start(|_| {
+            (
+                200,
+                panel_answer_at(
+                    &[listed(PATIENT, "Synthetic", "Avery", "SYN0000001", true)],
+                    false,
+                    copy("cloud", "100", Some("0/200")),
+                ),
+            )
+        });
+        assert!(
+            refresh_panel(&signed_in(&[&caught_up.url]), &store)
+                .await
+                .unwrap()
+                .changed
+        );
+        let state = store::lock(&store).panel_list(owner()).unwrap().1.unwrap();
+        assert_eq!(
+            (state.site.as_str(), state.position.as_deref()),
+            ("cloud", Some("0/200"))
+        );
 
         let offline = refresh_panel(&signed_in(&[&nothing_there()]), &store)
             .await

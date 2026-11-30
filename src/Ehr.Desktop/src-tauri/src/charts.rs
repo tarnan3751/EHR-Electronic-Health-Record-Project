@@ -24,12 +24,15 @@ const SCHEMA: &str = "
         mrn TEXT NOT NULL,
         chart TEXT NOT NULL,
         -- When this copy was fetched, in milliseconds since 1970 by this computer's clock; for a chart the patients
-        -- API answered, the copy that answered (onprem or cloud) and its watermark; and whether it is one of
-        -- \"Download my charts\" (1), or kept because the person opened it in the Patients view (0).
+        -- API answered, the copy that answered (onprem or cloud), its watermark (kept, but deciding nothing) and its
+        -- write-ahead-log position, which decides which answer is kept (`replaces`); for a downloaded chart, the copy
+        -- and position the download's headers named, when they did; and whether it is one of \"Download my charts\"
+        -- (1), or kept because the person opened it in the Patients view (0).
         fetched_at INTEGER,
         watermark TEXT,
         site TEXT,
         downloaded INTEGER NOT NULL DEFAULT 1,
+        position TEXT,
         PRIMARY KEY (clinician_id, patient_id)
     );
     -- When each clinician's panel was last downloaded, in milliseconds since 1970 by this computer's clock, and the
@@ -55,18 +58,65 @@ const SCHEMA: &str = "
         fetched_at INTEGER NOT NULL,
         watermark TEXT NOT NULL,
         site TEXT NOT NULL,
-        more INTEGER NOT NULL
+        more INTEGER NOT NULL,
+        position TEXT
     );
 ";
 
-/// The columns the Patients view added to offline_charts, for a store made before them: its charts were all
-/// downloaded, so they get `downloaded = 1`.
-const ADDED: [(&str, &str); 4] = [
-    ("fetched_at", "fetched_at INTEGER"),
-    ("watermark", "watermark TEXT"),
-    ("site", "site TEXT"),
-    ("downloaded", "downloaded INTEGER NOT NULL DEFAULT 1"),
+/// The columns added since a table was first made, for a store made before them: by the Patients view to
+/// offline_charts, whose charts were all downloaded then, so they get `downloaded = 1`; and the copy's position to
+/// offline_charts and panel_state, none for what was kept before it was sent.
+const ADDED: [(&str, &str, &str); 6] = [
+    ("offline_charts", "fetched_at", "fetched_at INTEGER"),
+    ("offline_charts", "watermark", "watermark TEXT"),
+    ("offline_charts", "site", "site TEXT"),
+    (
+        "offline_charts",
+        "downloaded",
+        "downloaded INTEGER NOT NULL DEFAULT 1",
+    ),
+    ("offline_charts", "position", "position TEXT"),
+    ("panel_state", "position", "position TEXT"),
 ];
+
+/// The clinic's own copy (AuditSource's name for the on-prem app).
+pub const ONPREM: &str = "onprem";
+
+/// A write-ahead-log position as PostgreSQL prints it, "16/B374D848": its high and low 32 bits in hex, as one number.
+/// None for anything else.
+pub fn position(text: &str) -> Option<u64> {
+    let (high, low) = text.split_once('/')?;
+    let high = u32::from_str_radix(high, 16).ok()?;
+    let low = u32::from_str_radix(low, 16).ok()?;
+    Some((u64::from(high) << 32) | u64::from(low))
+}
+
+/// Whether an answer from the copy `site` at `answer`, its position if it named one, replaces what is kept: `kept` is
+/// None when nothing is, and otherwise the kept copy's position, if it has one.
+///
+/// The clinic's own copy (`onprem`) is authoritative, even after a restore, and always replaces. The cloud's copy, a
+/// read replica that can lag, names a position its answer contains at least, and the clinic's one its answer contains
+/// at most (CopyOf in DesktopApiContract.cs): so a cloud answer at or past the kept copy's position is at least as
+/// new, and replaces it, and one behind it doesn't. Between servers too old to send a position, a cloud answer
+/// replaces a copy kept with none, as before. A position-less answer never replaces a copy that has a position, nor a
+/// positioned answer a copy kept with none, since neither can be ordered against the other: the clinic's next answer
+/// settles it. A position that isn't one orders nothing either. Watermarks decide nothing: two answers with different
+/// data can carry the same one.
+pub fn replaces(kept: Option<Option<&str>>, site: &str, answer: Option<&str>) -> bool {
+    if site == ONPREM {
+        return true;
+    }
+    let Some(kept) = kept else {
+        return true;
+    };
+    match (kept, answer) {
+        (None, None) => true,
+        (Some(kept), Some(answer)) => position(kept)
+            .zip(position(answer))
+            .is_some_and(|(kept, answer)| answer >= kept),
+        _ => false,
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -205,17 +255,15 @@ pub struct ChartSummary {
 
 pub fn initialize(connection: &Connection) -> Result<()> {
     connection.execute_batch(SCHEMA)?;
-    // A store made before the Patients view has offline_charts without its columns: they are added in place.
-    for (column, definition) in ADDED {
+    // A store made before a column was added has its table without it: it is added in place.
+    for (table, column, definition) in ADDED {
         let has: bool = connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('offline_charts') WHERE name = ?1)",
-            [column],
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            [table, column],
             |row| row.get(0),
         )?;
         if !has {
-            connection.execute_batch(&format!(
-                "ALTER TABLE offline_charts ADD COLUMN {definition}"
-            ))?;
+            connection.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {definition}"))?;
         }
     }
     Ok(())
@@ -237,8 +285,15 @@ fn to_json(chart: &Chart) -> Result<String> {
 
 /// Update only this clinician's downloaded panel. Removing a chart hides it offline but
 /// preserves the clinician's unsent drafts. A chart kept from the Patients view joins the
-/// downloaded set when the download lists it; the others stay as they were.
-pub fn replace_panel(connection: &mut Connection, owner: Uuid, panel: &[Chart]) -> Result<()> {
+/// downloaded set when the download lists it; the others stay as they were. `copy` is the copy
+/// and position the download's headers named, (site, position), when they named one.
+pub fn replace_panel(
+    connection: &mut Connection,
+    owner: Uuid,
+    panel: &[Chart],
+    copy: Option<(&str, Option<&str>)>,
+) -> Result<()> {
+    let (site, position) = copy.map_or((None, None), |(site, position)| (Some(site), position));
     let tx = connection.transaction()?;
     let owner = owner.to_string();
     let now = now_millis();
@@ -248,20 +303,24 @@ pub fn replace_panel(connection: &mut Connection, owner: Uuid, panel: &[Chart]) 
     )?;
     for chart in panel {
         // The download is the clinic's server's answer (the cloud app forwards it), with no watermark: it replaces a
-        // chart kept from the Patients view, and the next answer from either copy is kept over it.
+        // chart kept from the Patients view, and keeps the copy and position its headers named, so that the next
+        // answer from either copy is kept over it as `replaces` allows.
         tx.execute(
-            "INSERT INTO offline_charts (clinician_id, patient_id, name, mrn, chart, fetched_at, downloaded)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
+            "INSERT INTO offline_charts (clinician_id, patient_id, name, mrn, chart, fetched_at, site, position,
+                 downloaded)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)
              ON CONFLICT (clinician_id, patient_id) DO UPDATE SET name = excluded.name, mrn = excluded.mrn,
-                 chart = excluded.chart, fetched_at = excluded.fetched_at, watermark = NULL, site = NULL,
-                 downloaded = 1",
+                 chart = excluded.chart, fetched_at = excluded.fetched_at, watermark = NULL, site = excluded.site,
+                 position = excluded.position, downloaded = 1",
             params![
                 owner,
                 chart.id.to_string(),
                 chart.name,
                 chart.mrn,
                 to_json(chart)?,
-                now
+                now,
+                site,
+                position
             ],
         )?;
     }
@@ -337,13 +396,14 @@ pub fn get(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<Option
         .optional()
 }
 
-/// A chart kept on this computer, with when it was fetched and, for one the patients API answered, which copy
-/// answered and its watermark.
+/// A chart kept on this computer, with when it was fetched and, for one the patients API answered or a download's
+/// headers named, which copy answered, its watermark and its position.
 pub struct Stored {
     pub chart: Chart,
     pub fetched_at: Option<i64>,
     pub watermark: Option<String>,
     pub site: Option<String>,
+    pub position: Option<String>,
     pub downloaded: bool,
 }
 
@@ -351,7 +411,7 @@ pub struct Stored {
 pub fn stored(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<Option<Stored>> {
     connection
         .query_row(
-            "SELECT chart, fetched_at, watermark, site, downloaded FROM offline_charts
+            "SELECT chart, fetched_at, watermark, site, downloaded, position FROM offline_charts
              WHERE clinician_id = ?1 AND patient_id = ?2",
             params![owner.to_string(), patient.to_string()],
             |row| {
@@ -368,6 +428,7 @@ pub fn stored(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<Opt
                     fetched_at: row.get(1)?,
                     watermark: row.get(2)?,
                     site: row.get(3)?,
+                    position: row.get(5)?,
                     downloaded: row.get(4)?,
                 })
             },
@@ -375,8 +436,8 @@ pub fn stored(connection: &Connection, owner: Uuid, patient: Uuid) -> Result<Opt
         .optional()
 }
 
-/// Keeps a chart the patients API answered, fetched at `fetched_at` from the copy `site` at `watermark`: a new one
-/// outside the downloaded set, one already kept replaced where it is.
+/// Keeps a chart the patients API answered, fetched at `fetched_at` from the copy `site` at `watermark` and
+/// `position`: a new one outside the downloaded set, one already kept replaced where it is.
 pub fn keep_chart(
     connection: &Connection,
     owner: Uuid,
@@ -384,13 +445,15 @@ pub fn keep_chart(
     fetched_at: i64,
     watermark: &str,
     site: &str,
+    position: Option<&str>,
 ) -> Result<()> {
     connection.execute(
-        "INSERT INTO offline_charts (clinician_id, patient_id, name, mrn, chart, fetched_at, watermark, site, downloaded)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+        "INSERT INTO offline_charts (clinician_id, patient_id, name, mrn, chart, fetched_at, watermark, site, position,
+             downloaded)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)
          ON CONFLICT (clinician_id, patient_id) DO UPDATE SET name = excluded.name, mrn = excluded.mrn,
              chart = excluded.chart, fetched_at = excluded.fetched_at, watermark = excluded.watermark,
-             site = excluded.site",
+             site = excluded.site, position = excluded.position",
         params![
             owner.to_string(),
             chart.id.to_string(),
@@ -399,7 +462,8 @@ pub fn keep_chart(
             to_json(chart)?,
             fetched_at,
             watermark,
-            site
+            site,
+            position
         ],
     )?;
     Ok(())
@@ -436,12 +500,14 @@ pub struct PanelPatient {
     pub birth_date: String,
 }
 
-/// When the panel list was fetched, from which copy at which watermark, and whether more are on the panel.
+/// When the panel list was fetched, from which copy at which watermark (kept, deciding nothing) and position, and
+/// whether more are on the panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelState {
     pub fetched_at: i64,
     pub watermark: String,
     pub site: String,
+    pub position: Option<String>,
     pub more: bool,
 }
 
@@ -475,13 +541,14 @@ pub fn panel_list(
         .collect::<Result<Vec<_>>>()?;
     let state = connection
         .query_row(
-            "SELECT fetched_at, watermark, site, more FROM panel_state WHERE clinician_id = ?1",
+            "SELECT fetched_at, watermark, site, more, position FROM panel_state WHERE clinician_id = ?1",
             [&owner],
             |row| {
                 Ok(PanelState {
                     fetched_at: row.get(0)?,
                     watermark: row.get(1)?,
                     site: row.get(2)?,
+                    position: row.get(4)?,
                     more: row.get(3)?,
                 })
             },
@@ -492,6 +559,9 @@ pub fn panel_list(
 
 /// Replaces this clinician's panel list whole, and prunes the charts kept from the Patients view whose patient it no
 /// longer lists: never a downloaded one (the download decides those), nor one with drafts or recordings not yet sent.
+/// A list that says more patients are on the panel than it lists prunes nothing: it holds only the first of them, and
+/// the others' charts are as much on the panel as before. And a chart is pruned only when the list's copy would
+/// replace the chart's own (`replaces`), so that a list from a lagging copy never prunes a chart a newer copy answered.
 pub fn replace_panel_list(
     connection: &mut Connection,
     owner: Uuid,
@@ -519,30 +589,52 @@ pub fn replace_panel_list(
         )?;
     }
     tx.execute(
-        "INSERT INTO panel_state (clinician_id, fetched_at, watermark, site, more) VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO panel_state (clinician_id, fetched_at, watermark, site, more, position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (clinician_id) DO UPDATE SET fetched_at = excluded.fetched_at,
-             watermark = excluded.watermark, site = excluded.site, more = excluded.more",
+             watermark = excluded.watermark, site = excluded.site, more = excluded.more,
+             position = excluded.position",
         params![
             owner,
             state.fetched_at,
             state.watermark,
             state.site,
-            state.more
+            state.more,
+            state.position
         ],
     )?;
+    if state.more {
+        return tx.commit();
+    }
     // A draft not yet sent is any but one the server has (synced, or withheld as sensitive), and a recording is kept
     // until it is transcribed (draft_sync.rs, recordings.rs): their charts stay.
-    tx.execute(
-        "DELETE FROM offline_charts
-         WHERE clinician_id = ?1 AND downloaded = 0
-           AND patient_id NOT IN (SELECT patient_id FROM panel_patients WHERE clinician_id = ?1)
-           AND NOT EXISTS (SELECT 1 FROM clinical_drafts d LEFT JOIN clinical_draft_sync s ON s.id = d.id
-                           WHERE d.clinician_id = ?1 AND d.patient_id = offline_charts.patient_id
-                             AND coalesce(s.state, 'pending') NOT IN ('synced', 'withheld'))
-           AND NOT EXISTS (SELECT 1 FROM clinical_recordings r
-                           WHERE r.owner = ?1 AND r.patient = offline_charts.patient_id)",
-        [&owner],
-    )?;
+    let unlisted = tx
+        .prepare(
+            "SELECT patient_id, position FROM offline_charts
+             WHERE clinician_id = ?1 AND downloaded = 0
+               AND patient_id NOT IN (SELECT patient_id FROM panel_patients WHERE clinician_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM clinical_drafts d LEFT JOIN clinical_draft_sync s ON s.id = d.id
+                               WHERE d.clinician_id = ?1 AND d.patient_id = offline_charts.patient_id
+                                 AND coalesce(s.state, 'pending') NOT IN ('synced', 'withheld'))
+               AND NOT EXISTS (SELECT 1 FROM clinical_recordings r
+                               WHERE r.owner = ?1 AND r.patient = offline_charts.patient_id)",
+        )?
+        .query_map([&owner], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<Result<Vec<_>>>()?;
+    for (patient, position) in unlisted {
+        if replaces(
+            Some(position.as_deref()),
+            &state.site,
+            state.position.as_deref(),
+        ) {
+            tx.execute(
+                "DELETE FROM offline_charts WHERE clinician_id = ?1 AND patient_id = ?2",
+                params![owner, patient],
+            )?;
+        }
+    }
     tx.commit()
 }
 
@@ -568,14 +660,14 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis();
-        replace_panel(&mut db, owner, &[chart]).unwrap();
+        replace_panel(&mut db, owner, &[chart], None).unwrap();
         let first = updated(&db, owner).unwrap().unwrap();
         assert!(i64::try_from(before).unwrap() <= first.at);
         assert_eq!(first.clinic_time_zone.as_deref(), Some("America/Chicago"));
         assert_eq!(updated(&db, colleague).unwrap(), None);
 
         std::thread::sleep(std::time::Duration::from_millis(5));
-        replace_panel(&mut db, owner, &[]).unwrap();
+        replace_panel(&mut db, owner, &[], None).unwrap();
         let second = updated(&db, owner).unwrap().unwrap();
         assert!(second.at > first.at);
         assert_eq!(second.clinic_time_zone, None);
@@ -622,6 +714,73 @@ mod tests {
         assert!(kept.downloaded);
         assert_eq!((kept.fetched_at, kept.watermark), (None, None));
         assert_eq!(panel_list(&db, owner).unwrap(), (vec![], None));
+    }
+
+    /// A store made by the Patients view before the copy's position was sent gains a position column on its kept charts
+    /// and on its panel list's state, in place: what was kept stays, with no position, and starting again changes
+    /// nothing more.
+    #[test]
+    fn an_existing_store_gains_the_position_columns() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE offline_charts (clinician_id TEXT NOT NULL, patient_id TEXT NOT NULL, name TEXT NOT NULL,
+                 mrn TEXT NOT NULL, chart TEXT NOT NULL, fetched_at INTEGER, watermark TEXT, site TEXT,
+                 downloaded INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (clinician_id, patient_id));
+             CREATE TABLE panel_state (clinician_id TEXT PRIMARY KEY, fetched_at INTEGER NOT NULL,
+                 watermark TEXT NOT NULL, site TEXT NOT NULL, more INTEGER NOT NULL);",
+        )
+        .unwrap();
+        let owner = Uuid::now_v7();
+        let chart = r#"{"id":"018f0000-0000-7000-8000-000000000001","name":"Synthetic Patient","mrn":"SYN1",
+            "birthDate":"1980-01-01","gender":"unknown","allergies":[],"medications":[],"conditions":[],"visits":[]}"#;
+        db.execute(
+            "INSERT INTO offline_charts VALUES (?1, '018f0000-0000-7000-8000-000000000001', 'Synthetic Patient', 'SYN1',
+                 ?2, 5, '100', 'cloud', 0)",
+            params![owner.to_string(), chart],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO panel_state VALUES (?1, 5, '100', 'cloud', 0)",
+            [owner.to_string()],
+        )
+        .unwrap();
+
+        initialize(&db).unwrap();
+        initialize(&db).unwrap();
+
+        for table in ["offline_charts", "panel_state"] {
+            let has: bool = db
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = 'position')",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(has, "{table}");
+        }
+        let patient = "018f0000-0000-7000-8000-000000000001".parse().unwrap();
+        let kept = stored(&db, owner, patient).unwrap().unwrap();
+        assert_eq!(
+            (
+                kept.site.as_deref(),
+                kept.watermark.as_deref(),
+                kept.position
+            ),
+            (Some("cloud"), Some("100"), None)
+        );
+        let state = panel_list(&db, owner).unwrap().1.unwrap();
+        assert_eq!((state.watermark.as_str(), state.position), ("100", None));
+    }
+
+    /// A position is read as PostgreSQL prints one, its high and low 32 bits in hex; anything else is none.
+    #[test]
+    fn a_position_is_read_as_postgresql_prints_it() {
+        assert_eq!(position("16/B374D848"), Some((0x16 << 32) | 0xB374_D848));
+        assert_eq!(position("0/0"), Some(0));
+        assert!(position("1/0") > position("0/FFFFFFFF"));
+        for not_one in ["", "16", "16/", "/1", "G/1", "1/100000000", "100"] {
+            assert_eq!(position(not_one), None, "{not_one:?}");
+        }
     }
 
     /// The expansion plan's step 10: a chart copy carries signed notes and their addenda, and a copy stored before
