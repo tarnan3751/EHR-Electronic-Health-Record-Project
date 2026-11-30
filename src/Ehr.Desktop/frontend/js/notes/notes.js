@@ -53,7 +53,14 @@ function navigator(patient, screen) {
     // chart.
     guard: null,
     isOpen: () => screen.isOpen(),
-    backToChart: () => screen.backLink(),
+    // Set once anything was written from these screens (a note signed, an addendum, a sensitivity change, a summary
+    // released or withdrawn, a draft started or discarded, or one of them perhaps done): the chart is then asked of the
+    // server again whichever way the person goes back to it.
+    wrote: false,
+    // "Back to chart", from the list: the chart, asked again when something was written.
+    backToChart() {
+      return el('div', { className: 'sc-pagehead' }, el('p', {}, link('Back to chart', () => move(() => screen.close({ refresh: nav.wrote })), 'sc-back')));
+    },
     // Taken when a screen asks something: true while it is still the screen shown and no way to another has started
     // since, so a late answer never acts on another screen (or this one, being left).
     ticket() {
@@ -87,7 +94,7 @@ function navigator(patient, screen) {
       stack.pop();
       if (!stack.length) {
         nav.guard = null;
-        return screen.close({ refresh: true });
+        return screen.close({ refresh: nav.wrote });
       }
       return show(stack.at(-1), extra);
     }),
@@ -212,6 +219,7 @@ async function newNote(nav, place, control) {
   control.disabled = true;
   try {
     const started = await ask('notes_start', { patient: nav.patient.id });
+    if (started.value || started.failed.kind === 'unknown') nav.wrote = true;
     if (started.value) return nav.open(editor(nav, started.value.id));
     // Not confirmed: it may have been started. The list, asked again, shows whether it was, before anything else is sent.
     if (started.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(started.failed, 'Not started.') });
@@ -224,7 +232,7 @@ async function newNote(nav, place, control) {
 // The editor for a draft, its "Sign note…" and "Discard draft…" opening the draft's sign screen over it.
 const editor = (nav, draftId) => editorScreen(nav, draftId, {
   openSign: () => nav.open(draftScreen(draftId)),
-  openDiscard: () => nav.open(draftScreen(draftId)),
+  openDiscard: () => nav.open(discardScreen(draftId)),
   openReview: (reviewId) => nav.open(reviewScreen(nav, draftId, reviewId, { sectionsOf })),
   sectionsOf,
 });
@@ -358,7 +366,7 @@ export function summaryParts(summary) {
   return part;
 }
 
-// A draft as the server has it: Confirm signature, then Discard draft, each with the page's words.
+// A draft as the server has it, to sign: Confirm signature, with the page's words.
 export function draftScreen(draftId) {
   const draw = async (holder, extra, nav) => {
     const [answer, view] = await Promise.all([ask('notes_draft', { patient: nav.patient.id, draftId }), call('view')]);
@@ -373,27 +381,40 @@ export function draftScreen(draftId) {
     } else if (draft.canWrite) {
       holder.append(signForm(nav, draft, view?.status?.account));
     }
+  };
+  return draw;
+}
 
-    const discard = el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Discard draft' }));
+// Discard draft, a screen of its own as the web's Discard page: the draft as saved, what stands in the way, the
+// at-the-clinic line, and Discard draft; no sign button near it.
+export function discardScreen(draftId) {
+  const draw = async (holder, extra, nav) => {
+    const answer = await ask('notes_draft', { patient: nav.patient.id, draftId });
+    holder.append(nav.backLink('Back to draft'), heading('Discard draft'), ...extraNotices(extra));
+    if (answer.failed) return unread(holder, answer.failed, nav);
+    const draft = answer.value;
+    nav.zone = draft.clinicTimeZone;
+    holder.append(el('div', { className: 'sc-notedoc' }, sectionsOf(draft.sections)));
     if (draft.discardAtTheClinic) {
-      discard.append(notice('Read-only here.', 'Finish this review at the clinic.', 'warning'));
-    } else if (draft.canWrite) {
-      if (draft.discardProblems.length) {
-        discard.append(announced(el('div', { className: 'sc-notice sc-notice--danger' },
-          ...draft.discardProblems.map((problem) => el('p', {}, el('span', { className: 'sc-notice__state', textContent: "Can't be discarded." }), ` ${problem}`))), 'danger'));
-      }
-      if (draft.openDictation) discard.append(muted('The dictation waiting on this draft is discarded with it.'));
-      discard.append(muted("This can't be undone."));
-      const place = el('div');
-      const discarding = button('Discard draft', () => busy(discarding, async () => {
-        const done = await ask('notes_discard', { patient: nav.patient.id, draftId, version: draft.version });
-        if (done.value) return nav.fromList(null, { done: done.value.done });
-        if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not discarded.') });
-        place.replaceChildren(failureNotice(done.failed, "Can't be discarded.") ?? '');
-      }), 'sc-btn sc-btn--danger');
-      discard.append(place, el('div', { className: 'sc-actions' }, discarding));
+      holder.append(notice('Read-only here.', 'Finish this review at the clinic.', 'warning'));
+      return;
     }
-    holder.append(discard);
+    if (!draft.canWrite) return;
+    if (draft.discardProblems.length) {
+      holder.append(announced(el('div', { className: 'sc-notice sc-notice--danger' },
+        ...draft.discardProblems.map((problem) => el('p', {}, el('span', { className: 'sc-notice__state', textContent: "Can't be discarded." }), ` ${problem}`))), 'danger'));
+    }
+    if (draft.openDictation) holder.append(muted('The dictation waiting on this draft is discarded with it.'));
+    holder.append(muted("This can't be undone."));
+    const place = el('div');
+    const discarding = button('Discard draft', () => busy(discarding, async () => {
+      const done = await ask('notes_discard', { patient: nav.patient.id, draftId, version: draft.version });
+      if (done.value || done.failed.kind === 'unknown') nav.wrote = true;
+      if (done.value) return nav.fromList(null, { done: done.value.done });
+      if (done.failed.kind === 'unknown') return nav.redraw({ warning: failureNotice(done.failed, 'Not discarded.') });
+      place.replaceChildren(failureNotice(done.failed, "Can't be discarded.") ?? '');
+    }), 'sc-btn sc-btn--danger');
+    holder.append(place, el('div', { className: 'sc-actions' }, discarding));
   };
   return draw;
 }
@@ -415,6 +436,7 @@ function signForm(nav, draft, signer) {
     event.preventDefault();
     void busy(signing, async () => {
       const done = await ask('notes_sign', { patient: nav.patient.id, draftId: draft.id, version: draft.version, confirmed: confirmed.checked, sensitive: sensitive.checked });
+      if (done.value || done.failed.kind === 'unknown') nav.wrote = true;
       if (done.value || done.failed.kind === 'unknown') {
         for (const control of form.elements) control.disabled = true;
       }

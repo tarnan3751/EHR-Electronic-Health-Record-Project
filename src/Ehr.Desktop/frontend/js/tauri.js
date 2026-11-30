@@ -6,6 +6,14 @@ import { byId, show } from './dom.js';
 export const { invoke } = window.__TAURI__.core;
 export const { listen } = window.__TAURI__.event;
 
+// From a sign-out until the next sign-in, a command refused because nobody is signed in (a chart asked for as the
+// person signed out) says nothing: the sign-in form is all there is then (sign-in.js).
+let signedOut = false;
+export function setSignedOut(value) {
+  signedOut = value;
+  if (value) show(byId('request-error'), null);
+}
+
 // Runs a command. If it fails, says why and returns undefined.
 export async function call(command, args) {
   try {
@@ -13,7 +21,7 @@ export async function call(command, args) {
     show(byId('request-error'), null);
     return answer;
   } catch (problem) {
-    show(byId('request-error'), String(problem));
+    if (!signedOut) show(byId('request-error'), String(problem));
     return undefined;
   }
 }

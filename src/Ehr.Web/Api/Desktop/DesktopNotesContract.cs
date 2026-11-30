@@ -112,11 +112,13 @@ public sealed record NoteChanged(string Done, bool ShowSensitive);
 // page says under its heading, by section. DictationWaiting: a dictation into it is being recorded or waits for its
 // review, ActiveReviewId that review ("Resume dictation review"). WaitingProposals: the orders and allergies its
 // dictations proposed that still wait. CanWrite: the clinic's
-// server can be reached; while it can't, the page shows the draft as last saved (Saved) and no editor.
+// server can be reached; while it can't, the page shows the draft as last saved (Saved) and no editor. CanDictate:
+// dictation can be taken, as the Dictate page decides it says "Dictation unavailable." or not: the clinic's server can be
+// reached and, on the clinic's server, the dictation service is set up.
 public sealed record EditorAnswer(
     Guid Id, long Version, string Subjective, string Objective, string Assessment, string Plan, string Origin, string? NoteTemplateCode,
     IReadOnlyList<VisitType> VisitTypes, IReadOnlyDictionary<string, string> Definitions, IReadOnlyList<NoteSectionText> Saved, bool DictationWaiting,
-    int WaitingProposals, bool CanWrite, CopyOf Copy, string ClinicTimeZone, Guid? ActiveReviewId = null);
+    int WaitingProposals, bool CanWrite, CopyOf Copy, string ClinicTimeZone, Guid? ActiveReviewId = null, bool CanDictate = false);
 
 public sealed record VisitType(string Code, string Title, string Subjective, string Objective, string Assessment, string Plan);
 

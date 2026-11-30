@@ -22,6 +22,10 @@ import { locked } from '../state.js';
 // The last save of each draft from an editor that closed, while it is on its way: opening the draft again waits for it.
 const flushing = new Map();
 
+// The first wait before a failed save is tried again by itself, and the longest.
+const RETRY_FIRST = 3000;
+const RETRY_MOST = 60000;
+
 const SECTIONS = [['Subjective', 'subjective', 7], ['Objective', 'objective', 5], ['Assessment', 'assessment', 5], ['Plan', 'plan', 5]];
 
 // The editor for `draftId`, in the notes screens' navigator. `openSign()` opens the sign screen once "Sign note…" finds
@@ -71,8 +75,12 @@ export function editorScreen(nav, draftId, { openSign, openDiscard, openReview, 
 
 function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf }) {
   const form = el('form', { className: 'sc-form sc-form--wide sc-editor', noValidate: true });
-  const errors = el('div', { className: 'sc-notice sc-notice--danger', hidden: true, tabIndex: -1 });
+  // What is said above the sections: the way-out choice, then the save's notices (each in its own box, in its own tone),
+  // then Dictate, spaced as a stack.
+  const top = el('div', { className: 'sc-stack' });
+  const errors = el('div', { hidden: true, tabIndex: -1 });
   errors.setAttribute('role', 'alert');
+  top.append(errors);
   const status = el('p', { className: 'sc-status' });
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
@@ -81,7 +89,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   const visitType = el('select', { className: 'sc-field__input', id: `note-visit-type-${draft.id}`, name: 'noteTemplateCode' },
     el('option', { value: '', textContent: 'No visit type' }),
     ...draft.visitTypes.map((type) => el('option', { value: type.code, textContent: type.title, selected: type.code === draft.noteTemplateCode })));
-  form.append(errors, el('div', { className: 'sc-field' },
+  form.append(top, el('div', { className: 'sc-field' },
     el('label', { className: 'sc-field__label', htmlFor: visitType.id, textContent: 'Visit type' }), visitType));
 
   const areas = {};
@@ -113,7 +121,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   const discardButton = el('button', { type: 'button', className: 'sc-btn sc-btn--quiet', textContent: 'Discard draft…' });
   form.append(el('div', { className: 'sc-actions' }, saveButton, signButton, discardButton, status));
   // "Dictate into this draft", as on the web, while no dictation waits on it.
-  if (!draft.dictationWaiting) form.prepend(dictation(nav, draft, { saveFirst: async () => {
+  if (!draft.dictationWaiting) top.append(dictation(nav, draft, { saveFirst: async () => {
     if (pending) await pending;
     if (revision !== savedRevision) await save(false);
     return revision === savedRevision ? version : null;
@@ -131,11 +139,16 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
   let conflict = false;
   let closed = false;
   let dictating = false;
+  // The section the person was last in, for the focus once a notice they acted on goes.
+  let lastArea = null;
+  // A save that failed with the server away is tried again by itself, a few seconds on, then longer (retryIn).
+  let retryTimer = null;
+  let retryIn = RETRY_FIRST;
   // Left without saving (the choice below): what was typed since the last save is not sent.
   let abandoned = false;
   const setStatus = (text) => { status.textContent = text; };
   const showErrors = (messages) => {
-    errors.replaceChildren(...messages.map((message) => el('p', { textContent: message })));
+    errors.replaceChildren(...(messages.length ? [el('div', { className: 'sc-notice sc-notice--danger' }, ...messages.map((message) => el('p', { textContent: message })))] : []));
     errors.hidden = messages.length === 0;
   };
   const written = () => ({
@@ -170,6 +183,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
       if (done.value) {
         version = done.value.version;
         savedRevision = sentRevision;
+        retryIn = RETRY_FIRST;
         showErrors(done.value.problems);
         setStatus(revision === savedRevision ? 'Saved' : 'Unsaved changes');
         return done.value;
@@ -192,6 +206,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
         const shown = failureNotice(failed, 'Not saved.');
         errors.replaceChildren(...(shown ? [shown] : []));
         errors.hidden = !shown;
+        // The server away (or answering with a problem): tried again by itself, quietly, until it lands.
+        retryLater();
       }
       return null;
     })();
@@ -200,6 +216,23 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     pending = null;
     if (savedRevision === sentRevision && revision !== savedRevision) schedule();
     return result;
+  }
+
+  // The save tried again by itself after `retryIn`, which doubles each time up to RETRY_MOST; never after a conflict or a
+  // refusal (they wait for the person), under the lock (it waits for the lock to open), or once the editor has closed
+  // or been left without saving. Typing or Save draft meanwhile sends at once, as ever.
+  function retryLater() {
+    clearTimeout(retryTimer);
+    const wait = retryIn;
+    retryIn = Math.min(retryIn * 2, RETRY_MOST);
+    retryTimer = setTimeout(function again() {
+      if (closed || abandoned || conflict || revision === savedRevision) return;
+      if (locked || reviewing || dictating || pending) {
+        retryTimer = setTimeout(again, RETRY_FIRST);
+        return;
+      }
+      void save(false);
+    }, wait);
   }
 
   // After a save that may have been applied: the draft read again. Holding what was sent, the save landed and its
@@ -253,6 +286,8 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
         version = theirs.version;
         conflict = false;
         revision++;
+        // The buttons go with the notice: the focus goes back to the section the person was in.
+        (lastArea ?? areas.subjective).focus();
         showErrors([]);
         await save(false);
       });
@@ -265,7 +300,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
         savedRevision = ++revision;
         showErrors([]);
         setStatus('Saved');
-        areas.subjective.focus();
+        (lastArea ?? areas.subjective).focus();
       });
       saved.replaceChildren(el('details', { open: true }, el('summary', { textContent: 'The saved draft' }), sectionsOf(theirs.saved)),
         el('p', { textContent: 'Keep mine saves the text in the editor over the saved draft. Keep the saved one puts the saved draft in the editor, and what you typed goes.' }),
@@ -273,9 +308,9 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
       show.hidden = true;
       mine.focus();
     });
-    errors.replaceChildren(el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
+    errors.replaceChildren(el('div', { className: 'sc-notice sc-notice--danger' }, el('p', {}, el('span', { className: 'sc-notice__state', textContent: 'Not saved.' }),
       ' This draft was saved elsewhere since you opened it. Your text is still here. Show the saved draft to compare, then keep one.'),
-    el('div', { className: 'sc-actions' }, show), saved);
+    el('div', { className: 'sc-actions' }, show), saved));
     errors.hidden = false;
   }
 
@@ -284,7 +319,10 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     setStatus('Unsaved changes');
     schedule();
   };
-  for (const area of Object.values(areas)) area.addEventListener('input', changed);
+  for (const area of Object.values(areas)) {
+    area.addEventListener('input', changed);
+    area.addEventListener('focus', () => { lastArea = area; });
+  }
   visitType.addEventListener('change', () => {
     showPrompts();
     changed();
@@ -402,14 +440,15 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
       });
       stay.addEventListener('click', () => {
         done(false);
-        areas.subjective.focus();
+        // Back in the section the person was in, as after a conflict's choice.
+        (lastArea ?? areas.subjective).focus();
       });
       leave.addEventListener('click', () => {
         abandoned = true;
         clearTimeout(timer);
         done(true);
       });
-      form.prepend(choice);
+      top.prepend(choice);
       choice.focus();
     });
   }
@@ -422,6 +461,7 @@ function editorForm(nav, draft, { openSign, openDiscard, openReview, sectionsOf 
     if (form.isConnected) return;
     watch.disconnect();
     closed = true;
+    clearTimeout(retryTimer);
     clearTimeout(timer);
     if (signingOut || abandoned) return;
     const last = (async () => {
@@ -488,18 +528,23 @@ function vitalsHelper(nav, draft, objective) {
   return [el('div', { className: 'sc-actions' }, ask_), offer, status];
 }
 
-// "Dictate into this draft": what is typed saved first; then the microphone, in the web view's own recording format
-// (never a fixed one: the server normalizes it), up to the dictation's 3 minutes, holding the lock off while it lasts,
-// as the offline recorder does; then sent through notes.rs, which starts the dictation as a review of this draft, sends
-// it, and stages the result; and the review opens. Left before it is sent, the recording goes, unsent.
+// "Dictate into this draft", offered only when dictation can be taken (the editor's answer says so, as the Dictate page
+// decides it): what is typed saved first; then the dictation started on the server (notes_dictate_start), so that a
+// refusal costs nothing; only then the microphone, in the web view's own recording format (never a fixed one: the server
+// normalizes it), up to the dictation's time, holding the lock off while it lasts, as the offline recorder does; then
+// the recording sent, stopped and staged (notes_dictate_send), and the review opens. Given up before it is sent (the
+// editor left, the lock, an empty recording, no microphone), the recording goes, unsent, and its review is discarded.
 const DICTATION_SECONDS = 180;
 
 function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }) {
-  const control = el('button', { type: 'button', className: 'sc-btn', textContent: 'Dictate into this draft' });
   const status = el('p', { className: 'sc-status' });
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   const place = el('div');
+  if (!draft.canDictate) {
+    return el('div', {}, notice('Dictation unavailable.', '', 'warning'), place);
+  }
+  const control = el('button', { type: 'button', className: 'sc-btn', textContent: 'Dictate into this draft' });
   let recorder = null;
   let cancelled = false;
   const reset = () => {
@@ -507,6 +552,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
     control.disabled = false;
     setReadOnly(false);
   };
+  const ids = () => ({ patient: nav.patient.id, draftId: draft.id });
 
   control.addEventListener('click', async () => {
     if (recorder?.state === 'recording') {
@@ -524,6 +570,27 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
     }
     // From here until the dictation is staged or given up, the draft can't change (setReadOnly).
     setReadOnly(true);
+    const fresh = nav.ticket();
+    status.textContent = 'Starting the dictation…';
+    const begun = await ask('notes_dictate_start', { ...ids(), version });
+    if (!fresh() || !control.isConnected) {
+      // Left while it was starting: its review discarded, so the draft isn't left with a dictation nobody is recording.
+      if (begun.value) void ask('notes_discard_review', { ...ids(), reviewId: begun.value.reviewId });
+      return;
+    }
+    status.textContent = '';
+    if (!begun.value) {
+      reset();
+      // Not confirmed: it may have started. The draft drawn again says whether a dictation waits on it.
+      if (begun.failed.kind === 'unknown') return nav.redraw({ warning: announced(notice('Not dictated.', begun.failed.words, 'warning'), 'warning') });
+      if (begun.failed.kind === 'stopped') return afterUnlock(nav, () => nav.redraw({}), () => !control.isConnected);
+      place.replaceChildren(failureNotice(begun.failed, 'Not dictated.') ?? '');
+      return;
+    }
+    const started = begun.value;
+    const seconds = Math.min(DICTATION_SECONDS, started.maxSeconds ?? DICTATION_SECONDS);
+    // Given up before anything was sent: the review discarded, so the draft can be dictated into again.
+    const giveUp = () => { void ask('notes_discard_review', { ...ids(), reviewId: started.reviewId }); };
     cancelled = false;
     let stream = null;
     let lockWatch = null;
@@ -549,6 +616,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
         const type = parts[0]?.type || made.mimeType;
         recorder = null;
         if (cancelled || closedNow() || !control.isConnected) {
+          giveUp();
           if (control.isConnected) reset();
           return;
         }
@@ -556,16 +624,18 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
         control.textContent = 'Dictate into this draft';
         const audio = new Blob(parts, { type });
         if (audio.size === 0) {
+          giveUp();
           reset();
           place.replaceChildren(announced(notice('Not dictated.', 'The recording is empty.', 'danger'), 'danger'));
           return;
         }
         status.textContent = 'Sending the dictation…';
-        const fresh = nav.ticket();
+        const sending = nav.ticket();
         const bytes = Array.from(new Uint8Array(await audio.arrayBuffer()));
-        const done = await ask('notes_dictate', { patient: nav.patient.id, draftId: draft.id, version, mediaType: type, audio: bytes });
+        const done = await ask('notes_dictate_send', { ...ids(), reviewId: started.reviewId, version, sessionId: started.sessionId,
+          maxChunkBytes: started.maxChunkBytes, mediaType: type, audio: bytes });
         // Only for the editor still shown and not being left: an answer after Back, or for another draft, does nothing.
-        if (!fresh() || !control.isConnected) return;
+        if (!sending() || !control.isConnected) return;
         status.textContent = '';
         reset();
         if (done.value) return openReview(done.value.reviewId);
@@ -588,7 +658,7 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
       holdLock(true);
       timer = setTimeout(() => {
         if (recorder?.state === 'recording') recorder.stop();
-      }, DICTATION_SECONDS * 1000);
+      }, seconds * 1000);
       // The lock taken while recording (by hand, or the sign-in ending): the recording stops there and goes, unsent.
       lockWatch = setInterval(() => {
         if (!locked || recorder?.state !== 'recording') return;
@@ -598,17 +668,18 @@ function dictation(nav, draft, { saveFirst, closedNow, openReview, setReadOnly }
       }, 250);
       control.textContent = 'Stop and send';
       control.disabled = false;
-      status.textContent = 'Dictating. Stops at 3 minutes.';
+      status.textContent = `Dictating. Stops at ${seconds % 60 === 0 ? `${seconds / 60} ${seconds === 60 ? 'minute' : 'minutes'}` : `${seconds} seconds`}.`;
     } catch {
       release();
       recorder = null;
+      giveUp();
       reset();
       status.textContent = 'Microphone unavailable. Check the microphone permission.';
     }
   });
   // Listening to a visit stays in the web app, at the clinic (its consent and who each voice is): said in words here.
   const listening = el('p', { className: 'sc-field__hint', textContent: 'To listen to the visit, use the web app at the clinic.' });
-  return el('div', {}, el('div', { className: 'sc-actions' }, control), status, listening, place);
+  return el('div', { className: 'sc-stack' }, el('div', { className: 'sc-actions' }, control), status, listening, place);
 }
 
 // `then()` once the window is unlocked, unless `gone()` says the editor has closed meanwhile.

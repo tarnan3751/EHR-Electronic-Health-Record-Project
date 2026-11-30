@@ -39,6 +39,8 @@ function formCard(nav, { fields, words, button: label, state, send }) {
       const done = await send();
       // Done, or perhaps done: the form is never left filled and enabled to be sent again (an addendum is permanent).
       if (done.value || done.failed.kind === 'unknown') {
+        // Written, or perhaps: the chart is asked again when the person goes back to it (notes.js, nav.wrote).
+        nav.wrote = true;
         for (const control of form.elements) control.disabled = true;
         form.inert = true;
       }
