@@ -7,9 +7,9 @@
 //   main.js, sign-in.js, lock.js, status.js, views.js, chart-access/index.js, chart-access/forms.js,
 //   chart-access/proxies.js, chart-access/enrollment.js, chart-access/common.js,
 //   orders/view.js, orders/refill.js, orders/form.js, orders/discontinue.js, orders/results.js, orders/common.js,
-//   inbox/view.js, inbox/messages.js,
-//   patients/view.js, patients/list.js, patients/chart.js, chart-editing/vitals.js, chart-editing/lists.js,
-//   chart-editing/flow.js, patients/actions.js, patients/parts.js,
+//   inbox/view.js, inbox/messages.js, schedule/book.js, schedule/view.js, schedule/appointment.js, schedule/parts.js,
+//   patients/view.js, patients/list.js, patients/chart.js, patients/emergency.js, chart-editing/vitals.js,
+//   chart-editing/lists.js, chart-editing/flow.js, patients/actions.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
 //   charts/state.js, charts/clock.js, state.js, tauri.js, dom.js

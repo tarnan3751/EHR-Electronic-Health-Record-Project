@@ -163,16 +163,16 @@ async function drawEntry(flow, list, entryId, notices) {
   const id = `entry-${++forms}`;
   const formNotice = el('div');
   const fields = form.fields;
-  const errorFor = (name) => {
-    const error = el('p', { className: 'sc-field__error', id: `${id}-${name}-error` });
+  const errorFor = (name, controlId) => {
+    const error = el('p', { className: 'sc-field__error', id: `${controlId}-error` });
     error.dataset.for = name;
     return error;
   };
   const labelled = (name, label, control, ...after) => {
-    control.id = `${id}-${name}`;
+    control.id ||= `${id}-${name}`;
     control.name = name;
-    control.setAttribute('aria-describedby', [`${id}-${name}-error`, ...after.filter((part) => part.id).map((part) => part.id)].join(' '));
-    return el('div', { className: 'sc-field' }, el('label', { htmlFor: control.id }, ...label), control, errorFor(name), ...after);
+    control.setAttribute('aria-describedby', [`${control.id}-error`, ...after.filter((part) => part.id).map((part) => part.id)].join(' '));
+    return el('div', { className: 'sc-field' }, el('label', { htmlFor: control.id }, ...label), control, errorFor(name, control.id), ...after);
   };
   const text = (name, label, value, listId) => {
     const input = el('input', { className: 'sc-field__input', value: value ?? '', maxLength: form.maximumLength, autocomplete: 'off' });
@@ -191,8 +191,10 @@ async function drawEntry(flow, list, entryId, notices) {
   const codes = el('datalist', { id: `${id}-codes` });
   const status = el('span');
   status.setAttribute('aria-live', 'polite');
-  const hint = el('p', { className: 'sc-field__hint', id: `${id}-name-hint` }, form.hint, status);
-  const name = el('input', { className: 'sc-field__input', value: fields.name ?? '', maxLength: form.maximumLength, autocomplete: 'off', required: true });
+  // The web's Entry page's ids: the shared stylesheet gives the name, with its hint under it, a row of its own
+  // (sc-formgrid), so the fields after it stay in line. One entry form is drawn at a time.
+  const hint = el('p', { className: 'sc-field__hint', id: 'entry-name-hint' }, form.hint, status);
+  const name = el('input', { id: 'entry-name', className: 'sc-field__input', value: fields.name ?? '', maxLength: form.maximumLength, autocomplete: 'off', required: true });
   name.setAttribute('list', codes.id);
   searchCodes(flow, name, codes, status, form.kind);
   const parts = [labelled('name', [`${form.label} `, el('span', { textContent: '(required)' })], name, hint), codes];

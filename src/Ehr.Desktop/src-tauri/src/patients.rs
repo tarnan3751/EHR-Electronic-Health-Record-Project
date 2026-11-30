@@ -1764,6 +1764,60 @@ mod tests {
             .unwrap()
     }
 
+    /// A chart downloaded with "Download my charts" holds no vital signs, and says so; once the patients API has
+    /// answered for it ("Up to date."), the chart shows that answer's: "No vital signs." for a patient with none (the
+    /// server sends an empty list), the list for one with some. Never "Not in this saved copy" after an answer.
+    #[tokio::test]
+    async fn a_downloaded_chart_shows_the_vital_signs_of_the_answer_that_replaced_it() {
+        for (vitals, words) in [
+            (json!([]), Some("No vital signs.")),
+            (
+                chart_json(PATIENT, "Penicillin")["latestVitals"].clone(),
+                None,
+            ),
+        ] {
+            let store = memory_store();
+            let mut downloaded = chart_json(PATIENT, "Penicillin");
+            downloaded.as_object_mut().unwrap().remove("latestVitals");
+            store::lock(&store)
+                .replace_panel_from(
+                    owner(),
+                    &[serde_json::from_value(downloaded).unwrap()],
+                    Some(("onprem", Some("0/100"))),
+                )
+                .unwrap();
+            let client = signed_in(&[&nothing_there()]);
+            let saved = chart(&client, &store::lock(&store), patient_id()).unwrap();
+            assert_eq!(
+                saved.chart.unwrap().vitals_empty.as_deref(),
+                Some("Not in this saved copy. Connect to see the latest vital signs.")
+            );
+
+            let mut answered = chart_json(PATIENT, "Penicillin");
+            answered["latestVitals"] = vitals.clone();
+            let answer = json!({ "chart": answered, "copy": copy("onprem", "7", Some("0/200")) })
+                .to_string();
+            let refreshed = open_from(&store, answer).await;
+
+            assert_eq!(refreshed.notice.unwrap().state, "Up to date.", "{vitals}");
+            let shown = chart(&client, &store::lock(&store), patient_id())
+                .unwrap()
+                .chart
+                .unwrap();
+            assert_eq!(shown.vitals_empty.as_deref(), words, "{vitals}");
+            assert_eq!(
+                shown.vitals.len(),
+                vitals.as_array().unwrap().len(),
+                "{vitals}"
+            );
+            let kept = store::lock(&store)
+                .stored_chart(owner(), patient_id())
+                .unwrap()
+                .unwrap();
+            assert!(kept.downloaded, "still in the downloaded set");
+        }
+    }
+
     /// The clinic's own server refusing a chart (no longer on the panel) is authoritative: the chart is removed from
     /// this computer, downloaded or not, its unsent drafts kept, and the server's words are shown with the way to the
     /// web app.

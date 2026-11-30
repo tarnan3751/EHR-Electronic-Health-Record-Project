@@ -23,8 +23,10 @@
   align-self: stretch;
 }
 
-/* A view's title takes the focus when its link is chosen, so a screen reader says where it is; it shows no ring. */
-.sc-page h1[tabindex="-1"]:focus {
+/* A view's title takes the focus when its link is chosen, and a screen's heading when the screen opens, so a screen
+   reader says where it is; neither shows a ring. */
+.sc-page h1[tabindex="-1"]:focus,
+.sc-page h2[tabindex="-1"]:focus {
   outline: none;
 }
 

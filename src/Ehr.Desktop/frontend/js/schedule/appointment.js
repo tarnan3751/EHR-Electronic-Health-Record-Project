@@ -5,7 +5,7 @@
 // the page's rules and words, and refuses a change to an appointment someone else changed first; nothing is kept here.
 // "Open chart" opens the patient's chart in the Patients view.
 
-import { actions, button, el } from '../dom.js';
+import { actions, button, el, notice } from '../dom.js';
 import { announced, ask, busy, failureNotice, loading, showFields } from '../admin/common.js';
 import { formPrefix, labeled, openPatientChart, plainDate, statusTag, whenFields, whenValues } from './parts.js';
 
@@ -96,8 +96,23 @@ function render(screen, context, shown, notices) {
   else if (shown.note) panels.push(el('p', { className: 'sc-muted', textContent: shown.note }));
 
   const chart = button('Open chart', () => openPatientChart(patient), 'sc-btn sc-btn--compact');
-  screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), banner(patient), actions(chart), ...notices,
-    el('div', { className: 'sc-split sc-split--even' }, ...panels));
+  for (const each of notices) each.dataset.outcome = '';
+  // The banner, "Open chart", what a change came to and the panels, a stack apart from one another (docs/brand).
+  screen.replaceChildren(context.screens.backLink('Back to schedule'), title(), el('div', { className: 'sc-stack' },
+    banner(patient), actions(chart), ...notices, el('div', { className: 'sc-split sc-split--even' }, ...panels)));
+}
+
+// Where a form says what its last submit came to.
+function formNoticePlace() {
+  const place = el('div');
+  place.dataset.formNotice = '';
+  return place;
+}
+
+// A new submit: what the last one came to (the notice under the title, or a form's) is no longer said.
+function clearOutcome(screen) {
+  for (const each of screen.querySelectorAll('[data-outcome]')) each.remove();
+  for (const each of screen.querySelectorAll('[data-form-notice]')) each.replaceChildren();
 }
 
 // A change's answer: saved, the appointment as it now is with the page's words; otherwise as the kind of failure asks.
@@ -116,7 +131,8 @@ async function changed(screen, context, answer, form, formNotice) {
   if (failed.kind === 'stopped') return;
   if (form && failed.kind === 'refused' && Object.keys(failed.fields).length) {
     const rest = showFields(form, failed.fields);
-    formNotice.replaceChildren(...(rest ? [failureNotice({ ...failed, words: rest }, 'Not saved.')] : []));
+    formNotice.replaceChildren(announced(notice('Not saved.', 'Fix the highlighted fields and try again.', 'danger'), 'danger'),
+      ...(rest ? [failureNotice({ ...failed, words: rest }, 'Not saved.')] : []));
     form.querySelector('[aria-invalid="true"]')?.focus();
     return;
   }
@@ -149,14 +165,16 @@ function undoneNote() {
 
 function arrival(screen, context, shown) {
   const section = titled('Arrival');
-  const formNotice = el('div');
+  const formNotice = formNoticePlace();
   const [noteId, note] = undoneNote();
   const version = shown.appointment.version;
   const ids = { patient: context.patient, appointment: context.id, version };
   const checkIn = button('Check in', async () => {
+    clearOutcome(screen);
     await changed(screen, context, await busy(checkIn, () => busy(noShow, () => ask('schedule_check_in', ids))), null, formNotice);
   }, 'sc-btn sc-btn--primary');
   const noShow = button('Mark as a no-show', async () => {
+    clearOutcome(screen);
     await changed(screen, context, await busy(noShow, () => busy(checkIn, () => ask('schedule_no_show', ids))), null, formNotice);
   });
   for (const each of [checkIn, noShow]) each.setAttribute('aria-describedby', noteId);
@@ -167,13 +185,14 @@ function arrival(screen, context, shown) {
 function reschedule(screen, context, shown) {
   const section = titled('Reschedule');
   const { appointment } = shown;
-  const formNotice = el('div');
+  const formNotice = formNoticePlace();
   const submit = el('button', { type: 'submit', className: 'sc-btn', textContent: 'Save new time' });
   const form = el('form', { className: 'sc-form', noValidate: true }, formNotice,
     ...whenFields(shown.form, { day: appointment.day, time: appointment.time, minutes: appointment.minutes, reason: appointment.reason }, formPrefix('reschedule')),
     submit);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    clearOutcome(screen);
     const sent = { patient: context.patient, appointment: context.id, version: appointment.version, ...whenValues(form) };
     await changed(screen, context, await busy(submit, () => ask('schedule_reschedule', sent)), form, formNotice);
   });
@@ -183,7 +202,7 @@ function reschedule(screen, context, shown) {
 
 function cancel(screen, context, shown) {
   const section = titled('Cancel appointment');
-  const formNotice = el('div');
+  const formNotice = formNoticePlace();
   const [noteId, note] = undoneNote();
   const reason = el('textarea', { rows: 2, maxLength: shown.form.cancelReasonMaxLength });
   const submit = el('button', { type: 'submit', className: 'sc-btn sc-btn--danger', textContent: 'Cancel appointment' });
@@ -192,6 +211,7 @@ function cancel(screen, context, shown) {
     labeled('Reason for cancelling', true, 'cancelReason', reason, formPrefix('cancel')), note, submit);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    clearOutcome(screen);
     const sent = { patient: context.patient, appointment: context.id, version: shown.appointment.version, cancelReason: reason.value };
     await changed(screen, context, await busy(submit, () => ask('schedule_cancel', sent)), form, formNotice);
   });
