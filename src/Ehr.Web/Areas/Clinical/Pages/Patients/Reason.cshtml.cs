@@ -13,29 +13,30 @@ namespace Ehr.Web.Areas.Clinical.Pages.Patients;
 // That search travels along to the chart (SearchQuery), for the way back to it. Off-site with the clinic's server
 // unreachable, the reason typed is shown again on the "Not saved" page (UC 2). The reason is kept trimmed, and its
 // length is checked again once trimmed: model binding checks the value as posted, so spaces around a short reason would
-// otherwise make it long enough.
+// otherwise make it long enough. The reason's rules and words are BreakGlass's (ReasonProblem), which the desktop's
+// patients API holds a reason to as well, and whether the chart is open already is ChartAccess's.
 [ShownIfNotSaved(nameof(Reason))]
-public class ReasonModel(BreakGlass breakGlass, PatientAssignments assignments) : PageModel
+public class ReasonModel(BreakGlass breakGlass, ChartAccess access) : PageModel
 {
     [BindProperty(SupportsGet = true)]
     public SearchQuery Search { get; set; } = SearchQuery.None;
 
     [BindProperty]
-    [Required(ErrorMessage = "Reason is required.")]
-    [MinLength(BreakGlass.MinimumReasonLength, ErrorMessage = "Reason must be 10 to 500 characters.")]
-    [StringLength(BreakGlass.MaximumReasonLength, ErrorMessage = "Reason must be 10 to 500 characters.")]
+    [Required(ErrorMessage = BreakGlass.ReasonRequired)]
+    [MinLength(BreakGlass.MinimumReasonLength, ErrorMessage = BreakGlass.ReasonLength)]
+    [StringLength(BreakGlass.MaximumReasonLength, ErrorMessage = BreakGlass.ReasonLength)]
     public string? Reason { get; set => field = value?.Trim(); }
 
     public async Task<IActionResult> OnGetAsync(Guid id) =>
-        await assignments.IsOnPanelAsync(id, HttpContext.RequestAborted) || await breakGlass.ActiveUntilAsync(id, HttpContext.RequestAborted) is not null
+        (await access.GateAsync(id, HttpContext.RequestAborted)).Open
             ? RedirectToPage("Chart", Search.ChartRouteValues(id))
             : Page();
 
     public async Task<IActionResult> OnPostAsync(Guid id)
     {
-        if (ModelState.IsValid && Reason!.Length < BreakGlass.MinimumReasonLength)
+        if (ModelState.IsValid && BreakGlass.ReasonProblem(Reason) is { } problem)
         {
-            ModelState.AddModelError(nameof(Reason), "Reason must be 10 to 500 characters.");
+            ModelState.AddModelError(nameof(Reason), problem);
         }
 
         if (!ModelState.IsValid)

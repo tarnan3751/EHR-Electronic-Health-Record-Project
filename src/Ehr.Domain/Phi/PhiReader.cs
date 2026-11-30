@@ -52,8 +52,8 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     // `desktop`: the chart as the desktop app keeps it (DesktopChartAsync), which reads only what that copy holds: the
     // demographics, the three lists, the visits and the vital signs, and what the sensitive items it leaves out are
     // counted from (the sensitive signed notes and the pre-visit forms). Not the chart's list of notes (the copy reads
-    // the notes it keeps, text and all, itself), the active orders, appointments, conversations, results, drafts, the
-    // form to review or who recorded "No known allergies". Each is left out where it is read, below: with `desktop`
+    // the notes it keeps, text and all, itself), the active orders, appointments, conversations, results, drafts or the
+    // form to review. Each is left out where it is read, below: with `desktop`
     // false, a condition on it, constant for the query, leaves the statement as it always was (EF Core drops the branch
     // not taken before it writes the SQL).
     public async Task<PatientChart?> ChartAsync(
@@ -83,8 +83,9 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
                 FormToReview = !desktop && db.InboxItems.Any(i => i.RecipientId == user.UserId && i.DoneAt == null && i.PatientId == id
                     && i.Kind == Ehr.Data.Inbox.InboxItemKind.FormAlert),
                 // Who recorded the active "No known allergies", from its history's first row; seeded entries have none.
-                // Asked here, not in a statement of its own, which about a third of the seeded charts would send.
-                NoKnownAllergiesBy = desktop ? null : (
+                // Asked here, not in a statement of its own, which about a third of the seeded charts would send. The
+                // desktop's copy says it too, as the web chart does.
+                NoKnownAllergiesBy = (
                     from allergy in db.AllergyIntolerances
                     join change in db.ChartHistory on allergy.Id equals change.RowId
                     join staff in db.StaffUsers on change.ChangedById equals staff.Id
@@ -538,7 +539,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         var charts = new List<PatientChart>(ids.Count);
         foreach (var id in ids)
         {
-            if (await DesktopChartAsync(id, visits, cancellationToken) is { } chart)
+            if (await DesktopChartAsync(id, visits, AuditParts.Offline, cancellationToken) is { } chart)
             {
                 charts.Add(chart);
             }
@@ -547,22 +548,24 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         return charts;
     }
 
-    // One chart as the desktop app is handed it, which it keeps on that computer: by the offline copy above, and by the
-    // desktop's chart (Ehr.Web's Api/Desktop), which has checked the patient is on the clinician's panel. Only what the
-    // copy holds (ChartAsync's `desktop`), and the latest signed notes that may be kept offline, text and all, with their
-    // addenda (step 10): sensitive ones never are, and are counted instead. One recorded read of the patient and one of
-    // each note handed over, with the offline copy's part, since whatever the desktop is handed it keeps.
+    // One chart as the desktop app is handed it: by the offline copy above, and by the desktop's chart (Ehr.Web's
+    // Api/Desktop), which has checked the chart is open to the clinician (ChartAccess). Only what the copy holds
+    // (ChartAsync's `desktop`), and the latest signed notes that may be kept offline, text and all, with their addenda
+    // (step 10): sensitive ones never are, and are counted instead. One recorded read of the patient and one of each
+    // note handed over, with the part the caller gives: the offline copy's (AuditParts.Offline) for a chart on the
+    // panel, since whatever the desktop is handed then it keeps; the chart's (AuditParts.Chart) for a chart open under
+    // emergency access, which the desktop shows and never keeps, as the web chart records its reads under one.
     // The patient's read and the notes' are written together, in one statement (TogetherAsync).
-    public Task<PatientChart?> DesktopChartAsync(Guid id, int visits, CancellationToken cancellationToken) =>
+    public Task<PatientChart?> DesktopChartAsync(Guid id, int visits, string part, CancellationToken cancellationToken) =>
         audit.TogetherAsync<PatientChart?>(async () =>
         {
-            if (await ChartAsync(id, visits, AuditParts.Offline, cancellationToken, desktop: true) is not { } chart)
+            if (await ChartAsync(id, visits, part, cancellationToken, desktop: true) is not { } chart)
             {
                 return null;
             }
 
             // The signed notes are read only when there are any.
-            return chart.HasNotes ? chart with { OfflineNotes = await OfflineNotesAsync(id, limit: 10, cancellationToken) } : chart;
+            return chart.HasNotes ? chart with { OfflineNotes = await OfflineNotesAsync(id, limit: 10, part, cancellationToken) } : chart;
         }, cancellationToken);
 
     public const string ThreadsTable = "message_threads";
@@ -1172,8 +1175,9 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
     }
 
     // For the desktop app's offline copy (step 10): a patient's latest signed notes that aren't sensitive, each with
-    // its addenda that aren't, newest note first. Sensitive ones are never kept offline. Each note read is recorded.
-    async Task<IReadOnlyList<OfflineNote>> OfflineNotesAsync(Guid patient, int limit, CancellationToken cancel)
+    // its addenda that aren't, newest note first. Sensitive ones are never kept offline. Each note read is recorded, with
+    // the part DesktopChartAsync was given.
+    async Task<IReadOnlyList<OfflineNote>> OfflineNotesAsync(Guid patient, int limit, string part, CancellationToken cancel)
     {
         var notes = await db.ClinicalNotes.AsNoTracking().Where(n => n.PatientId == patient && !n.Sensitive)
             .OrderByDescending(n => n.SignedAt).ThenBy(n => n.Id).Take(limit)
@@ -1194,7 +1198,7 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
                 db.StaffUsers.Where(u => u.Id == a.AuthorId).Select(u => u.DisplayName).FirstOrDefault() ?? "")
             })
             .ToListAsync(cancel);
-        await audit.RecordReadsAsync("clinical_notes", AuditParts.Offline, notes.Select(n => (n.Note.PatientId, n.Note.Id)), cancel);
+        await audit.RecordReadsAsync("clinical_notes", part, notes.Select(n => (n.Note.PatientId, n.Note.Id)), cancel);
         await db.SaveChangesAsync(cancel);
         // How many sensitive addenda each note has that aren't in the copy, so the desktop can say so.
         var withheld = await db.NoteAddenda.AsNoTracking().Where(a => ids.Contains(a.NoteId) && a.PatientId == patient && a.Sensitive)

@@ -117,7 +117,7 @@ public static class DesktopApi
             chart.Patient.BirthDate, chart.Patient.Gender,
             chart.Allergies.Where(a => a.Code != AllergyIntolerance.NoKnownAllergy).Select(a => new CachedAllergy(a.Display, a.Reaction, a.Criticality)).ToList(),
             chart.Medications.Select(m => new CachedMedication(m.Display, m.Dosage)).ToList(),
-            chart.Conditions.Select(c => new CachedCondition(c.Display, c.OnsetDate)).ToList(),
+            chart.Conditions.Select(c => new CachedCondition(c.Display, c.OnsetDate, c.Code)).ToList(),
             // The contract is unchanged: the vital signs are read from the observations taken at the visit (step 9).
             chart.Visits.Select(v => new CachedVisit(v.PeriodStart, v.Reason, Whole(chart.VisitVitals.GetValueOrDefault(v.Id)?.Systolic),
                 Whole(chart.VisitVitals.GetValueOrDefault(v.Id)?.Diastolic), Whole(chart.VisitVitals.GetValueOrDefault(v.Id)?.HeartRate))).ToList(),
@@ -133,7 +133,18 @@ public static class DesktopApi
                 n.Addenda.Select(a => new CachedAddendum(a.SignedAt, a.AuthorName, a.Text, !a.ByNoteAuthor)).ToList(), n.SensitiveAddendaNotKept,
                 n.Note.Subjective, n.Note.Objective)).ToList(),
             // The zone the desktop shows these times in (step 10d).
-            clinicTimeZone);
+            clinicTimeZone)
+        {
+            FamilyName = chart.Patient.FamilyName,
+            GivenName = chart.Patient.GivenName,
+            // As the web chart says it (ChartModel.NoKnownAllergies): only when "No known allergies" is the list's state.
+            NoKnownAllergiesRecordedAt = NoneKnown(chart)?.RecordedAt,
+            NoKnownAllergiesRecordedBy = NoneKnown(chart) is null ? null : chart.NoKnownAllergiesRecordedBy,
+        };
+
+    // The "No known allergies" entry when nothing else is recorded, as the web chart finds it.
+    static AllergyIntolerance? NoneKnown(PatientChart chart) =>
+        chart.Allergies.All(a => a.Code == AllergyIntolerance.NoKnownAllergy) ? chart.Allergies.FirstOrDefault() : null;
 
     // A vital sign as the desktop app's contract carries it: a whole number.
     static short? Whole(decimal? value) => value is { } v ? (short)Math.Round(v) : null;
