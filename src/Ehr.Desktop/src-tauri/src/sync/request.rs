@@ -43,10 +43,9 @@ pub enum Failure {
     /// "Offline.", or "Try again." when every one that answered answered 5xx; which servers, and why, go to the detail
     /// line (sync::detail).
     Unreachable(String),
-    /// A write was sent, and the server didn't confirm it: a 5xx, a hang-up, or no answer in time. It may or may not
-    /// have been applied, so the caller must not send it again unprompted; the person checks first. The words are the
-    /// server's when its 5xx gave any (the cloud app's "Not saved. The clinic's server can't be reached."), or else
-    /// "Check whether the change was saved before trying again.".
+    /// A write was sent and not confirmed (see the module doc): it may have been applied, so the caller doesn't send it
+    /// again unprompted. The words are the server's when its 5xx gave any, or else "Check whether the change was saved
+    /// before trying again.".
     Unknown(String),
     /// The server refused this request for a reason of its own (400, 403, 404, 409 or 422), and did nothing: `problem` is the
     /// words to show, a `Refusal`'s, or a ValidationProblem's field messages together, or else the status; `fields` is
@@ -123,20 +122,16 @@ fn named_copy(response: &Response) -> Option<CopyOf> {
 /// A POST with no body, as the offline-panel download is.
 pub const NO_BODY: Option<&()> = None;
 
-/// Whether a request may go on to another server once one has been sent it.
+/// Whether a request may go on to another server once one has been sent it (the module doc).
 #[derive(Clone, Copy, PartialEq)]
 enum Sent {
-    /// A write: once sent, its answer, whatever it is, stands.
     Once,
-    /// A read: a server that answers 5xx, or loses the answer, is passed over.
     Repeatable,
 }
 
 impl Sync {
-    /// GETs `path_and_query` from the server that answers, passing over one that can't be reached or answers 5xx.
-    /// `doing` says what for: "download charts" makes "Sign in again to download charts." and leads the detail line
-    /// of a failure (sync::detail), whose words on screen don't name the action. For a request a person asked for, never from the background round; the
-    /// command checks the lock first.
+    /// A read of `path_and_query` (Sent::Repeatable). `doing` says what for: "download charts" makes "Sign in again to
+    /// download charts." and leads a failure's detail line (sync::detail); the words on screen don't name the action.
     pub async fn get<T: DeserializeOwned>(
         &self,
         doing: &str,
@@ -148,9 +143,7 @@ impl Sync {
         .await
     }
 
-    /// A write: POSTs `body` as JSON, or nothing (NO_BODY), to `path`, and it happens at most once. It goes to the next
-    /// server only when the one before couldn't be connected to; once a server has been sent it, that server's answer
-    /// stands, and a 5xx, a hang-up or no answer in time is `Unknown`. Otherwise as `get`.
+    /// A write: POSTs `body` as JSON, or nothing (NO_BODY), to `path`, at most once (Sent::Once). Otherwise as `get`.
     pub async fn post<B: Serialize, T: DeserializeOwned>(
         &self,
         doing: &str,
@@ -161,7 +154,7 @@ impl Sync {
             .await
     }
 
-    /// A write of raw bytes in `media_type`, such as a chunk of a recording: as `post`, it happens at most once.
+    /// A write of raw bytes in `media_type`, such as a chunk of a recording, at most once.
     pub async fn post_bytes<T: DeserializeOwned>(
         &self,
         doing: &str,
@@ -178,10 +171,9 @@ impl Sync {
         .await
     }
 
-    /// A POST that only reads, and so is safe to send twice: passed over to the next server after a 5xx or a lost
-    /// answer, as `get` is. It exists because the server makes some reads POSTs so that the cloud app forwards them to
-    /// the clinic's server, where the chart reads are audited: the offline-panel download is one. Never for a write:
-    /// that's `post`.
+    /// A POST that only reads, sent as a read (Sent::Repeatable): the server makes some reads POSTs so that the cloud
+    /// app forwards them to the clinic's server, where chart reads are audited (the offline-panel download). Never for a
+    /// write.
     pub async fn post_repeatable<B: Serialize, T: DeserializeOwned>(
         &self,
         doing: &str,

@@ -111,8 +111,9 @@ public sealed record PanelChange(
 // Which copy answered (the audit source names for on-prem and cloud), that snapshot's watermark as text
 // (ChangeLog.WatermarkAsync), kept for the builds that read it, and Position, a PostgreSQL WAL position as text
 // ("16/B374D848", WalPosition.OfThisCopyAsync), which is what decides: the watermark moves with transactions that touch
-// nothing the answer holds, so it is no version. On the clinic's server Position is read after the answer's reads, an
-// upper bound on what it holds, and an answer from there always replaces a kept one; on the cloud's copy it is read
+// nothing the answer holds, so it is no version. On the clinic's server Position is read once the answer's snapshot is
+// taken (the offline copy's, after its reads), an upper bound on what it holds, and an answer from there always replaces
+// a kept one; on the cloud's copy it is read
 // before the snapshot is taken, a lower bound on what the replica's snapshot holds, and a cloud answer replaces a kept
 // one only when its Position is at least the kept one's. Absent when unknown (a standby that has replayed nothing).
 public sealed record CopyOf(

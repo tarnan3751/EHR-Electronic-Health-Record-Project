@@ -1,20 +1,13 @@
-// One appointment, a screen of the Schedule view (screens.js), as the web's appointment page shows it
-// (Areas/Clinical/Pages/Schedule/Appointment.cshtml): who, when and why, its status, and, while it is still booked and
-// the patient is on the clinician's panel, what can happen to it: check the patient in, mark a no-show, reschedule or
-// cancel with a reason. The server decides whether it opens and may be changed (the chart's gate), holds each change to
-// the page's rules and words, and refuses a change to an appointment someone else changed first; nothing is kept here.
-// The patient's banner heads the screen, as on every page about a patient; "Open chart", beside "Back to schedule",
-// opens the patient's chart in the Patients view.
-//
-// What a change came to is one notice, which takes the focus (dom.js answerNotice): under the title once the appointment
-// is drawn again, or in the form's place when what was typed stays to be sent again.
+// One appointment, a screen of the Schedule view, as the web's (Areas/Clinical/Pages/Schedule/Appointment.cshtml). The
+// server decides whether it opens and may be changed, and refuses a change to one someone else changed first; nothing
+// is kept here. What a change came to is one focused notice: under the title once it is drawn again, or in the form
+// when what was typed stays to be sent again.
 
-import { actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, patientBanner, showFields } from '../dom.js';
-import { ask } from '../admin/common.js';
+import { actions, answerNotice, asAnswer, backLink, busy, button, el, failureNotice, focusAnswer, link, loading, muted, patientBanner, refuseFields } from '../dom.js';
+import { ask } from '../tauri.js';
 import { bannerPatient, formPrefix, labeled, openPatientChart, statusTag, whenFields, whenValues } from './parts.js';
 
-// The appointment open, or being opened: each open has a number of its own, and an answer for any but the current one
-// is dropped, never drawn, so nothing of an appointment left behind lands over the one shown or the day.
+// The appointment open: each open has a number, and an answer for any but the current one is dropped.
 let current = 0;
 // While an open waits for its first answer, another isn't started.
 let opening = false;
@@ -50,8 +43,7 @@ export async function openAppointment(screens, patient, id) {
 
 const title = () => el('h1', { tabIndex: -1, textContent: 'Appointment' });
 
-// The line above the title: the way back to the day, and, once the appointment names its patient, the way on to their
-// chart beside it, with a list link's weight (docs/brand: sc-back).
+// The line above the title: the way back to the day, and once the patient is named, "Open chart".
 function head(context, patient = null) {
   const line = el('p', {}, backLink('Back to schedule', () => context.screens.back()));
   if (patient) {
@@ -61,8 +53,7 @@ function head(context, patient = null) {
   return el('div', { className: 'sc-pagehead' }, line);
 }
 
-// Reads the appointment and draws it, with `notices` (what became of a change just sent) under its title. `fresh`: a new
-// open, so the screen is emptied first, never showing the appointment before.
+// Reads the appointment and draws it, `notices` under its title. `fresh`: emptied first.
 async function drawAppointment(screen, context, notices = [], fresh = false) {
   if (fresh || !screen.firstChild) screen.replaceChildren(head(context), title(), loading());
   const { value: shown, failed } = await ask('schedule_appointment', { patient: context.patient, appointment: context.id });
@@ -107,9 +98,8 @@ function render(screen, context, shown, notices) {
   else if (shown.note) panels.push(muted(shown.note));
 
   for (const each of notices) each.dataset.outcome = '';
-  // The patient's banner first, directly under the app bar, as on every screen about a patient (the Patients view's
-  // chart too), then the line with the ways back and on, the title, and what a change came to and the panels two to a
-  // row, a stack apart (docs/brand). The banner has no allergy area when the answer says nothing of them.
+  // The patient's banner first, under the app bar, as on every screen about a patient (no allergy area when the
+  // answer says nothing of them).
   const { shown: who, allergies } = bannerPatient(patient);
   screen.replaceChildren(patientBanner(who, { level: 0, allergies: patient.allergyStatus ? allergies : null }),
     head(context, patient), title(), el('div', { className: 'sc-stack' }, ...notices, el('div', { className: 'sc-split sc-split--even' }, ...panels)));
@@ -139,13 +129,7 @@ async function changed(screen, context, answer, form, formNotice) {
   }
   const { failed } = answer;
   if (failed.kind === 'stopped') return;
-  if (form && failed.kind === 'refused' && Object.keys(failed.fields).length) {
-    // One notice: the fields' messages beside them, any with no place on the form in it, and the cursor in the first.
-    const rest = showFields(form, failed.fields);
-    formNotice.replaceChildren(answerNotice('Not saved.', rest || 'Fix the highlighted fields and try again.', 'danger'));
-    form.querySelector('[aria-invalid="true"]')?.focus();
-    return;
-  }
+  if (form && failed.kind === 'refused' && refuseFields(form, formNotice, failed.fields)) return;
   // Never sent: what was typed stays, to send again once a server answers.
   if (failed.kind === 'unreachable') {
     formNotice.replaceChildren(asAnswer(failureNotice(failed, 'Not saved.')));

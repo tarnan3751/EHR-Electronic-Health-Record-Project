@@ -6,11 +6,8 @@
 //!
 //! - Every read here is one the person asked for: opening the view, opening a chart, a search, or Refresh (main.rs's
 //!   commands). Never the background round (sync.rs): the server records each read per patient.
-//! - An answer replaces what is kept when the clinic's own copy gave it (`onprem`, authoritative even after a restore),
-//!   or when the cloud's copy gave it at or past the kept copy's write-ahead-log position (charts::replaces);
-//!   otherwise the kept copy, newer, stays, and the person is told. A watermark decides nothing.
-//! - A chart the server refuses goes only when the refusal names a copy that would replace the kept one by the same
-//!   rule: a lagging copy's refusal, or one that names no copy, leaves it for the clinic's server to settle.
+//! - An answer replaces what is kept only as charts::replaces allows; otherwise the newer kept copy stays, and the person
+//!   is told. A refused chart goes only when the refusal names a copy that would replace it by the same rule.
 //! - Search results are never kept: a patient off the panel never enters the store. Offline, a search is a filter over
 //!   the kept panel list.
 //! - What is kept goes through `with_clinician(Some(&token), …)` with the token the request was made with, so a
@@ -21,7 +18,6 @@
 use std::sync::Mutex;
 
 use ehr_desktop::charts::{self, Chart, PanelPatient, PanelState};
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -349,21 +345,15 @@ pub async fn search(
         }
     };
     let limit = if live { LIVE_LIMIT } else { LIMIT };
-    let mut query = Url::parse(&format!("http://server{SEARCH}")).map_err(|e| e.to_string())?;
-    {
-        let mut pairs = query.query_pairs_mut();
-        for (key, value) in [
-            ("name", &criteria.name),
-            ("birthdate", &criteria.birthdate),
-            ("mrn", &criteria.mrn),
-        ] {
-            if let Some(value) = value {
-                pairs.append_pair(key, value);
-            }
-        }
-        pairs.append_pair("live", if live { "true" } else { "false" });
-    }
-    let path = format!("{}?{}", query.path(), query.query().unwrap_or_default());
+    let path = asking::with_query(
+        SEARCH,
+        &[
+            ("name", criteria.name.as_deref()),
+            ("birthdate", criteria.birthdate.as_deref()),
+            ("mrn", criteria.mrn.as_deref()),
+            ("live", Some(if live { "true" } else { "false" })),
+        ],
+    );
     let more = |more: bool| {
         more.then(|| {
             if live {
@@ -603,16 +593,18 @@ pub struct AddendumView {
 pub fn chart(sync: &Sync, store: &Store, patient: Uuid) -> Result<ChartView, String> {
     sync.with_clinician(None, |owner| {
         let kept = store.stored_chart(owner, patient)?;
-        let (listed, _) = store.panel_list(owner)?;
-        let listed = listed.iter().find(|p| p.id == patient);
-        let zone = kept
+        let listed = store.panel_patient(owner, patient)?;
+        let zone = match kept
             .as_ref()
             .and_then(|kept| kept.chart.clinic_time_zone.clone())
-            .or(store.clinic_zone(owner)?);
+        {
+            Some(zone) => Some(zone),
+            None => store.clinic_zone(owner)?,
+        };
         Ok(match kept {
             Some(kept) => ChartView {
                 notice: as_of(kept.fetched_at, "info", "Checking…"),
-                chart: Some(shown(&kept.chart, listed)),
+                chart: Some(shown(&kept.chart, listed.as_ref())),
                 zone,
             },
             None => ChartView {
@@ -941,10 +933,9 @@ pub async fn refresh_chart(
 // its opens), and never reaches the store, nor the offline charts.
 // - It is asked of the server once per open (`emergency_chart`); an answer for an open since closed or replaced is not
 //   held. Nothing here asks again on its own.
-// - It is dropped when the chart closes (`forget_held`), at the lock and at a sign-out (main.rs's lock loop, lock_now,
-//   sign_out and every command refused under the lock), and once the access's end passes by this computer's clock
-//   (`held_chart`, `forget_held_unless`). An answer whose end has already passed by this clock is never held: the page
-//   says the clocks disagree, and asks nothing again until the person does.
+// - It is dropped when the chart closes (`forget_held`), at the lock and a sign-out (main.rs), and once the access's end
+//   passes by this computer's clock (`held_chart`, `forget_held_unless`). An answer already past its end by this clock
+//   is never held: the page says the clocks disagree.
 // - Only a patient refused as not open is asked for this way: a chart on the panel is never requested with
 //   emergencyAccess=true (the page asks plainly first).
 
@@ -1042,13 +1033,9 @@ pub struct Emergency {
     held: Option<Held>,
 }
 
-fn emergency(sync: &Sync) -> std::sync::MutexGuard<'_, Emergency> {
-    sync.emergency()
-}
-
 /// Drops the chart held, and any answer on its way: the chart closed, the window locked, or the clinician signed out.
 pub fn forget_held(sync: &Sync) {
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     emergency.wanted = None;
     emergency.held = None;
 }
@@ -1056,7 +1043,7 @@ pub fn forget_held(sync: &Sync) {
 /// Whether a chart is held, for the tests.
 #[cfg(test)]
 pub fn holds_a_chart(sync: &Sync) -> bool {
-    emergency(sync).held.is_some()
+    sync.emergency().held.is_some()
 }
 
 /// Each second (main.rs's lock loop): drops everything unless the window is open to use, and the chart held once its
@@ -1066,7 +1053,7 @@ pub fn forget_held_unless(sync: &Sync, open: bool) {
         forget_held(sync);
         return;
     }
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     if emergency
         .held
         .as_ref()
@@ -1095,7 +1082,7 @@ fn emergency_view(
 /// The chart held for `patient`, for a redraw: only for the session that asked, while its access lasts by this
 /// computer's clock; otherwise it is dropped, and the page empties the chart.
 pub fn held_chart(sync: &Sync, patient: Uuid) -> Option<EmergencyChart> {
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     let keep = emergency.held.as_ref().is_some_and(|h| {
         h.patient == patient
             && sync.still_signed_in_with(&h.token)
@@ -1130,22 +1117,6 @@ pub async fn start_emergency_access(
     .await
 }
 
-/// Only a clinician's session is sent, as asking.rs's requests: signed out, the sign-in takes over.
-fn clinician(sync: &Sync) -> Result<(), Failed> {
-    if sync.account().is_none() {
-        return Err(Failed::Stopped {
-            words: "Sign in to open this chart.".to_owned(),
-        });
-    }
-    if !sync.is_clinician() {
-        return Err(Failed::Refused {
-            words: asking::NOT_CLINICIAN.to_owned(),
-            fields: Default::default(),
-        });
-    }
-    Ok(())
-}
-
 /// Asks the server for `patient`'s chart under emergency access, for the page's open `open`, and holds it in place of
 /// whatever was held: never the store. Held only while that open is still the one wanted, and only while its access
 /// lasts by this computer's clock. Refused (no access in force) as the chart is, with its words.
@@ -1154,11 +1125,11 @@ pub async fn emergency_chart(
     patient: Uuid,
     open: u64,
 ) -> Result<EmergencyChart, Failed> {
-    clinician(sync)?;
+    asking::has(sync, Role::Clinician, "open this chart")?;
     {
         // Asked again for the chart held (Refresh), the copy shown stays until this answer replaces it; any other
         // chart's goes now.
-        let mut emergency = emergency(sync);
+        let mut emergency = sync.emergency();
         emergency.wanted = Some((patient, open));
         if emergency
             .held
@@ -1208,7 +1179,7 @@ pub async fn emergency_chart(
             words: TRY_REFRESH.to_owned(),
         });
     }
-    let mut emergency = emergency(sync);
+    let mut emergency = sync.emergency();
     if emergency.wanted != Some((patient, open)) {
         // Closed, or another chart opened, while it was on its way: nothing is held.
         return Err(closed());
@@ -1300,9 +1271,9 @@ pub async fn change_panel(
 /// Milliseconds since 1970 of a time as the server writes one ("2026-11-29T13:04:05.1234567+00:00", or with a "Z").
 fn utc_millis(text: &str) -> Option<i64> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let days = rules::days_of(text.get(..10)?)?;
     let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    if text.get(4..5)? != "-" || text.get(10..11)? != "T" || !(1..=12).contains(&month) {
+    if text.get(10..11)? != "T" {
         return None;
     }
     let rest = text.get(19..)?;
@@ -1321,31 +1292,18 @@ fn utc_millis(text: &str) -> Option<i64> {
             sign * (hours * 60 + minutes) * 60
         }
     };
-    // Days from 1970-01-01 to the date (the proleptic Gregorian calendar).
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
-    let era = y.div_euclid(400);
-    let of_era = y - era * 400;
-    let of_year = (153 * m + 2) / 5 + day - 1;
-    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
-    let days = era * 146_097 + of_cycle - 719_468;
     Some(((days * 86_400 + hour * 3_600 + minute * 60 + second - offset) * 1_000) + millis)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex as StdMutex};
+    use std::sync::Mutex as StdMutex;
 
     use serde_json::{Value, json};
 
     use super::*;
     use crate::sync::tests::{client_with, credentials, memory_store, offline_session, saved};
-    use crate::test_support::{FakeServer, nothing_there, read_request};
+    use crate::test_support::{Concurrent, FakeServer, nothing_there};
 
     const CLINICIAN: &str = "018f0000-0000-7000-8000-0000000000c1";
     const PATIENT: &str = "018f0000-0000-7000-8000-000000000001";
@@ -2138,45 +2096,19 @@ mod tests {
     /// clinician's token, so it is filed under no one.
     #[tokio::test]
     async fn a_chart_fetched_before_a_sign_out_is_not_stored_for_the_next_clinician() {
-        let (heard, mut hearing) = tokio::sync::mpsc::unbounded_channel();
-        let (go, going) = std::sync::mpsc::channel::<()>();
-        let going = Arc::new(StdMutex::new(going));
         let colleague = "018f0000-0000-7000-8000-0000000000c2";
-        // A server that answers the sign-in while the chart's answer waits: a connection each, on threads of their own.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let (heard, going) = (heard.clone(), Arc::clone(&going));
-                std::thread::spawn(move || {
-                    let stream = stream.unwrap();
-                    let request = read_request(&stream);
-                    let body = if request.0.starts_with("POST /api/desktop/sign-in") {
-                        json!({ "token": "the-colleagues-token", "displayName": "Dr. Colleague",
-                            "expiresAt": "2099-01-01T00:00:00Z",
-                            "offlineAccess": { "clinicianId": colleague, "expiresUnixSeconds": 4_102_444_800u64 } })
-                        .to_string()
-                    } else {
-                        heard.send(()).unwrap();
-                        going.lock().unwrap().recv().unwrap();
-                        chart_answer(PATIENT, "Penicillin", "onprem", "100")
-                    };
-                    write!(
-                        &stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                         Connection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .unwrap();
-                });
-            }
-        });
+        let Concurrent { url, mut heard, go } = FakeServer::start_concurrent(
+            json!({ "token": "the-colleagues-token", "displayName": "Dr. Colleague",
+                "expiresAt": "2099-01-01T00:00:00Z",
+                "offlineAccess": { "clinicianId": colleague, "expiresUnixSeconds": 4_102_444_800u64 } }),
+            (200, chart_answer(PATIENT, "Penicillin", "onprem", "100")),
+        );
         let credentials = credentials(Some(offline_session()));
         let client = client_with(&[&url], &credentials);
         let store = memory_store();
 
         let (refreshed, ()) = tokio::join!(refresh_chart(&client, &store, patient_id()), async {
-            hearing.recv().await.unwrap();
+            heard.recv().await.unwrap();
             client.forget_kept().unwrap();
             client
                 .sign_in("colleague@example.com", "synthetic", "123456")
@@ -2976,5 +2908,6 @@ mod tests {
             Some(1_795_957_445_000)
         );
         assert_eq!(utc_millis("not a time"), None);
+        assert_eq!(utc_millis("2026-02-30T00:00:00Z"), None);
     }
 }

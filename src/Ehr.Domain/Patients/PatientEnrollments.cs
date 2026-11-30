@@ -1,7 +1,6 @@
 using Ehr.Data;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
-using Ehr.Data.Patients;
 using Ehr.Domain.Accounts;
 using Ehr.Domain.Audit;
 

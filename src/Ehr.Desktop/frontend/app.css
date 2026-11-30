@@ -240,7 +240,7 @@
     font-weight: 600;
   }
 
-  .desktop-note :is(h4, .desktop-note__label) {
+  .desktop-note .desktop-note__label {
     margin: var(--space-3) 0 var(--space-1);
     font-family: var(--font-sans);
     font-size: 14px;
@@ -391,8 +391,7 @@
     overflow-wrap: anywhere;
   }
 
-  /* The lock (the expansion plan's step 19a): while it's up, the app bar and the page are out of sight, kept as they
-     were (they're inert too, js/lock.js), and the lock fills the window on the page's own ground. */
+  /* The lock: while it's up, the app bar and the page are out of sight, kept as they were (and inert, js/lock.js). */
   body.desktop-locked {
     overflow: hidden;
   }

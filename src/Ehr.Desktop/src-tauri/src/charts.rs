@@ -1,7 +1,6 @@
 //! Chart snapshots downloaded for one clinician, stored in the same encrypted
 //! database as their drafts, and when they were downloaded, which the app shows
-//! beside them: only "Download my charts" refreshes them (the expansion plan's
-//! step 19a).
+//! beside them: only "Download my charts" refreshes them.
 //!
 //! The Patients view (the app's patients.rs) keeps here too what the patients
 //! API answered: the clinician's panel list, whole, and each chart the person
@@ -182,12 +181,11 @@ pub struct Vital {
 pub struct SignedNote {
     pub signed_at: String,
     pub signer: String,
-    /// The note's History as signed or, for a note signed in four sections
-    /// (the expansion plan's step 14), its Subjective and Objective, each
-    /// under its heading: what a build that knows only History shows.
+    /// The note's History as signed or, for a note signed in four sections,
+    /// its Subjective and Objective, each under its heading: what a build that knows only History shows.
     pub history: String,
     /// A note signed in four sections: shown in place of History. Absent
-    /// from notes signed before then, and from copies made before step 14.
+    /// from notes signed before then, and from copies made before four-section notes.
     #[serde(default)]
     pub subjective: Option<String>,
     #[serde(default)]
@@ -277,6 +275,13 @@ pub fn initialize(connection: &Connection) -> Result<()> {
             connection.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {definition}"))?;
         }
     }
+    // clinic_zone's lookup, run on every redraw under the store's lock: without it, it decodes every kept chart. Made
+    // here, not in SCHEMA, because a store from before fetched_at has the column only after the loop above. The planner
+    // uses it only for clinic_zone's exact expression.
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS offline_charts_zone
+             ON offline_charts (clinician_id, fetched_at, json_extract(chart, '$.clinicTimeZone'))",
+    )?;
     Ok(())
 }
 
@@ -492,15 +497,14 @@ pub fn remove_chart(connection: &Connection, owner: Uuid, patient: Uuid) -> Resu
     Ok(())
 }
 
+/// clinic_zone's query: offline_charts_zone (initialize) answers it only while its expression is the index's.
+const ZONE: &str = "SELECT json_extract(chart, '$.clinicTimeZone') AS zone FROM offline_charts
+     WHERE clinician_id = ?1 AND zone IS NOT NULL ORDER BY fetched_at DESC LIMIT 1";
+
 /// The clinic's time zone, as the newest chart kept for this clinician named it; none when none did.
 pub fn clinic_zone(connection: &Connection, owner: Uuid) -> Result<Option<String>> {
     connection
-        .query_row(
-            "SELECT json_extract(chart, '$.clinicTimeZone') AS zone FROM offline_charts
-             WHERE clinician_id = ?1 AND zone IS NOT NULL ORDER BY fetched_at DESC LIMIT 1",
-            [owner.to_string()],
-            |row| row.get(0),
-        )
+        .query_row(ZONE, [owner.to_string()], |row| row.get(0))
         .optional()
 }
 
@@ -525,6 +529,41 @@ pub struct PanelState {
     pub more: bool,
 }
 
+const PANEL_PATIENT: &str =
+    "SELECT patient_id, family_name, given_name, mrn, birth_date FROM panel_patients";
+
+fn panel_patient_row(row: &rusqlite::Row) -> Result<PanelPatient> {
+    let id: String = row.get(0)?;
+    Ok(PanelPatient {
+        id: id.parse().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
+        family_name: row.get(1)?,
+        given_name: row.get(2)?,
+        mrn: row.get(3)?,
+        birth_date: row.get(4)?,
+    })
+}
+
+/// One patient on the clinician's panel list, if listed.
+pub fn panel_patient(
+    connection: &Connection,
+    owner: Uuid,
+    patient: Uuid,
+) -> Result<Option<PanelPatient>> {
+    connection
+        .query_row(
+            &format!("{PANEL_PATIENT} WHERE clinician_id = ?1 AND patient_id = ?2"),
+            params![owner.to_string(), patient.to_string()],
+            panel_patient_row,
+        )
+        .optional()
+}
+
 /// The panel list kept for this clinician, in name order, and its state; none until one was kept.
 pub fn panel_list(
     connection: &Connection,
@@ -532,26 +571,10 @@ pub fn panel_list(
 ) -> Result<(Vec<PanelPatient>, Option<PanelState>)> {
     let owner = owner.to_string();
     let patients = connection
-        .prepare(
-            "SELECT patient_id, family_name, given_name, mrn, birth_date FROM panel_patients
-             WHERE clinician_id = ?1 ORDER BY family_name, given_name, patient_id",
-        )?
-        .query_map([&owner], |row| {
-            let id: String = row.get(0)?;
-            Ok(PanelPatient {
-                id: id.parse().map_err(|error| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        Box::new(error),
-                    )
-                })?,
-                family_name: row.get(1)?,
-                given_name: row.get(2)?,
-                mrn: row.get(3)?,
-                birth_date: row.get(4)?,
-            })
-        })?
+        .prepare(&format!(
+            "{PANEL_PATIENT} WHERE clinician_id = ?1 ORDER BY family_name, given_name, patient_id"
+        ))?
+        .query_map([&owner], panel_patient_row)?
         .collect::<Result<Vec<_>>>()?;
     let state = connection
         .query_row(
@@ -656,7 +679,7 @@ pub fn replace_panel_list(
 mod tests {
     use super::*;
 
-    /// The expansion plan's step 19a: downloading a panel records when, with the clinic's time zone its charts came
+    /// Downloading a panel records when, with the clinic's time zone its charts came
     /// with, for that clinician only, and a later download moves it on.
     #[test]
     fn a_download_records_when_it_was_made() {
@@ -842,6 +865,30 @@ mod tests {
         assert_eq!((state.watermark.as_str(), state.position), ("100", None));
     }
 
+    /// The clinic's zone is read from the index alone, in a new store and in one made before fetched_at.
+    #[test]
+    fn the_clinic_zone_is_read_from_its_index() {
+        let new = Connection::open_in_memory().unwrap();
+        let old = Connection::open_in_memory().unwrap();
+        old.execute_batch(
+            "CREATE TABLE offline_charts (clinician_id TEXT NOT NULL, patient_id TEXT NOT NULL, name TEXT NOT NULL,
+                 mrn TEXT NOT NULL, chart TEXT NOT NULL, PRIMARY KEY (clinician_id, patient_id));",
+        )
+        .unwrap();
+        for db in [new, old] {
+            initialize(&db).unwrap();
+            let plan: String = db
+                .query_row(&format!("EXPLAIN QUERY PLAN {ZONE}"), ["x"], |row| {
+                    row.get(3)
+                })
+                .unwrap();
+            assert!(
+                plan.contains("USING COVERING INDEX offline_charts_zone"),
+                "{plan}"
+            );
+        }
+    }
+
     /// A position is read as PostgreSQL prints one, its high and low 32 bits in hex; anything else is none.
     #[test]
     fn a_position_is_read_as_postgresql_prints_it() {
@@ -853,7 +900,7 @@ mod tests {
         }
     }
 
-    /// The expansion plan's step 10: a chart copy carries signed notes and their addenda, and a copy stored before
+    /// A chart copy carries signed notes and their addenda, and a copy stored before
     /// they were sent (no `notes` at all) still reads, as a chart with none.
     #[test]
     fn a_chart_copy_reads_with_signed_notes_and_without_them() {
@@ -875,7 +922,7 @@ mod tests {
         assert_eq!(again.notes[0].subjective, None);
     }
 
-    /// The expansion plan's step 14: a note signed in four sections carries
+    /// A note signed in four sections carries
     /// Subjective and Objective, which survive storing; and a build from
     /// before them, which knows only History, still reads the copy, with the
     /// two sections under History.
@@ -890,7 +937,7 @@ mod tests {
         assert_eq!(again.notes[0].subjective.as_deref(), Some("S"));
         assert_eq!(again.notes[0].objective.as_deref(), Some("O"));
 
-        // SignedNote as it stood before step 14.
+        // SignedNote as it stood before four-section notes.
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct EarlierNote {

@@ -1,12 +1,9 @@
-// The chart's lists screens, as the web shows them: the allergies, medications and diagnoses with each entry's
-// "Change" and each list's "Add" (Chart.cshtml), "Record no known allergies", the entry form with its code search
-// (Lists/Entry.cshtml, js/code-search.js), and the lists' history (Lists/History.cshtml). Opened from the chart: "Add …"
-// in each list's panel, and the lists themselves from the row under the banner. The server holds every rule and word
-// (DesktopChartEditingApi); nothing is kept here.
+// The chart's lists screens, as the web's (Chart.cshtml, Lists/Entry.cshtml with js/code-search.js,
+// Lists/History.cshtml). The server holds every rule and word (DesktopChartEditingApi); nothing is kept here.
 
-import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, link, loading, muted, notice, showFields, table, tag, title } from '../dom.js';
+import { answerNotice, asAnswer, busy, button, cell, el, empty, failureNotice, field, focusAnswer, link, loading, muted, refuseFields, screenTitle, sensitiveNotice, stated, table, tag } from '../dom.js';
 import { clinicDay, clinicTime, plainDate } from '../time.js';
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { registerChartAction } from '../patients/actions.js';
 import { Flow, action, missing, writeFailed } from './flow.js';
 
@@ -14,9 +11,6 @@ const TITLE = 'Allergies, medications and diagnoses';
 const HISTORY = 'History of allergies, medications and diagnoses';
 // One entry of each list, as its form's heading names it ("Add allergy").
 const ONE = { allergies: 'allergy', medications: 'medication', diagnoses: 'diagnosis' };
-
-// A screen's heading, which takes the focus when it opens.
-const heading = (words) => title(2, words);
 
 registerChartAction({
   id: 'chart-lists',
@@ -45,12 +39,12 @@ let forms = 0;
 function notShown(flow, title, back, failed, retry, notices) {
   const shown = failureNotice(failed, 'Not shown.', retry);
   // Stopped: the lock or the sign-in takes over, and nothing is left here.
-  if (shown) flow.show(flow.backLink(back), heading(title), ...notices, asAnswer(shown));
+  if (shown) flow.show(flow.backLink(back), screenTitle(title), ...notices, asAnswer(shown));
   else flow.element.replaceChildren();
 }
 
 async function drawLists(flow, sensitive, notices) {
-  flow.element.replaceChildren(heading(TITLE), loading());
+  flow.element.replaceChildren(screenTitle(TITLE), loading());
   const { value: lists, failed } = await ask('chart_lists', { patient: flow.patient.id, sensitive });
   if (!flow.isOpen()) return;
   if (failed) {
@@ -100,9 +94,12 @@ async function drawLists(flow, sensitive, notices) {
 
   flow.show(
     flow.backLink('Back to chart'),
-    heading(TITLE),
+    screenTitle(TITLE),
     ...notices,
-    ...sensitiveNotice(lists, again, (count) => `${count} ${count === 1 ? 'diagnosis or medication is' : 'diagnoses or medications are'} not shown. `),
+    ...sensitiveNotice({
+      shown: lists.sensitiveShown, hidden: lists.sensitiveHidden, toggle: again,
+      hiddenWords: (n) => `${n} ${n === 1 ? 'diagnosis or medication is' : 'diagnoses or medications are'} not shown.`,
+    }),
     // As the chart's column of standing facts (sc-chart): each panel's "Add …" on the right of its title.
     el('div', { className: 'sc-chart' }, el('div', { className: 'sc-chart__col' },
       panel('Allergies', ...add('allergies', 'Add allergy'), ...allergies),
@@ -117,24 +114,6 @@ function panel(title, ...content) {
   const section = el('section', { className: 'sc-panel' }, el('h3', { className: 'sc-panel__title', id, textContent: title }), ...content);
   section.setAttribute('aria-labelledby', id);
   return section;
-}
-
-// Sensitive items shown, with the way to hide them; or hidden and counted, with the way to show them (logged). The
-// toggle is a link, as on the web's pages and the forms screen, and keeps the focus once the screen is drawn again.
-function sensitiveNotice(answer, again, hiddenWords) {
-  const toggle = (words, shown) => {
-    const control = action(words, () => again(shown));
-    control.dataset.toggle = 'sensitive';
-    return control;
-  };
-  const standing = (state, words, control) => {
-    const shown = notice(state, words, 'info');
-    shown.append(control);
-    return [shown];
-  };
-  if (answer.sensitiveShown) return standing('Sensitive items shown.', 'Your view is logged. ', toggle('Hide sensitive items', false));
-  if (answer.sensitiveHidden > 0) return standing('Sensitive items hidden.', hiddenWords(answer.sensitiveHidden), toggle('Show sensitive items', true));
-  return [];
 }
 
 async function recordNoneKnown(flow, control, sensitive) {
@@ -155,7 +134,7 @@ async function recordNoneKnown(flow, control, sensitive) {
 // The entry form: a new entry of `list`, or the entry `entryId`.
 async function drawEntry(flow, list, entryId, notices) {
   const named = `${entryId ? 'Change' : 'Add'} ${ONE[list]}`;
-  flow.element.replaceChildren(heading(named), loading());
+  flow.element.replaceChildren(screenTitle(named), loading());
   const { value: form, failed } = await ask('chart_entry', { patient: flow.patient.id, list, entry: entryId });
   if (!flow.isOpen()) return;
   if (failed) {
@@ -232,13 +211,7 @@ async function drawEntry(flow, list, entryId, notices) {
     }
     const { failed } = answer;
     if (failed.kind === 'stopped') return;
-    if (failed.kind === 'refused' && Object.keys(failed.fields).length) {
-      const rest = showFields(element, failed.fields);
-      formNotice.replaceChildren(failureNotice({ ...failed, words: rest || 'Fix the highlighted fields and try again.' }, 'Not saved.'));
-      // The first field with an error, in the form's order.
-      element.querySelector('[aria-invalid="true"]')?.focus();
-      return;
-    }
+    if (failed.kind === 'refused' && refuseFields(element, formNotice, failed.fields, { say: stated })) return;
     if (failed.kind === 'unknown') {
       // It may have been saved: the lists as they are now, so the clinician sees.
       flow.wrote();
@@ -251,7 +224,7 @@ async function drawEntry(flow, list, entryId, notices) {
     focusAnswer(formNotice);
   });
 
-  flow.show(flow.backLink(`Back to ${TITLE.toLowerCase()}`), heading(form.heading), ...notices, element);
+  flow.show(flow.backLink(`Back to ${TITLE.toLowerCase()}`), screenTitle(form.heading), ...notices, element);
   if (!notices.length) name.focus();
 }
 
@@ -294,7 +267,7 @@ function searchCodes(flow, input, codes, status, kind) {
 }
 
 async function drawHistory(flow, sensitive, notices) {
-  flow.element.replaceChildren(heading(HISTORY), loading());
+  flow.element.replaceChildren(screenTitle(HISTORY), loading());
   const { value: history, failed } = await ask('chart_list_history', { patient: flow.patient.id, sensitive });
   if (!flow.isOpen()) return;
   const back = `Back to ${TITLE.toLowerCase()}`;
@@ -315,7 +288,10 @@ async function drawHistory(flow, sensitive, notices) {
         cell('', ...change.change.map((line) => el('div', { textContent: line })))))),
     ...(history.more ? [muted(`Latest ${history.limit} changes.`)] : [])]
     : [empty('No changes.')];
-  flow.show(flow.backLink(back), heading(HISTORY), ...notices,
-    ...sensitiveNotice(history, again, (count) => `${count} ${count === 1 ? 'change is' : 'changes are'} not shown. `),
+  flow.show(flow.backLink(back), screenTitle(HISTORY), ...notices,
+    ...sensitiveNotice({
+      shown: history.sensitiveShown, hidden: history.sensitiveHidden, toggle: again,
+      hiddenWords: (n) => `${n} ${n === 1 ? 'change is' : 'changes are'} not shown.`,
+    }),
     ...content);
 }

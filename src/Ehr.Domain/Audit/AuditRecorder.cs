@@ -54,9 +54,15 @@ public sealed class AuditRecorder(EhrDbContext db, UserContext user, AuditSource
     // transaction or given to the queue together, when `reads` returns, whatever it returns. Recorded call by call,
     // each took a statement and a round trip of its own: the review of a recorded visit (the expansion plan's step 16)
     // took five. If `reads` throws, nothing held is written, and the transaction it read in is rolled back, so nothing
-    // it read is shown.
+    // it read is shown. Called within reads already held together, as a desktop GET holds its whole answer's, `reads`
+    // joins them and is written with them.
     public async Task<T> TogetherAsync<T>(Func<Task<T>> reads, CancellationToken cancellationToken)
     {
+        if (held is not null)
+        {
+            return await reads();
+        }
+
         List<AuditEvent> together = held = [];
         try
         {

@@ -4,11 +4,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
-using Ehr.Testing;
 using Ehr.Web.Api.Desktop;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.NoteAddendumTests;
 
 namespace Ehr.Web.Tests;
@@ -16,7 +15,8 @@ namespace Ehr.Web.Tests;
 // The desktop's note editor through the notes API (Api/Desktop/DesktopNotesApi.cs): "New note", the draft as the Edit
 // page opens it, saving it with the page's version check and words, "Sign note…" and then signing, and the vital signs
 // for Objective. Each by the page's rule, recorded as the page records it. All data is synthetic.
-public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Notes)]
+public class DesktopNoteEditorApiTests(WebApps apps)
 {
     static string Notes(Guid patient) => $"/api/desktop/patients/{patient}/notes";
 
@@ -60,7 +60,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(1, started.Version);
         Assert.Equal(webWrites, await WritesSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
 
-        var editor = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
+        var editor = await DesktopHttp.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
         Assert.Equal((started.Id, 1L, "sections", "", false, true), (editor.Id, editor.Version, editor.Origin, editor.Subjective, editor.DictationWaiting, editor.CanWrite));
         Assert.Equal(4, editor.Definitions.Count);
         Assert.NotEmpty(editor.VisitTypes);
@@ -69,7 +69,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         // Dictate is offered as the Dictate page decides: on the clinic's server with its dictation service set up, and
         // off-site while the clinic's server can be reached; with it cut off, not.
         Assert.True(editor.CanDictate);
-        var away = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.CloudCutOff, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
+        var away = await DesktopHttp.ReadAsync<EditorAnswer>(apps.CloudCutOff, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
         Assert.False(away.CanDictate);
 
         // Saved, then saved again with the version it had before: the page's conflict, in its words.
@@ -77,7 +77,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal((2L, 0), (saved.Version, saved.Problems.Count));
         await AssertRefusedAsync(await PostAsync(Draft(clinic.Desktop, started.Id) + "/save", clinic.Token, Sections(1)), HttpStatusCode.Conflict,
             "This draft changed elsewhere. Open the saved draft in another tab and compare before saving again.");
-        var reopened = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
+        var reopened = await DesktopHttp.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
         Assert.Equal((2L, Subjective, type.Code), (reopened.Version, reopened.Subjective, reopened.NoteTemplateCode));
 
         // A blank section can be saved but not signed: "Sign note…" says so in the Confirm page's words.
@@ -89,7 +89,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Empty(ready.Problems);
         var signed = await AnswerAsync<DraftSigned>(await PostAsync(Draft(clinic.Desktop, started.Id) + "/sign", clinic.Token,
             new { version = ready.Version, confirmed = true }));
-        var view = await DesktopPatientsApiTests.ReadAsync<NoteAnswer>(apps.OnPrem, $"{Notes(clinic.Desktop)}/{signed.NoteId}", clinic.Token);
+        var view = await DesktopHttp.ReadAsync<NoteAnswer>(apps.OnPrem, $"{Notes(clinic.Desktop)}/{signed.NoteId}", clinic.Token);
         Assert.Equal(Subjective, view.Note.Sections[0].Text);
         await AssertRefusedAsync(await SendAsync(apps.OnPrem, HttpMethod.Get, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token, null),
             HttpStatusCode.Conflict, "This note is signed.");
@@ -108,7 +108,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         var page = await clinic.Session.Client.GetAsync(webPath, Cancel);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         var webReads = await EventsSinceAsync(clinic.Clinician.Id, clinic.Web, since);
-        await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, desk.Id) + "/edit", clinic.Token);
+        await DesktopHttp.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, desk.Id) + "/edit", clinic.Token);
         Assert.Equal(webReads, await EventsSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
 
         since = DateTimeOffset.UtcNow;
@@ -142,7 +142,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
             Assert.Equal("applied", (await pushed.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("outcome").GetString());
         }
 
-        var editor = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
+        var editor = await DesktopHttp.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, started.Id) + "/edit", clinic.Token);
         Assert.Equal(("body", "Synthetic text typed offline.", ""), (editor.Origin, editor.Subjective, editor.Objective));
         var unsorted = await AnswerAsync<DraftSaved>(await PostAsync(Draft(clinic.Desktop, started.Id) + "/save", clinic.Token,
             new { version = editor.Version, subjective = editor.Subjective, objective = "", assessment = "", plan = "", review = true }));
@@ -191,7 +191,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         using var page = await clinic.Session.Client.GetAsync($"/patients/{clinic.Web}/notes/drafts/{web.Id}?handler=Vitals", Cancel);
         var expected = await page.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel);
         var webReads = await EventsSinceAsync(clinic.Clinician.Id, clinic.Web, since);
-        var offer = await DesktopPatientsApiTests.ReadAsync<VitalsOffer>(apps.OnPrem, Draft(clinic.Desktop, desk.Id) + "/vitals", clinic.Token);
+        var offer = await DesktopHttp.ReadAsync<VitalsOffer>(apps.OnPrem, Draft(clinic.Desktop, desk.Id) + "/vitals", clinic.Token);
 
         Assert.Equal(expected.GetProperty("text").GetString(), offer.Text);
         Assert.Contains("124/78", offer.Text, StringComparison.Ordinal);
@@ -220,7 +220,7 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         var saved = await AnswerAsync<DraftSaved>(await PostAsync(Draft(clinic.Desktop, draft.Id) + "/save", clinic.Token, Sections(1)));
         Assert.Equal("conflict", await PushAsync(draft.Id, 1, "Synthetic text typed offline, before the editor saved."));
         Assert.Equal("applied", await PushAsync(draft.Id, saved.Version, "Synthetic text typed offline, after."));
-        var opened = await DesktopPatientsApiTests.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, draft.Id) + "/edit", clinic.Token);
+        var opened = await DesktopHttp.ReadAsync<EditorAnswer>(apps.OnPrem, Draft(clinic.Desktop, draft.Id) + "/edit", clinic.Token);
         Assert.Equal(("body", "Synthetic text typed offline, after.", ""), (opened.Origin, opened.Subjective, opened.Objective));
         await AssertRefusedAsync(await PostAsync(Draft(clinic.Desktop, draft.Id) + "/save", clinic.Token, Sections(saved.Version)), HttpStatusCode.Conflict,
             "This draft changed elsewhere. Open the saved draft in another tab and compare before saving again.");
@@ -247,43 +247,11 @@ public class DesktopNoteEditorApiTests(WebApps apps) : IClassFixture<WebApps>
         await AssertRefusedAsync(await PostAsync(Draft(clinic.Web, off.Id) + "/save", clinic.Token, Sections(off.Version)), HttpStatusCode.NotFound, Missing);
     }
 
-    async Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT action || ' ' || coalesce(table_name, '-') || ' ' || coalesce(part, '-') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("since", since));
+    Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("action || ' ' || coalesce(table_name, '-') || ' ' || coalesce(part, '-')", patient, actor, since);
 
     async Task<List<string>> WritesSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
         [.. (await EventsSinceAsync(actor, patient, since)).Where(e => !AuditActions.Reads.Contains(e.Split(' ')[0]))];
 
-    static async Task AssertRefusedAsync(HttpResponseMessage response, HttpStatusCode status, string problem)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == status, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            Assert.Equal(problem, (await response.Content.ReadFromJsonAsync<Refusal>(JsonSerializerOptions.Web, Cancel))!.Problem);
-        }
-    }
-
     Task<HttpResponseMessage> PostAsync(string path, string token, object? body) => SendAsync(apps.OnPrem, HttpMethod.Post, path, token, body);
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
 }

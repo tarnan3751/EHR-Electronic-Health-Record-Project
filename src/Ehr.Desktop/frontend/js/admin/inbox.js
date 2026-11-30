@@ -1,31 +1,19 @@
-// The Inbox view, an administrator's, as the web's inbox shows one (Areas/Clinical/Pages/Inbox/Index.cshtml): their
-// items alone, whatever other roles the account holds, needing action or done; patients by ID. An emergency access to
-// review leads to its review, a screen of this view (access.js), and reviewing it is what marks it done; results no
-// clinician could receive say what to ask a clinician. Asked of the server each time it's shown (common.js).
+// An administrator's half of the Inbox view, as the web's inbox (Areas/Clinical/Pages/Inbox/Index.cshtml): their items
+// alone, patients by ID. An emergency access leads to its review (access.js), which marks it done. Asked of the server
+// each time it's shown.
 
 import { byId, cell, dash, el, empty, failureNotice, link, loading, muted, table, tag } from '../dom.js';
 import { screens } from '../screens.js';
 import { clinicTime, clinicZone } from '../time.js';
 import { openReview } from './access.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const section = byId('inbox');
 const list = byId('inbox-list');
-const tabs = [...byId('inbox-tabs').querySelectorAll('a')];
 // Back from a review, the list as it is now: a reviewed access is done.
 const inboxScreens = screens(section, () => load());
 let done = false;
 let loads = 0;
-// Shown to an administrator: the tabs ask for this list only then, never for a clinician's sign-in, whose Inbox shares
-// them (inbox/view.js).
-let active = false;
-
-function showTabs() {
-  for (const tab of tabs) {
-    if ((tab.dataset.done === 'true') === done) tab.setAttribute('aria-current', 'page');
-    else tab.removeAttribute('aria-current');
-  }
-}
 
 async function load() {
   const run = ++loads;
@@ -67,30 +55,21 @@ function row(item, zone) {
   return tr;
 }
 
-for (const tab of tabs) {
-  tab.addEventListener('click', (event) => {
-    event.preventDefault();
-    if (!active) return;
-    done = tab.dataset.done === 'true';
-    showTabs();
-    list.replaceChildren();
-    load();
-  });
-}
-
-export const inboxView = {
-  id: 'inbox',
-  for: 'admin',
+// The administrator's half of the Inbox view (inbox/view.js), which owns the tabs.
+export const administratorsInbox = {
   open() {
-    active = true;
     inboxScreens.main();
     done = false;
-    showTabs();
+    list.replaceChildren();
+    load();
+  },
+  // A tab chosen: Needs action, or Done.
+  showDone(value) {
+    done = value;
     list.replaceChildren();
     load();
   },
   close() {
-    active = false;
     loads += 1;
     inboxScreens.main();
     list.replaceChildren();

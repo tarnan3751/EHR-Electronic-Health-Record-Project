@@ -1,11 +1,9 @@
-// A refill request (Refills/Review.cshtml): the medication asked for as the chart has it now, who asked, when and with
-// what note, and the two answers: "Approve request…", which opens the order form for it with every check of an order,
-// and "Decline request", which needs a message for the patient. Once answered, how, by whom and when. The server says
-// whether it can be approved, and why not, in the page's words. Opened from the inbox, its way back to the inbox sits
-// beside the chart's (common.js, navigator).
+// A refill request (Refills/Review.cshtml): "Approve request…" opens the order form with every check of an order;
+// "Decline request" needs a message for the patient. The server says whether it can be approved.
 
-import { busy, el, loading, muted, notice as standing } from '../dom.js';
-import { ask, focusFirst, heading, read, refusal, textField, when } from './common.js';
+import { busy, el, loading, muted, notice as standing, screenTitle, tag } from '../dom.js';
+import { focusFirst, read, refusal, textField, when } from './common.js';
+import { ask } from '../tauri.js';
 import { orderForm } from './form.js';
 
 export function refillRequest(requestId) {
@@ -15,10 +13,10 @@ export function refillRequest(requestId) {
 }
 
 async function drawRefill(place, nav, notice, mine, requestId) {
-  const head = heading('Refill request');
+  const head = screenTitle('Refill request');
   const body = el('div', {}, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   if (!requestId) {
     body.replaceChildren(standing('Not shown.', 'Refill request not found.', 'danger'));
     return;
@@ -27,7 +25,7 @@ async function drawRefill(place, nav, notice, mine, requestId) {
   if (!refill) return;
 
   const asked = el('dd', { textContent: refill.medicationDisplay });
-  if (refill.sensitive) asked.append(' ', el('span', { className: 'sc-tag sc-tag--warning', textContent: 'Sensitive' }));
+  if (refill.sensitive) asked.append(' ', tag('Sensitive', 'warning'));
   const note = el('dd', {}, refill.note ? el('span', { className: 'sc-note__text', textContent: refill.note }) : muted('None'));
   const record = el('dl', { className: 'record' },
     el('dt', { textContent: 'Asked for' }), asked,

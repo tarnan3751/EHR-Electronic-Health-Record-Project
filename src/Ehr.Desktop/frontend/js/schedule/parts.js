@@ -1,7 +1,5 @@
-// What the schedule's screens share (view.js, appointment.js, book.js): the day, time, length and reason fields the
-// booking and rescheduling forms have in common, as the web's _When.cshtml draws them; an appointment's status as a tag;
-// and the way to a patient's chart in the Patients view. Days and times come written by the server on the clinic's
-// clock: nothing here works one out from this computer's.
+// What the schedule's screens share. Days and times come written by the server on the clinic's clock: nothing here
+// works one out from this computer's.
 
 import { el, field, tag } from '../dom.js';
 import { plainDate } from '../time.js';
@@ -26,9 +24,8 @@ export const labeled = (words, required, name, control, prefix) => field(words, 
 
 export const formPrefix = (kind) => `${kind}-${++forms}`;
 
-// A time on the clinic's 24-hour clock, typed and shown as it is written ("14:30", what the server takes), never in this
-// computer's own 12-hour form, which a time control would show ("02:30 PM"). Its label says which clock
-// ("Time (clinic time)"), and a hint how it is written. Also the results' "Time collected" (orders/results.js).
+// A time on the clinic's 24-hour clock as text ("14:30"), not a time control, which would show this computer's own
+// form. Also the results' "Time collected".
 export function clockInput(label, name, value, id) {
   const control = el('input', { value: value ?? '', maxLength: 5, autocomplete: 'off', spellcheck: false });
   return field(label, name, control, { required: true, hint: '24-hour clock, as 14:30.', id });
@@ -73,9 +70,7 @@ export function statusTag(status, name) {
   return shown;
 }
 
-// The patient as an appointment's answer names them, as the banner and the chart take them: "Family, Given", the MRN,
-// the date of birth written out, the gender where the answer has it, and the allergies, each a name, or an object with
-// its reaction and whether it is high risk where the answer has those (dom.js patientBanner).
+// The patient as an appointment's answer names them, for patientBanner and the chart.
 export function bannerPatient(patient) {
   const items = patient.allergyStatus === 'listed'
     ? patient.allergies.map((allergy) => (typeof allergy === 'string'
@@ -88,9 +83,7 @@ export function bannerPatient(patient) {
   };
 }
 
-// The patient's chart, in the Patients view, as the inbox opens one: the app bar keeps Schedule current meanwhile
-// (showView's `current`, state.js), and the chart's head offers `back` ({ words, go }: "Back to appointment") first.
-// Nothing opens if the view on screen keeps the person.
+// The patient's chart in the Patients view, Schedule kept current in the app bar and `back` offered first.
 export async function openPatientChart(patient, back) {
   if (!(await showView('patients-view', { current: 'schedule' }))) return;
   const { shown } = bannerPatient(patient);

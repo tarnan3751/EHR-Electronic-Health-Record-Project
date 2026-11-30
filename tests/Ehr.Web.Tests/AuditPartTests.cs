@@ -580,7 +580,7 @@ public class AuditPartTests(WebApps apps) : IClassFixture<WebApps>
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         var since = DateTimeOffset.UtcNow;
 
-        using var offline = await DesktopSignInTests.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
+        using var offline = await DesktopHttp.PostAsync(apps.OnPrem, "/api/desktop/offline-panel", token);
 
         Assert.Equal(HttpStatusCode.OK, offline.StatusCode);
         Assert.Equal(["clinical_notes offline", "patients offline"], await ReadsAsync(patient.Patient, clinician.Id, since));
@@ -599,7 +599,7 @@ public class AuditPartTests(WebApps apps) : IClassFixture<WebApps>
         var token = await apps.DesktopSignInAsync(apps.OnPrem, clinician);
         var since = DateTimeOffset.UtcNow;
 
-        using var response = await DesktopPatientsApiTests.SendAsync(apps.OnPrem, HttpMethod.Get,
+        using var response = await DesktopHttp.SendAsync(apps.OnPrem, HttpMethod.Get,
             string.Format(System.Globalization.CultureInfo.InvariantCulture, path, patient.Patient, WebApps.MrnOf(patient.Patient)), token);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

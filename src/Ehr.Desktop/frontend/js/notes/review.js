@@ -1,14 +1,10 @@
-// A dictation's review, as the web's Review page shows it (Notes/Review): the transcript, each proposed field to accept,
-// edit or reject, the orders and allergies the dictation proposes, and "Add approved fields and continue to note"; for a
-// recorded visit, "Reject every proposal and delete the conversation", and, while its transcript is kept, decisions at
-// the clinic only. Each change goes through the Rust side (notes.rs) once, and the screen is drawn from its answer; a
-// change not confirmed reloads the review. Nothing of it is kept on this computer. Retrieving a dictation still being
-// processed is the web app's. Imports only what is after it in main.js's list.
+// A dictation's review, as the web's Review page (Notes/Review). Each change is sent once (notes.rs) and the screen is
+// drawn from its answer; a change not confirmed reloads the review. Nothing of it is kept on this computer.
 
-import { ask } from '../admin/common.js';
+import { ask } from '../tauri.js';
 import { openChartAction } from '../patients/actions.js';
 import { clinicTime } from '../time.js';
-import { actions, answerNotice, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, muted, notice, tag, title } from '../dom.js';
+import { actions, answerNotice, asAnswer, asLive, busy, button, el, failureNotice, focusAnswer, muted, notice, sheet, tag, title } from '../dom.js';
 import { fieldNotes, highlightOnFocus, notCarriedOver, sortMessage, transcriptView, unproposedWords } from './transcript.js';
 // A random (version 4) UUID, from getRandomValues, which every web view has; randomUUID needs a secure context.
 function newKey() {
@@ -44,11 +40,8 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     draw(holder, review, extra);
   };
 
-  // A change's answer: finished, back to the draft, drawn again, saying so (`finished`: "Review finished." and the
-  // rest); otherwise the review as it now stands, from the answer, with `done` said when given ("Proposal dismissed.").
-  // Only for this review still shown and not being left (its ticket): an answer after "Back to draft" does nothing. A
-  // recorded visit's answer has no transcript, as the page's decision answers have none: the one shown stays. The
-  // answer takes the focus (the navigator's show, or here for a refusal).
+  // A change's answer: finished, back to the draft; otherwise the review as it now stands, with `done`. Only for this
+  // review still shown (its ticket). A recorded visit's answer has no transcript: the one shown stays.
   async function change(command, args, place, state, { finished = null, done: doneWords = null } = {}) {
     const fresh = nav.ticket();
     const done = await ask(command, { patient: nav.patient.id, draftId, reviewId, ...args });
@@ -123,13 +116,13 @@ export function reviewScreen(nav, draftId, reviewId, { sectionsOf, back = 'Back 
     // The proposed fields.
     const list = el('dl', { className: 'sc-proposals' });
     for (const field of review.fields) list.append(fieldItem(review, field, open, place, view));
-    holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Proposed fields' }), list));
+    holder.append(sheet('Proposed fields', list));
 
     if (review.chartProposals.length) {
-      holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Proposed orders and allergies' }),
+      holder.append(sheet('Proposed orders and allergies',
         el('ol', { className: 'sc-proposals' }, ...review.chartProposals.map((proposal) => chartItem(review, proposal, place, at)))));
     } else if (review.translated) {
-      holder.append(el('section', { className: 'sc-sheet' }, el('h3', { textContent: 'Proposed orders and allergies' }),
+      holder.append(sheet('Proposed orders and allergies',
         el('p', { className: 'sc-prose', textContent: 'None from a Spanish dictation. Any you dictated are under “Not carried over”.' })));
     }
     holder.append(el('details', {}, el('summary', { textContent: 'Saved note' }), sectionsOf(review.saved)));

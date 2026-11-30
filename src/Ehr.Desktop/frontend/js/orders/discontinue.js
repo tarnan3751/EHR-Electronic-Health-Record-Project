@@ -2,15 +2,14 @@
 // orders (Orders/Discontinued.cshtml), newest first. The server holds the reason to the page's rule
 // (ClinicalOrders.DiscontinueReasonProblem) and says when the order is no longer active.
 
-import { busy, el, empty, link, loading, muted, table } from '../dom.js';
-import { ask, focusFirst, heading, read, refusal, textField, when } from './common.js';
-
-const typeNames = { lab: 'Lab', imaging: 'Imaging', medication: 'Medication', referral: 'Referral' };
+import { busy, el, empty, link, loading, muted, screenTitle, table, tag } from '../dom.js';
+import { focusFirst, read, refusal, textField, typeNames, when } from './common.js';
+import { ask } from '../tauri.js';
 
 // The screen for one active order, as the orders list gave it.
 export function discontinueOrder(order) {
   return (place, nav, notice) => {
-    const head = heading('Discontinue order');
+    const head = screenTitle('Discontinue order');
     const form = el('form', { className: 'sc-form sc-formcard', noValidate: true });
     const message = el('div');
     const reason = textField('Reason for discontinuing', 'reason', { required: true, multiline: true, maxLength: 500 });
@@ -20,7 +19,7 @@ export function discontinueOrder(order) {
       el('p', {}, el('strong', { textContent: order.display }), ` ${order.summary} · signed ${when(order.signedAt)}`),
       reason, el('div', { className: 'sc-actions' }, stop, link('Cancel', () => nav.back())));
     place.replaceChildren(nav.pageHead(), head, form);
-    focusFirst(place, head, notice);
+    focusFirst(head, notice);
     if (!notice) reason.querySelector('textarea').focus();
 
     form.addEventListener('submit', async (event) => {
@@ -43,10 +42,10 @@ export function discontinueOrder(order) {
 }
 
 export async function discontinuedOrders(place, nav, notice, mine) {
-  const head = heading('Discontinued orders');
+  const head = screenTitle('Discontinued orders');
   const body = el('div', {}, loading());
   place.replaceChildren(nav.pageHead(), head, body);
-  focusFirst(place, head, notice);
+  focusFirst(head, notice);
   const answer = await read(nav, mine, body, 'orders_discontinued', { patient: nav.patient.id }, () => nav.reload());
   if (!answer) return;
   if (answer.orders.length === 0) {
@@ -55,7 +54,7 @@ export async function discontinuedOrders(place, nav, notice, mine) {
   }
   const rows = answer.orders.map((order) => {
     const reason = el('td', {});
-    if (order.changed) reason.append(el('span', { className: 'sc-tag', textContent: 'Changed' }), ' ');
+    if (order.changed) reason.append(tag('Changed'), ' ');
     reason.append(order.reason);
     return el('tr', {},
       el('td', {}, el('strong', { textContent: order.display }), ` (${order.typeName})`, el('br'), order.summary),

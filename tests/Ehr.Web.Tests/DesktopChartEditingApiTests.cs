@@ -1,21 +1,20 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
-using Ehr.Data.Patients;
 using Ehr.Web.Api.Desktop;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 
 namespace Ehr.Web.Tests;
 
 // The desktop's vital signs and chart lists (Api/Desktop/DesktopChartEditingApi.cs): each route held to its page's rules
 // and words (VitalSigns, VitalsFlowsheet, ChartEntries, ChartLists), recording what its page records, behind the chart's
 // gate, and read-only under emergency access.
-public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.ChartEditing)]
+public class DesktopChartEditingApiTests(WebApps apps)
 {
     static readonly string NotYours =
         "Not one of your patients.";
@@ -24,10 +23,8 @@ public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
 
     async Task<(StaffAccount Clinician, Guid Patient, string Token, Session Session)> PanelPatientAsync(string clinicianName, string family)
     {
-        var clinician = await apps.CreateStaffAsync(clinicianName, StaffRoles.Clinician);
-        var patient = await apps.InsertPatientAsync("Synthetic", family);
-        await apps.AssignAsync(clinician, patient);
-        return (clinician, patient, await apps.DesktopSignInAsync(apps.OnPrem, clinician), await SignInAsync(apps.OnPrem, clinician));
+        var (clinician, patient, token) = await apps.DesktopPanelPatientAsync(clinicianName, family);
+        return (clinician, patient, token, await SignInAsync(apps.OnPrem, clinician));
     }
 
     // A set recorded through the API and one through the page leave the same rows and the same audit events; the
@@ -452,21 +449,6 @@ public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: clinician.Id));
     }
 
-    // An administrator's token is refused, as at every patients route.
-    [Fact]
-    public async Task An_administrators_token_is_refused()
-    {
-        var admin = await apps.CreateStaffAsync("Desktop Lists Admin", StaffRoles.Admin);
-        var token = await apps.DesktopSignInAsync(apps.OnPrem, admin);
-        var patient = await apps.InsertPatientAsync("Synthetic", "Adminlists");
-
-        foreach (var path in new[] { $"{Base(patient)}/vitals", $"{Base(patient)}/lists", "/api/desktop/patients/codes?kind=condition&q=essential" })
-        {
-            using var refused = await SendAsync(HttpMethod.Get, path, token, null);
-            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-        }
-    }
-
     // The events without `count` of the one named, which must be among them.
     static List<string> Without(List<string> events, string one, int count)
     {
@@ -479,49 +461,14 @@ public class DesktopChartEditingApiTests(WebApps apps) : IClassFixture<WebApps>
     }
 
     // "action table part" for each event by the account about the patient since the moment given, sorted.
-    async Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT action || ' ' || coalesce(table_name, '-') || coalesce(' ' || part, '') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("since", since));
+    Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("action || ' ' || coalesce(table_name, '-') || coalesce(' ' || part, '')", patient, actor, since);
 
     // "table part" for each read of the patient by the account since the moment given, sorted.
-    async Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT table_name || ' ' || coalesce(part, 'none') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND action = ANY(@reads) AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("reads", AuditActions.Reads), ("since", since));
+    Task<List<string>> ReadsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("table_name || ' ' || coalesce(part, 'none')", patient, actor, since, Audited.Reads);
 
-    Task<T> ReadAsync<T>(string path, string token) => DesktopPatientsApiTests.ReadAsync<T>(apps.OnPrem, path, token);
+    Task<T> ReadAsync<T>(string path, string token) => DesktopHttp.ReadAsync<T>(apps.OnPrem, path, token);
 
-    async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(apps.OnPrem).SendAsync(request, Cancel);
-    }
-
-    static async Task<Dictionary<string, string[]>> ProblemsAsync(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors")
-                .EnumerateObject().ToDictionary(p => p.Name, p => p.Value.EnumerateArray().Select(e => e.GetString()!).ToArray());
-        }
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
+    Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string token, object? body) => DesktopHttp.SendAsync(apps.OnPrem, method, path, token, body);
 }

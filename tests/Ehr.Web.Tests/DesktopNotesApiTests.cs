@@ -1,15 +1,12 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Ehr.Data.Accounts;
 using Ehr.Data.Audit;
-using Ehr.Domain.Patients;
-using Ehr.Testing;
 using Ehr.Web.Api.Desktop;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 using static Ehr.Web.Tests.Browser;
+using static Ehr.Web.Tests.DesktopHttp;
 using static Ehr.Web.Tests.NoteAddendumTests;
 
 namespace Ehr.Web.Tests;
@@ -19,7 +16,8 @@ namespace Ehr.Web.Tests;
 // withdrawing a visit summary. Each by the web page's rule (the domain service the page calls), with the page's words,
 // and recording what the page records: each flow is done once on the web and once through the API, by the same
 // clinician for two patients, and their audit rows compared. All data is synthetic.
-public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
+[Collection(DesktopCollections.Notes)]
+public class DesktopNotesApiTests(WebApps apps)
 {
     static string Notes(Guid patient) => $"/api/desktop/patients/{patient}/notes";
 
@@ -70,7 +68,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         }
 
         var since = DateTimeOffset.UtcNow;
-        var list = await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop), clinic.Token);
+        var list = await DesktopHttp.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop), clinic.Token);
 
         Assert.Equal([(draft, 2L)], list.Drafts.Select(d => (d.Id, d.Version)));
         var note = Assert.Single(list.Notes);
@@ -80,7 +78,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(["read clinical_drafts chart", "read clinical_notes chart", "read patients chart"], await EventsSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
 
         since = DateTimeOffset.UtcNow;
-        var shown = await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop) + "?sensitive=true", clinic.Token);
+        var shown = await DesktopHttp.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop) + "?sensitive=true", clinic.Token);
         Assert.Equal([sensitive, plain], shown.Notes.Select(n => n.Id));
         Assert.Equal((0, true), (shown.SensitiveHidden, shown.SensitiveShown));
         Assert.Equal(
@@ -104,7 +102,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         var since = DateTimeOffset.UtcNow;
         Assert.Equal(HttpStatusCode.OK, (await clinic.Session.Client.GetAsync(NotePath(clinic.Web, webNote), Cancel)).StatusCode);
         var webEvents = await EventsSinceAsync(clinic.Clinician.Id, clinic.Web, since);
-        var answer = await DesktopPatientsApiTests.ReadAsync<NoteAnswer>(apps.OnPrem, Note(clinic.Desktop, deskNote), clinic.Token);
+        var answer = await DesktopHttp.ReadAsync<NoteAnswer>(apps.OnPrem, Note(clinic.Desktop, deskNote), clinic.Token);
         Assert.Equal(webEvents, await EventsSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
 
         Assert.Equal((deskNote, "Dr. Desktop Note View", false, true, true), (answer.Note.Id, answer.Note.Signer, answer.Note.Sensitive, answer.Note.IsSigner, answer.OnPanel));
@@ -123,7 +121,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         since = DateTimeOffset.UtcNow;
         Assert.Equal(HttpStatusCode.OK, (await clinic.Session.Client.GetAsync(NotePath(clinic.Web, webNote) + "?sensitive=true", Cancel)).StatusCode);
         webEvents = await EventsSinceAsync(clinic.Clinician.Id, clinic.Web, since);
-        var shown = await DesktopPatientsApiTests.ReadAsync<NoteAnswer>(apps.OnPrem, Note(clinic.Desktop, deskNote) + "?sensitive=true", clinic.Token);
+        var shown = await DesktopHttp.ReadAsync<NoteAnswer>(apps.OnPrem, Note(clinic.Desktop, deskNote) + "?sensitive=true", clinic.Token);
         Assert.Equal(webEvents, await EventsSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
         Assert.Contains("read_sensitive patients visit-note", webEvents);
         Assert.Equal(2, shown.Addenda.Shown.Count);
@@ -195,7 +193,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         await AssertRefusedAsync(await PostAsync(Note(clinic.Desktop, deskNote) + "/sensitivity", clinic.Token, new { mark = true, reason }),
             HttpStatusCode.Conflict, "Already marked sensitive.");
         // Someone who neither marked it nor signed the note can't unmark it: the view says so, and the database refuses.
-        var view = await DesktopPatientsApiTests.ReadAsync<NoteAnswer>(apps.OnPrem, Note(clinic.Desktop, deskNote), colleagueToken);
+        var view = await DesktopHttp.ReadAsync<NoteAnswer>(apps.OnPrem, Note(clinic.Desktop, deskNote), colleagueToken);
         Assert.Equal((true, false, false), (view.Note.Sensitive, view.Note.MayUnmark, view.Note.IsSigner));
         Assert.Equal("Marked sensitive by Dr. Desktop Marks", view.Note.SensitivityChange!.Words);
         await AssertRefusedAsync(await PostAsync(Note(clinic.Desktop, deskNote) + "/sensitivity", colleagueToken, new { mark = false, reason }),
@@ -260,7 +258,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         var (webDraft, webPath) = await ReviewedDraftAsync(clinic.Session.Client, clinic.Web);
         var (deskDraft, _) = await ReviewedDraftAsync(clinic.Session.Client, clinic.Desktop);
 
-        var draft = await DesktopPatientsApiTests.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(clinic.Desktop, deskDraft), clinic.Token);
+        var draft = await DesktopHttp.ReadAsync<DraftAnswer>(apps.OnPrem, Draft(clinic.Desktop, deskDraft), clinic.Token);
         Assert.Equal((deskDraft, 2L, true, false, false), (draft.Id, draft.Version, draft.CanWrite, draft.OpenDictation, draft.DiscardAtTheClinic));
         Assert.Empty(draft.SigningProblems);
         Assert.Empty(draft.DiscardProblems);
@@ -282,7 +280,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         var signed = await AnswerAsync<DraftSigned>(await PostAsync(Draft(clinic.Desktop, deskDraft) + "/sign", clinic.Token, new { version = 2, confirmed = true }));
         Assert.Equal(webEvents, await WritesSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
         Assert.Single(webEvents, e => e.StartsWith("sign_note clinical_notes", StringComparison.Ordinal));
-        Assert.Contains(signed.NoteId, (await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop), clinic.Token)).Notes.Select(n => n.Id));
+        Assert.Contains(signed.NoteId, (await DesktopHttp.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop), clinic.Token)).Notes.Select(n => n.Id));
         await AssertRefusedAsync(await SendAsync(apps.OnPrem, HttpMethod.Get, Draft(clinic.Desktop, deskDraft), clinic.Token, null), HttpStatusCode.Conflict, "This note is signed.");
 
         // Discarding, from the Discard page and through the API.
@@ -304,7 +302,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Equal(webEvents, await WritesSinceAsync(clinic.Clinician.Id, clinic.Desktop, since));
         await AssertRefusedAsync(await SendAsync(apps.OnPrem, HttpMethod.Get, Draft(clinic.Desktop, deskDiscard), clinic.Token, null),
             HttpStatusCode.NotFound, "This draft isn't available. Check that the patient is in My patients and the draft is yours.");
-        Assert.DoesNotContain(deskDiscard, (await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop), clinic.Token)).Drafts.Select(d => d.Id));
+        Assert.DoesNotContain(deskDiscard, (await DesktopHttp.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(clinic.Desktop), clinic.Token)).Drafts.Select(d => d.Id));
         Assert.NotEqual(webDraft, webDiscard);
     }
 
@@ -340,7 +338,7 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
 
         Assert.Equal(0, await apps.AuditEventsAsync(AuditActions.Read, actorId: stranger.Id));
         Assert.Empty(await EventsSinceAsync(stranger.Id, owner.Desktop, DateTimeOffset.MinValue));
-        Assert.Single((await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(owner.Desktop), owner.Token)).Drafts);
+        Assert.Single((await DesktopHttp.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(owner.Desktop), owner.Token)).Drafts);
     }
 
     // Under emergency access the notes can be read, as the web chart lists them and the note page shows them; every
@@ -354,9 +352,9 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         var token = await apps.DesktopSignInAsync(apps.OnPrem, covering);
         await AnswerAsync<EmergencyAccessStarted>(await PostAsync($"/api/desktop/patients/{owner.Desktop}/emergency-access", token, new { reason = EmergencyAccessFlows.Reason }));
 
-        var list = await DesktopPatientsApiTests.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(owner.Desktop), token);
+        var list = await DesktopHttp.ReadAsync<NotesAnswer>(apps.OnPrem, Notes(owner.Desktop), token);
         Assert.Equal((note, false, 0), (Assert.Single(list.Notes).Id, list.OnPanel, list.Drafts.Count));
-        var view = await DesktopPatientsApiTests.ReadAsync<NoteAnswer>(apps.OnPrem, Note(owner.Desktop, note), token);
+        var view = await DesktopHttp.ReadAsync<NoteAnswer>(apps.OnPrem, Note(owner.Desktop, note), token);
         Assert.False(view.OnPanel);
 
         var writes = await EventsSinceAsync(covering.Id, owner.Desktop, DateTimeOffset.MinValue);
@@ -373,24 +371,9 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         Assert.All(after.Skip(writes.Count), e => Assert.Equal("read patients visit-note", e));
     }
 
-    // An administrator's token is refused, as at every patient route.
-    [Fact]
-    public async Task An_administrators_token_is_refused()
-    {
-        var admin = await apps.CreateStaffAsync("Desktop Notes Admin", StaffRoles.Admin);
-        var token = await apps.DesktopSignInAsync(apps.OnPrem, admin);
-        using var refused = await SendAsync(apps.OnPrem, HttpMethod.Get, Notes(Guid.NewGuid()), token, null);
-        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-        Assert.Equal("no-store", (await SendAsync(apps.OnPrem, HttpMethod.Get, Notes(Guid.NewGuid()), await apps.DesktopTokenAsync(), null)).Headers.CacheControl?.ToString());
-    }
-
     // "action table part" for each event by the account about the patient since the moment given, in the order recorded.
-    async Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) => await apps.QueryAsync(
-        """
-        SELECT action || ' ' || coalesce(table_name, '-') || ' ' || coalesce(part, '-') FROM ehr.audit_events
-        WHERE actor_id = @a AND patient_id = @p AND occurred_at >= @since ORDER BY 1
-        """,
-        ("a", actor), ("p", patient), ("since", since));
+    Task<List<string>> EventsSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
+        apps.AuditAsync("action || ' ' || coalesce(table_name, '-') || ' ' || coalesce(part, '-')", patient, actor, since);
 
     // The same, for the events that aren't reads: what a change records.
     async Task<List<string>> WritesSinceAsync(Guid actor, Guid patient, DateTimeOffset since) =>
@@ -410,34 +393,5 @@ public class DesktopNotesApiTests(WebApps apps) : IClassFixture<WebApps>
         }
     }
 
-    static async Task AssertFieldAsync(HttpResponseMessage response, string field, string problem)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            var errors = (await response.Content.ReadFromJsonAsync<JsonElement>(JsonSerializerOptions.Web, Cancel)).GetProperty("errors");
-            Assert.Equal([problem], errors.GetProperty(field).EnumerateArray().Select(e => e.GetString()));
-        }
-    }
-
     Task<HttpResponseMessage> PostAsync(string path, string token, object? body) => SendAsync(apps.OnPrem, HttpMethod.Post, path, token, body);
-
-    static async Task<HttpResponseMessage> SendAsync(WebApplicationFactory<Program> app, HttpMethod method, string path, string token, object? body)
-    {
-        using var request = new HttpRequestMessage(method, path)
-        {
-            Content = body is null ? null : JsonContent.Create(body, options: JsonSerializerOptions.Web),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return await CreateClient(app).SendAsync(request, Cancel);
-    }
-
-    static async Task<T> AnswerAsync<T>(HttpResponseMessage response)
-    {
-        using (response)
-        {
-            Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Cancel)}");
-            return (await response.Content.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, Cancel))!;
-        }
-    }
 }

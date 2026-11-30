@@ -1,4 +1,4 @@
-//! What opens the window's lock (the expansion plan's step 19a, Tahseen's 10a) when no server can check the password: a
+//! What opens the window's lock (Tahseen's 10a) when no server can check the password: a
 //! slow hash of it, Argon2id, kept in the encrypted store beside the offline charts, never the password itself. Written
 //! at each sign-in with both factors, cleared when the server ends the session, deleted at sign-out. Kept with it: the
 //! clinician's email, so the lock's full sign-in is for the same account; when that sign-in was made, by this computer's
@@ -304,7 +304,7 @@ mod tests {
     }
 
     /// TC-UC7-08: the count and the wait are kept in the database, so quitting the app doesn't reset them, and so are the
-    /// servers the sign-in was made with (step 19a's final review); the server's end of the session leaves only the email
+    /// servers the sign-in was made with; the server's end of the session leaves only the email
     /// and the servers; signing out leaves nothing.
     #[test]
     fn the_record_survives_reopening_and_goes_at_sign_out() {

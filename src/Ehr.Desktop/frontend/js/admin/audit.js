@@ -1,13 +1,12 @@
-// The Audit view, an administrator's, as the web's audit log (Areas/Clinical/Pages/Admin/Audit.cshtml): the events,
-// newest first, with the page's filters and "Older events"; patients by ID, never a value of patient data; times in
-// UTC, labeled "UTC". An emergency access's row leads to its review, a screen of this view (access.js). Asked of the
-// server each time (common.js).
+// The Audit view, as the web's audit log (Areas/Clinical/Pages/Admin/Audit.cshtml): patients by ID, never a value of
+// patient data; times in UTC, labeled. An emergency access's row leads to its review (access.js). Asked of the server
+// each time it's shown.
 
 import { byId, cell, dash, el, empty, failureNotice, link, loading, notice, showFields, table, tag } from '../dom.js';
 import { screens } from '../screens.js';
 import { utcTime } from '../time.js';
 import { openReview, partName } from './access.js';
-import { ask } from './common.js';
+import { ask } from '../tauri.js';
 
 const section = byId('audit');
 const filters = byId('audit-filters');
@@ -21,8 +20,7 @@ let loads = 0;
 // The filters as the form had them when "Show" was chosen, by the API's names; paging keeps them.
 let applied = {};
 
-// The filters that can be wrong say so beside themselves (showFields), WebKitGTK showing no message of its own: a
-// place for each one's message, tied to its control.
+// The filters check themselves (WebKitGTK draws no bubble): a place for each one's message, tied to its control.
 filters.noValidate = true;
 const filterNotice = el('div', { className: 'desktop-notices', hidden: true });
 filters.before(filterNotice);

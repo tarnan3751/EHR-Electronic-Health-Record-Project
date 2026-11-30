@@ -1,10 +1,7 @@
-// The chart's actions: what the other screens about one patient open from a chart in the Patients view (vital signs,
-// orders, notes and the rest, each in a folder of its own beside this one's). A module registers an action once, when
-// it loads (main.js imports it); the chart draws a link for each (what opens a screen is a link, docs/brand), and
-// following one opens that module's screen in place of the chart, under the patient's banner, which stays, so who the
-// screen is about is always in sight. The screen draws its own page head (backLink): the chart's is hidden meanwhile,
-// so there is one way back on the page. Imports only dom.js: the chart gives itself as the host (chart.js), so neither
-// imports the other's screens.
+// The chart's actions: the screens other modules open from a chart (vital signs, orders, notes, …). A module registers
+// its action once, as it loads; the chart draws a link for each, and following one opens that screen in place of the
+// chart, under the patient's banner, so who it is about stays in sight. The screen draws its own page head; the
+// chart's is hidden meanwhile. The chart gives itself as the host (chart.js), so neither imports the other.
 //
 //   registerChartAction({ id, label, open, panel, needsPanel })
 //     id      a name of its own, for openChartAction
@@ -12,25 +9,17 @@
 //     open    (patient, screen, params) => …, called when the link is followed: `patient` is { id, name, mrn, onPanel },
 //             onPanel false for a chart open only under emergency access;
 //             `params` is what openChartAction passed, or undefined
-//     panel   optional: the chart panel the link belongs to (allergies, medications, diagnoses, vitals, notes or
-//             visits), drawn where the web chart has it (in the panel's head, or the vital signs' at its foot); without
-//             one it goes in the chart's page head, with the chart's other screens; a panel the chart doesn't draw
-//             (such as "requests") means no link at all: the screen opens only from another, with openChartAction
-//     needsPanel optional: true for an action that only acts on a patient on the clinician's panel ("New order",
-//             "Book appointment", "Issue an enrollment code"), whose link the web chart leaves out under
-//             break-the-glass access (Chart.cshtml): the chart leaves it out then too. A screen that reads under the
-//             access (Orders, Messages, People who can see this record, Pre-visit forms) has none
+//     panel   optional: the chart panel the link belongs to (allergies, …, visits), else the chart's page head; a
+//             panel the chart doesn't draw (such as "requests") means no link: it opens only with openChartAction
+//     needsPanel optional: true for an action that acts only on a patient on the clinician's panel, left out under
+//             break-the-glass access, as the web chart does
 //
 //   screen, the place the action draws in:
-//     element          an empty <div>, shown in place of the chart. Draw there, with a heading (an <h2 tabindex="-1">)
-//                      to take the focus. It is emptied when the screen closes, the chart closes, another chart opens,
-//                      the view is left or the person signs out, so nothing about a patient stays in the page.
-//     backLink(words)  the way back to the chart for the screen's head (docs/brand: sc-back), "Back to chart" unless
-//                      other words are given
-//     close(options)   back to the chart, the focus on the patient's name; with { refresh: true } the chart is asked of
-//                      the server again, as after a write that changed what it shows
-//     isOpen()         false once this screen has closed or been replaced: an answer that arrives then is dropped,
-//                      never drawn
+//     element          an empty <div> in place of the chart, with an <h2 tabindex="-1"> to take the focus. Emptied
+//                      whenever the screen, the chart or the view closes, so nothing about a patient stays in the page.
+//     backLink(words)  the way back to the chart for the screen's head, "Back to chart" by default
+//     close(options)   back to the chart, the focus on the patient's name; { refresh: true } asks the server again
+//     isOpen()         false once this screen has closed or been replaced: a late answer is dropped
 //     beforeClose(ask) `ask()` is awaited before the screen closes by the chart's Back, another view or another
 //                      action (mayCloseChartAction); a false keeps the screen. A sign-out doesn't ask
 
