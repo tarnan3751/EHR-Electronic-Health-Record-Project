@@ -3,6 +3,7 @@
 import { byId, show } from './dom.js';
 import { renderOfflineAccess, setOfflineSigningOut } from './charts/panel.js';
 import { applyLock } from './lock.js';
+import { setPatientsSigningOut } from './patients/view.js';
 import { refresh } from './state.js';
 import { host } from './status.js';
 import { call, invoke } from './tauri.js';
@@ -32,14 +33,17 @@ signInForm.addEventListener('submit', async (event) => {
   await refresh();
 });
 
-// Signing out closes the offline charts, and anything typed on them goes. The lock offers it too.
+// Signing out closes the offline charts, and anything typed on them goes. The lock offers it too. Both views are cleared
+// before the server is asked, which can take a while, and so before the lock is taken away.
 async function signOut() {
   setOfflineSigningOut(true);
   renderOfflineAccess(false, false);
+  setPatientsSigningOut(true);
   try {
     await call('sign_out');
   } finally {
     setOfflineSigningOut(false);
+    setPatientsSigningOut(false);
     // The answer to the sign-out the person asked for, so it may take the lock away.
     applyLock(await invoke('lock_state'), true);
     await refresh();
