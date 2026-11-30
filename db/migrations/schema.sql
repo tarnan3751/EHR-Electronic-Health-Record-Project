@@ -2507,3 +2507,17 @@ VALUES ('20261128224003_DiscardClinicalDrafts', '10.0.13');
 
 COMMIT;
 
+START TRANSACTION;
+ALTER TABLE ehr.clinical_codes ADD commonness smallint NOT NULL DEFAULT 0;
+
+ALTER TABLE ehr.clinical_codes ADD search_keys character varying(300) NOT NULL DEFAULT '';
+
+ALTER TABLE ehr.clinical_codes ADD search_words tsvector GENERATED ALWAYS AS (CASE WHEN commonness > 0 THEN to_tsvector('simple'::regconfig, display::text || ' ' || search_keys::text) END) STORED;
+
+CREATE INDEX ix_clinical_codes_kind_commonness ON ehr.clinical_codes (kind, commonness) WHERE commonness > 0;
+
+INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
+VALUES ('20261129213751_CodeCommonness', '10.0.13');
+
+COMMIT;
+

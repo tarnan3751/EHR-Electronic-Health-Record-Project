@@ -238,7 +238,7 @@ public sealed record AppointmentDetail(Ehr.Domain.Scheduling.AppointmentEntry Ap
 // clinician, who may read patients; by ID alone for an admin, who may not), and where it came from.
 public sealed record InboxEntry(
     Guid Id, string Kind, string Summary, DateTimeOffset CreatedAt, DateTimeOffset? DoneAt, Guid? PatientId, string? PatientName, string? PatientMrn,
-    string? SourceTable, Guid? SourceId, bool Abnormal = false);
+    string? SourceTable, Guid? SourceId, bool Abnormal = false, DateTimeOffset? InForceUntil = null);
 
 public sealed record InboxPage(IReadOnlyList<InboxEntry> Items, bool More);
 

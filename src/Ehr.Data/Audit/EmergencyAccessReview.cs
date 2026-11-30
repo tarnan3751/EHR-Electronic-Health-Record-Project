@@ -62,3 +62,12 @@ public sealed class EmergencyAccessReviewConfiguration : IEntityTypeConfiguratio
         review.HasOne<StaffUser>().WithMany().HasForeignKey(r => r.ReviewerId).OnDelete(DeleteBehavior.Restrict);
     }
 }
+
+// ehr.emergency_access_in_force_until (db/policies/72-emergency-access-review.sql): until when an emergency access is
+// still in force, for an administrator; null once it has ended, and to anyone else. Only for queries, where EF Core
+// sends it to PostgreSQL (EhrDbContext maps it); called in .NET, it throws.
+public static class EmergencyAccessClock
+{
+    public static DateTimeOffset? InForceUntil(Guid? accessId) =>
+        throw new InvalidOperationException("EmergencyAccessClock.InForceUntil runs only inside a query, in the database.");
+}

@@ -1,15 +1,16 @@
 # SwiftChart
 
-SwiftChart is an electronic health record with a clinician web app, a patient portal and a desktop app for macOS and Windows. It is a course project. All data in it is synthetic, and it is not for clinical use.
+SwiftChart is an electronic health record with a clinician web app, a patient portal and a desktop app for macOS, Windows and Linux. It is a course project. All data in it is synthetic, and it is not for clinical use.
 
 One PostgreSQL 18 primary at the clinic owns every write. A cloud server serves off-site staff and the portal from a read-only replica, and dictation runs on models hosted at the clinic.
 
 ## Features
 
-- **Clinicians** search the clinic's patients, keep a panel, and work from a chart with allergies, medications, diagnoses, vital signs, results, notes and appointments. They sign orders with allergy and interaction checks, write and sign SOAP notes, dictate into a draft they review field by field, and work through the inbox, messages and refill requests.
+- **Clinicians** search the clinic's patients, keep a panel, and work from a chart with allergies, medications, diagnoses, vital signs, results, notes and appointments. They pick allergies, medications and diagnoses from standard code lists (UNII, RxNorm and ICD-10-CM), with the most common matches listed first. They sign orders with allergy and interaction checks, write and sign SOAP notes, and dictate into a draft they review field by field. They book appointments, check patients in from the schedule, and work through the inbox, messages and refill requests.
 - **Patients** register with a code from the clinic, then see their results, appointments and visit summaries, message the care team, request refills, fill in pre-visit forms, download their record, see who viewed it, and share access with a family member or carer.
-- **Administrators** manage staff accounts, read the audit log and review every break-the-glass access.
-- **The desktop app** gives a clinician Patients, Schedule, Inbox, Offline charts and Quick text, and an administrator Inbox, Staff, Audit and Quick text. A chart there has vital signs, allergies, medications and diagnoses, orders and results, refill requests, notes, messages, pre-visit forms, proxies, the portal enrollment code and break the glass. It works through the server's `/api/desktop` API; offline, it reads the charts it has downloaded and keeps drafts and recordings until a server answers.
+- **Administrators** manage staff accounts, revoke an account's desktop sign-ins, read the audit log, and review every break-the-glass access from their inbox.
+- **The desktop app** gives a clinician Patients, Schedule, Offline charts, Inbox and Quick text, and an administrator Inbox, Staff, Audit and Quick text. A chart there has vital signs, allergies, medications and diagnoses, orders and results, refill requests, notes, messages, pre-visit forms, proxies, the portal enrollment code, appointment booking and break the glass. It works through the server's `/api/desktop` API and syncs quick text through `/api/sync`. Offline, it reads the charts it has downloaded and keeps drafts and recordings until a server answers.
+- **Other systems** connect in two ways: a clinician's client reads a patient's record through a read-only FHIR R4 API, and a lab's system collects lab orders and files their results. A simulated lab plays that part in the local stack.
 
 [docs/features.md](docs/features.md) lists what is built and what isn't. Each use case has its own document (see [Documentation](#documentation)).
 
@@ -74,13 +75,13 @@ To stop the stack and keep its data, run `docker compose --profile "*" down` fro
 | Folder | Contents |
 |---|---|
 | `src/` | The web app (ASP.NET Core Razor Pages with htmx), its domain and data layers, the shared design library, the desktop app (Tauri 2), the dictation sidecar (Python) and the simulated lab |
-| `tests/` | Security, architecture, data and web tests, run against a real PostgreSQL 18 in a container |
+| `tests/` | Security, data and web tests, run against a real PostgreSQL 18 in a container, and architecture tests |
 | `db/` | EF Core migrations, hand-written policies (row-level security, triggers, roles, grants) and reference data |
 | `infra/` | The local server stack, the migration job, the backup image, monitoring, Tailscale rules and the deployment guide |
 | `bench/` | The synthetic clinic's seed and the render-time benchmark |
 | `eval/` | The dictation test set, its scoring and results |
 | `tools/` | Scripts for the brand tokens and the reference data |
-| `docs/` | Use cases, the brand guide, the expansion plan and the guides below |
+| `docs/` | Use cases, the brand guide, the expansion plan, release notes and the guides below |
 
 The full layout is in [docs/development.md](docs/development.md#repository-layout).
 
@@ -111,11 +112,11 @@ After changing `docs/brand/tokens.json`, the shared stylesheet, a font or a logo
 - [Synthetic data and the benchmark](docs/development.md#synthetic-data-and-the-benchmark)
 - [Continuous integration](docs/development.md#continuous-integration) and how changes reach `main`
 
-CI (`.github/workflows/ci.yml`) runs on every push. It builds and tests the web app, starts the local stack and rehearses a restore, builds the desktop app on macOS and Windows, runs the dictation tests and eval gate, and runs the render-time benchmark. `main` accepts only reviewed pull requests that pass it.
+CI (`.github/workflows/ci.yml`) runs on every push and on every pull request into `main`. It builds and tests the web app and checks its formatting and the brand files, starts the local stack and rehearses a restore, builds, tests and packages the desktop app on macOS, Windows and Linux, runs the dictation tests and eval gate, builds the dictation image for both architectures, and runs the render-time benchmark. `main` accepts only reviewed pull requests that pass it, and each commit on `main` that passes publishes the container images.
 
 ## Desktop app
 
-The desktop app (`src/Ehr.Desktop`) is a Tauri 2 app. It keeps quick text, offline charts, the patients and charts its Patients view last read, and unsent work in a SQLCipher database whose key is in the macOS Keychain, Windows Credential Manager or, on Linux, the Secret Service (GNOME Keyring or KDE Wallet). It syncs with the on-prem app, or with the cloud app when the clinic can't be reached, and makes every network call from Rust. With the stack running:
+The desktop app (`src/Ehr.Desktop`) is a Tauri 2 app. It keeps quick text, offline charts, the patients and charts its Patients view last read, and unsent work in a SQLCipher database. The database's key and the sign-in session are in the macOS Keychain, Windows Credential Manager or, on Linux, the Secret Service (GNOME Keyring or KDE Wallet). It syncs with the on-prem app, or with the cloud app when the clinic can't be reached, and makes every network call from Rust. With the stack running:
 
 ```
 cd src/Ehr.Desktop/src-tauri
@@ -126,7 +127,7 @@ cargo tauri dev
 
 ## Dictation
 
-Dictation runs on the clinic's server only. MedASR transcribes English, Whisper large-v3-turbo transcribes Spanish (experimental), and K2 Horizon 7B in llama.cpp sorts the transcript into Subjective, Objective, Assessment and Plan. The sidecar checks every proposed value against the transcript, and nothing goes into a note until the clinician accepts it. Listening to a visit is off unless the clinic turns it on. In the local stack, dictation is the `ai` profile.
+Dictation runs on the clinic's server only. MedASR transcribes English, Whisper large-v3-turbo transcribes Spanish (experimental), and K2 Horizon 7B in llama.cpp sorts the transcript into Subjective, Objective, Assessment and Plan. The sidecar checks every proposed value against the transcript, and nothing goes into a note until the clinician accepts it. Listening to a visit is off unless the clinic turns it on; the local stack turns it on. In the local stack, dictation is the `ai` profile.
 
 [docs/dictation.md](docs/dictation.md) covers the models, how the pipeline works, running the sidecar outside the stack, the eval and the [dictation server hardware](docs/dictation.md#dictation-server-hardware). [eval/README.md](eval/README.md) describes the test set.
 
@@ -174,7 +175,7 @@ Each is built for `linux/amd64` and `linux/arm64` and tagged `1.0.0` and `latest
 | [docs/development.md](docs/development.md) | Setup, running the apps, tests, database changes, the benchmark, CI |
 | [docs/configuration.md](docs/configuration.md) | Settings |
 | [docs/dictation.md](docs/dictation.md) | Dictation models, pipeline, eval and server hardware |
-| [docs/apis.md](docs/apis.md) | The FHIR API, the desktop API (patients and administration) and the lab interface |
+| [docs/apis.md](docs/apis.md) | The FHIR API, the desktop API and the lab interface |
 | [docs/desktop-install.md](docs/desktop-install.md) | Installing and updating the desktop app |
 | [infra/compose/README.md](infra/compose/README.md) | The local server stack |
 | [infra/deploy/README.md](infra/deploy/README.md) | Deploying to a clinic server and a cloud server |

@@ -28,6 +28,19 @@ public class ClinicalCode
 
     // For a diagnosis: its code is in a sensitive range (ehr.icd10cm_is_sensitive, db/policies/65-chart-lists.sql).
     public bool Sensitive { get; set; }
+
+    // How commonly a primary-care clinic picks it, from 9 (the commonest) down to 1, or 0 for the great many not on the
+    // curated list (db/reference/15-code-ranks.sql). The search offers a ranked name before an unranked one that
+    // matches what was typed as well. Curated from general clinical knowledge, not counted from use.
+    public short Commonness { get; set; }
+
+    // Other words clinicians type for a ranked code, "; " between them ("htn; high blood pressure"): abbreviations,
+    // brand names, plain words. Empty for most. From the same curated list.
+    public string SearchKeys { get; set; } = "";
+
+    // For a ranked code only, its name's and search keys' words, kept by the database so the search needn't work them
+    // out for every ranked code on every keystroke. Null for the rest.
+    public NpgsqlTypes.NpgsqlTsVector? SearchWords { get; set; }
 }
 
 public static class ClinicalCodeKind
@@ -81,5 +94,10 @@ public sealed class ClinicalCodeConfiguration : IEntityTypeConfiguration<Clinica
         code.HasIndex(c => new { c.Kind, c.DisplayKey }).HasOperators(null!, "text_pattern_ops");
         code.HasIndex(c => new { c.Kind, c.Code }).HasOperators(null!, "text_pattern_ops");
         code.HasIndex(c => c.Display).HasMethod("GIN").IsTsVectorExpressionIndex("simple");
+        code.Property(c => c.SearchKeys).HasMaxLength(300);
+        code.Property(c => c.SearchWords)
+            .HasComputedColumnSql("CASE WHEN commonness > 0 THEN to_tsvector('simple'::regconfig, display::text || ' ' || search_keys::text) END", stored: true);
+        // The ranked codes of a kind, a few hundred, which the search reads first, their search keys included.
+        code.HasIndex(c => new { c.Kind, c.Commonness }).HasFilter("commonness > 0");
     }
 }

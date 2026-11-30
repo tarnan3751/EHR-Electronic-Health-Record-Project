@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
+using NpgsqlTypes;
 
 #nullable disable
 
@@ -2025,6 +2026,10 @@ namespace Ehr.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("category");
 
+                    b.Property<short>("Commonness")
+                        .HasColumnType("smallint")
+                        .HasColumnName("commonness");
+
                     b.Property<string>("Display")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -2038,6 +2043,18 @@ namespace Ehr.Migrations
                         .HasColumnType("character varying(300)")
                         .HasColumnName("display_key")
                         .HasComputedColumnSql("lower(display)", true);
+
+                    b.Property<string>("SearchKeys")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("search_keys");
+
+                    b.Property<NpgsqlTsVector>("SearchWords")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("tsvector")
+                        .HasColumnName("search_words")
+                        .HasComputedColumnSql("CASE WHEN commonness > 0 THEN to_tsvector('simple'::regconfig, display::text || ' ' || search_keys::text) END", true);
 
                     b.Property<bool>("Sensitive")
                         .HasColumnType("boolean")
@@ -2056,6 +2073,10 @@ namespace Ehr.Migrations
                         .HasDatabaseName("ix_clinical_codes_kind_code");
 
                     NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex("Kind", "Code"), new[] { null, "text_pattern_ops" });
+
+                    b.HasIndex("Kind", "Commonness")
+                        .HasDatabaseName("ix_clinical_codes_kind_commonness")
+                        .HasFilter("commonness > 0");
 
                     b.HasIndex("Kind", "DisplayKey")
                         .HasDatabaseName("ix_clinical_codes_kind_display_key");

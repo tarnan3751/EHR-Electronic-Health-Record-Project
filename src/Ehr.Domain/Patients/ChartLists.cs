@@ -36,10 +36,14 @@ public sealed partial class ChartLists(EhrDbContext db)
 
     public static string DisplayOf(string? code, string display) => code == AllergyIntolerance.NoKnownAllergy ? NoKnownAllergies : display;
 
-    // Names of one kind that match what was typed: first those that start with it; then a diagnosis whose code starts
-    // with it; then those with words that start with each word typed ("diab mell" finds "Type 2 diabetes mellitus
-    // ..."). Each is an index lookup that stops at its first matches (ClinicalCodeConfiguration): there are about a
-    // hundred thousand names. Nothing for fewer than two characters.
+    // Names of one kind that match what was typed, the ones a clinician most likely means first. A name matches when it
+    // starts with what was typed; or each word typed starts a word of the name or of its search keys ("diab mell" finds
+    // "Type 2 diabetes mellitus ...", "htn" finds "Essential (primary) hypertension"); or, for a diagnosis, its code
+    // starts with it. CodeRanking orders them: broadly, a name or key that is exactly what was typed, then the ranked
+    // codes (the few hundred a primary-care clinic picks most, db/reference/15-code-ranks.sql) that are common or start
+    // with it, then the rest by how well they match, the plainer and shorter first. Each part of the search is an index
+    // lookup that stops at its first matches (ClinicalCodeConfiguration): there are about a hundred thousand names, but
+    // only a few hundred ranked ones. Nothing for fewer than two characters.
     public async Task<IReadOnlyList<ClinicalCode>> SearchAsync(string kind, string? typed, CancellationToken cancellationToken)
     {
         var key = typed?.Trim().ToLowerInvariant() ?? "";
@@ -48,30 +52,65 @@ public sealed partial class ChartLists(EhrDbContext db)
             return [];
         }
 
+        // Words of letters and digits only, so nothing typed can be read as the query's own syntax. A word of one
+        // character would match too much to be worth asking for on its own, but beside a longer one it tells "type 1
+        // diab" from "type 2 diab" and "vit d" from "vit b".
+        var all = Word().Matches(key).Select(match => match.Value).ToList();
+        var words = (all.Any(word => word.Length > 1) ? all : []).Take(6).ToList();
+        var query = words.Count > 0 ? string.Join(" & ", words.Select(word => word + ":*")) : null;
+        var starts = Like(key) + "%";
+        var code = Like(key.ToUpperInvariant()) + "%";
+        var byCode = kind == ClinicalCodeKind.Condition;
         var codes = db.ClinicalCodes.AsNoTracking().Where(c => c.Kind == kind);
-        var found = await codes.Where(c => EF.Functions.Like(c.DisplayKey, Like(key) + "%"))
-            .OrderBy(c => c.DisplayKey).ThenBy(c => c.Code).Take(Suggestions).ToListAsync(cancellationToken);
-        if (found.Count < Suggestions && kind == ClinicalCodeKind.Condition)
+
+        // One statement of up to four parts, each its own index lookup and limit. The ranked codes that match in any
+        // of the three ways, their search keys included.
+        var ranked = codes.Where(c => c.Commonness > 0);
+        ranked = query is null
+            ? ranked.Where(c => EF.Functions.Like(c.DisplayKey, starts) || (byCode && EF.Functions.Like(c.Code, code)))
+            : ranked.Where(c => EF.Functions.Like(c.DisplayKey, starts) || (byCode && EF.Functions.Like(c.Code, code))
+                || c.SearchWords!.Matches(EF.Functions.ToTsQuery("simple", query)));
+        var candidates = ranked.OrderByDescending(c => c.Commonness).ThenBy(c => c.DisplayKey).Take(RankedCandidates)
+            // Then any name that starts with it.
+            .Concat(codes.Where(c => EF.Functions.Like(c.DisplayKey, starts)).OrderBy(c => c.DisplayKey).ThenBy(c => c.Code).Take(Suggestions));
+        if (byCode)
         {
-            Add(await codes.Where(c => EF.Functions.Like(c.Code, Like(key.ToUpperInvariant()) + "%"))
-                .OrderBy(c => c.Code).Take(Suggestions).ToListAsync(cancellationToken));
+            // A diagnosis whose code starts with it, the shortest codes first: a category's plain code ("K50.90")
+            // before its long run of subdivisions.
+            candidates = candidates.Concat(codes.Where(c => EF.Functions.Like(c.Code, code)).OrderBy(c => c.Code.Length).ThenBy(c => c.Code).Take(Suggestions));
+
+            // A diagnosis's plain form, which ICD-10-CM names "..., unspecified" or "Unspecified ...": it sorts after
+            // the dozens of named sites and sides that start the same way ("Cellulitis of face", ...), so it is looked
+            // up by those two spellings, each from the start of the name.
+            var named = Like(key) + ",%";
+            var unspecified = "unspecified " + Like(key) + "%";
+            candidates = candidates
+                .Concat(codes.Where(c => EF.Functions.Like(c.DisplayKey, named)).OrderBy(c => c.DisplayKey).Take(Plain))
+                .Concat(codes.Where(c => EF.Functions.Like(c.DisplayKey, unspecified)).OrderBy(c => c.DisplayKey).Take(Plain));
         }
 
-        // Words of letters and digits only, so nothing typed can be read as the query's own syntax; a word of one
-        // character would match too much to be worth asking for.
-        var words = Word().Matches(key).Select(match => match.Value).Where(word => word.Length > 1).Take(6).ToList();
-        if (found.Count < Suggestions && words.Count > 0)
+        var found = new List<ClinicalCode>();
+        Add(await candidates.ToListAsync(cancellationToken));
+
+        // An unranked name with only the words typed comes after every unranked one that starts with them, so it is
+        // looked for only when those leave room.
+        if (found.Count < Suggestions && query is not null)
         {
-            var query = string.Join(" & ", words.Select(word => word + ":*"));
             Add(await codes.Where(c => EF.Functions.ToTsVector("simple", c.Display).Matches(EF.Functions.ToTsQuery("simple", query)))
                 .OrderBy(c => c.DisplayKey.Length).ThenBy(c => c.DisplayKey).ThenBy(c => c.Code).Take(Suggestions).ToListAsync(cancellationToken));
         }
 
-        return found;
+        return [.. CodeRanking.Order(found, key).Take(Suggestions)];
 
         void Add(List<ClinicalCode> more) =>
-            found.AddRange(more.Where(code => found.All(have => (have.System, have.Code) != (code.System, code.Code))).Take(Suggestions - found.Count));
+            found.AddRange(more.Where(code => found.All(have => (have.System, have.Code) != (code.System, code.Code))));
     }
+
+    // How many ranked matches are read: enough for every strength of a few common drugs that start the same way.
+    const int RankedCandidates = 60;
+
+    // How many plain forms of a diagnosis are read.
+    const int Plain = 5;
 
     [System.Text.RegularExpressions.GeneratedRegex("[a-z0-9]+")]
     private static partial System.Text.RegularExpressions.Regex Word();

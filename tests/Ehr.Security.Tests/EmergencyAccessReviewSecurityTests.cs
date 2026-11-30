@@ -8,7 +8,8 @@ namespace Ehr.Security.Tests;
 
 // The expansion plan's step 18 (UC 24, proposed FR-64): what the database holds an emergency access's review to, as the
 // runtime roles, whatever the app does (db/policies/72-emergency-access-review.sql, 30-rls.sql, 70-inbox.sql). Each
-// grant reaches every administrator but the clinician who used it and the disabled; a failure there never refuses the
+// grant reaches every administrator but the clinician who used it and the disabled, and an account that becomes a
+// reviewer later gets the waiting ones at once; a failure there never refuses the
 // access, leaves a trace with no patient data, and the migration job's sweep makes up for it; a review is an
 // administrator's, not the clinician's own, once the access has ended, with an outcome and a note, once and for good,
 // its who and when the database's; it closes every administrator's item, which nothing else does; only administrators
@@ -53,6 +54,17 @@ public class EmergencyAccessReviewSecurityTests(MigratedDatabase database) : ICl
             ("id", access), ("reviewer", admin), ("outcome", outcome), ("note", note));
 
     static async Task<PostgresException> RefusedAsync(Func<Task> act) => await Assert.ThrowsAsync<PostgresException>(act);
+
+    // An administrator whose items failed when it became one: its Admin role given with the triggers off, as the
+    // accesses from before the step are written.
+    async Task<Guid> AdminTheTriggersMissedAsync()
+    {
+        var admin = await Accounts.StaffAsync(database, StaffRoles.Clinician);
+        await Accounts.ExecuteAsync(database.SuperuserConnectionString, null,
+            "SET LOCAL session_replication_role = replica; UPDATE ehr.staff_users SET roles = ARRAY['Admin'] WHERE id = @id",
+            ("id", admin));
+        return admin;
+    }
 
     // The migration job's run of the step's policies, the sweep at its end.
     Task SweepAsync() => MigratedDatabase.ExecuteAsync(database.OwnerConnectionString,
@@ -242,7 +254,7 @@ public class EmergencyAccessReviewSecurityTests(MigratedDatabase database) : ICl
             ("waiting", waiting), ("reviewed", reviewed), ("patient", patient), ("clinician", clinician));
         await ReviewAsync(admin, reviewed);
         Assert.Empty(await ItemsAsync(waiting));
-        var later = await Accounts.StaffAsync(database, StaffRoles.Admin);
+        var later = await AdminTheTriggersMissedAsync();
 
         await SweepAsync();
         var items = await ItemsAsync(waiting);
@@ -263,7 +275,7 @@ public class EmergencyAccessReviewSecurityTests(MigratedDatabase database) : ICl
         var clinician = await Accounts.StaffAsync(database, StaffRoles.Clinician);
         var admin = await Accounts.StaffAsync(database, StaffRoles.Admin);
         var (access, _) = await AccessAsync(clinician);
-        var latecomer = await Accounts.StaffAsync(database, StaffRoles.Admin);
+        var latecomer = await AdminTheTriggersMissedAsync();
 
         await using var reviewing = new NpgsqlConnection(App);
         await reviewing.OpenAsync(Cancel);
@@ -292,5 +304,50 @@ public class EmergencyAccessReviewSecurityTests(MigratedDatabase database) : ICl
 
         Assert.DoesNotContain(latecomer, (await ItemsAsync(access)).Keys);
         Assert.All((await ItemsAsync(access)).Values, Assert.True);
+    }
+
+    // An account that becomes a reviewer after an access gets it at once, not at the migration job's next run: created
+    // as an administrator, or given the Admin role through the app role, as the Staff page does. Never its own access,
+    // never a reviewed one, and never twice; a review closes its item as every other.
+    [Fact]
+    public async Task An_account_that_becomes_a_reviewer_gets_each_waiting_access_at_once_but_its_own()
+    {
+        var reviewer = await Accounts.StaffAsync(database, StaffRoles.Admin);
+        var clinician = await Accounts.StaffAsync(database, StaffRoles.Clinician);
+        var other = await Accounts.StaffAsync(database, StaffRoles.Clinician);
+        var (own, _) = await AccessAsync(clinician);
+        var (others, _) = await AccessAsync(other);
+        var (reviewed, _) = await AccessAsync(other);
+        await ReviewAsync(reviewer, reviewed);
+
+        var created = await Accounts.StaffAsync(database, StaffRoles.Admin);
+        Assert.False((await ItemsAsync(own))[created]);
+        Assert.False((await ItemsAsync(others))[created]);
+        Assert.DoesNotContain(created, (await ItemsAsync(reviewed)).Keys);
+
+        await Accounts.ExecuteAsync(App, reviewer,
+            "UPDATE ehr.staff_users SET roles = ARRAY['Clinician', 'Admin'] WHERE id = @id", ("id", clinician));
+        Assert.DoesNotContain(clinician, (await ItemsAsync(own)).Keys);
+        Assert.False((await ItemsAsync(others))[clinician]);
+        Assert.DoesNotContain(clinician, (await ItemsAsync(reviewed)).Keys);
+
+        // Changed again, and disabled and enabled: still one item each.
+        await Accounts.ExecuteAsync(App, reviewer,
+            "UPDATE ehr.staff_users SET roles = roles, lockout_end = NULL WHERE id = ANY(@ids)", ("ids", new[] { created, clinician }));
+        await Accounts.LockOutAsync(database, created);
+        await Accounts.ExecuteAsync(App, reviewer, "UPDATE ehr.staff_users SET lockout_end = NULL WHERE id = @id", ("id", created));
+        Assert.Equal(["1 1 1"], await AsSuperuserAsync(
+            """
+            SELECT count(*) FILTER (WHERE recipient_id = @created AND source_id = @own) || ' ' ||
+                   count(*) FILTER (WHERE recipient_id = @created AND source_id = @others) || ' ' ||
+                   count(*) FILTER (WHERE recipient_id = @clinician AND source_id = @others)
+            FROM ehr.inbox_items WHERE source_table = 'break_glass_accesses'
+            """,
+            ("created", created), ("clinician", clinician), ("own", own), ("others", others)));
+
+        await ReviewAsync(reviewer, others);
+        var items = await ItemsAsync(others);
+        Assert.True(items[created]);
+        Assert.True(items[clinician]);
     }
 }

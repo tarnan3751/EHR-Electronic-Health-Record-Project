@@ -185,5 +185,9 @@ public class EhrDbContext(DbContextOptions<EhrDbContext> options) : DbContext(op
         // The name search's functions on what was typed (NameKeys).
         modelBuilder.HasDbFunction(typeof(NameKeys).GetMethod(nameof(NameKeys.Lower))!).HasName("lower").IsBuiltIn();
         modelBuilder.HasDbFunction(typeof(NameKeys).GetMethod(nameof(NameKeys.After))!).HasName("name_key_after").HasSchema(Schema);
+
+        // Until when an emergency access is in force, for the inbox (EmergencyAccessClock).
+        modelBuilder.HasDbFunction(typeof(Audit.EmergencyAccessClock).GetMethod(nameof(Audit.EmergencyAccessClock.InForceUntil))!)
+            .HasName("emergency_access_in_force_until").HasSchema(Schema);
     }
 }

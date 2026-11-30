@@ -1053,14 +1053,16 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
                 : mine.OrderByDescending(i => i.Kind == Ehr.Data.Inbox.InboxItemKind.FormAlert).ThenBy(i => i.CreatedAt).ThenBy(i => i.Id);
         var rows = administrator
             ? await ordered.Take(limit + 1)
-                .Select(item => new InboxEntry(item.Id, item.Kind, item.Summary, item.CreatedAt, item.DoneAt, item.PatientId, null, null, item.SourceTable, item.SourceId))
+                .Select(item => new InboxEntry(item.Id, item.Kind, item.Summary, item.CreatedAt, item.DoneAt, item.PatientId, null, null, item.SourceTable, item.SourceId,
+                    false, item.Kind == Ehr.Data.Inbox.InboxItemKind.EmergencyAccessReview && item.DoneAt == null ? EmergencyAccessClock.InForceUntil(item.SourceId) : null))
                 .ToListAsync(cancellationToken)
             : await (
                 from item in ordered.Take(limit + 1)
                 join patient in db.Patients on item.PatientId equals patient.Id into patients
                 from patient in patients.DefaultIfEmpty()
                 select new InboxEntry(item.Id, item.Kind, item.Summary, item.CreatedAt, item.DoneAt, item.PatientId,
-                    patient == null ? null : patient.FamilyName + ", " + patient.GivenName, patient == null ? null : patient.Mrn, item.SourceTable, item.SourceId))
+                    patient == null ? null : patient.FamilyName + ", " + patient.GivenName, patient == null ? null : patient.Mrn, item.SourceTable, item.SourceId,
+                    false, item.Kind == Ehr.Data.Inbox.InboxItemKind.EmergencyAccessReview && item.DoneAt == null ? EmergencyAccessClock.InForceUntil(item.SourceId) : null))
                 .ToListAsync(cancellationToken);
         var items = rows.Select(i => i with { Abnormal = i.SourceId is { } source && abnormal.Contains(source) }).ToList();
         items = [.. done
@@ -1079,10 +1081,12 @@ public sealed partial class PhiReader(EhrDbContext db, AuditRecorder audit, User
         return new InboxPage(items, more);
     }
 
-    // How many items in the signed-in staff member's inbox still need action, for the app bar. A number about their
-    // own work, which says nothing about any patient: not a recorded read.
+    // How many items in the signed-in staff member's inbox can be acted on now, for the app bar. An emergency access
+    // still in force isn't counted yet: it is reviewed only once it has ended (the list says until when it runs). A
+    // number about their own work, which says nothing about any patient: not a recorded read.
     public Task<int> InboxCountAsync(CancellationToken cancellationToken) =>
-        db.InboxItems.CountAsync(i => i.RecipientId == user.UserId && i.DoneAt == null, cancellationToken);
+        db.InboxItems.CountAsync(i => i.RecipientId == user.UserId && i.DoneAt == null
+            && !(i.Kind == Ehr.Data.Inbox.InboxItemKind.EmergencyAccessReview && EmergencyAccessClock.InForceUntil(i.SourceId) != null), cancellationToken);
 
     const string DraftsTable = "clinical_drafts";
 

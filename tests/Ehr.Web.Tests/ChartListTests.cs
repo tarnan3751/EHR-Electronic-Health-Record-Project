@@ -41,8 +41,9 @@ public class ChartListTests(WebApps apps) : IClassFixture<WebApps>
     internal static async Task<Guid> IdAsync(WebApps apps, string table, Guid patient) =>
         Guid.Parse((await RowsAsync(apps, table, patient, "id::text", "id")).Single());
 
-    // The search offers names that start with what was typed first, then names with a word that does, and a diagnosis
-    // by its code; it reads nothing about a patient, so it records nothing; and only clinicians reach it.
+    // The search offers names that start with what was typed or have words that do, a diagnosis by its code too, the
+    // common ones a clinician means first (CodeSearchRankingTests measures how well); it reads nothing about a patient,
+    // so it records nothing; and only clinicians reach it.
     [Fact]
     public async Task The_code_search_offers_matching_names_and_is_for_clinicians_only()
     {
@@ -64,6 +65,18 @@ public class ChartListTests(WebApps apps) : IClassFixture<WebApps>
         Assert.Contains("value=\"Type 2 diabetes mellitus without complications\"",
             await session.Client.GetStringAsync("/codes?kind=condition&q=diab+mell+without+compl+type+2", Cancel));
         Assert.Contains("[Lipitor]", await session.Client.GetStringAsync("/codes?kind=medication&q=lipitor+20", Cancel));
+        // The common name first: a word inside the name, an abbreviation, a short start.
+        foreach (var (kind, typed, first) in new[]
+        {
+            ("condition", "hypert", "Essential (primary) hypertension"), ("condition", "htn", "Essential (primary) hypertension"),
+            ("condition", "diab", "Type 2 diabetes mellitus without complications"), ("allergen", "pen", "Penicillin G"),
+            ("medication", "lis", "lisinopril 5 MG Oral Tablet"),
+        })
+        {
+            var options = await session.Client.GetStringAsync($"/codes?kind={kind}&q={typed}", Cancel);
+            Assert.StartsWith($"<option value=\"{first}\"", options[options.IndexOf("<option", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        }
+
         // What is typed is never read as the search's own syntax.
         Assert.DoesNotContain("<option", await session.Client.GetStringAsync("/codes?kind=condition&q=" + Uri.EscapeDataString("zz:* | !a & (b"), Cancel));
         // Too little typed, an unknown kind, and LIKE's own characters: nothing.

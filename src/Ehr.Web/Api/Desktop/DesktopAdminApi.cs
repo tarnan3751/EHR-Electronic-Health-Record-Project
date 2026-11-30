@@ -277,7 +277,7 @@ public static class DesktopAdminApi
                 item.Kind == InboxItemKind.EmergencyAccessReview && item.SourceTable == "break_glass_accesses" ? item.SourceId : null,
                 item.Kind == InboxItemKind.UnroutedResult && item.SourceTable == "orders" && item.DoneAt is null
                     ? "Ask a clinician to add this patient to their patients and acknowledge the results."
-                    : null))],
+                    : item.InForceUntil is { } until ? InboxModel.InForce(clinic, until) : null))],
             page.More,
             InboxModel.Limit,
             clinic.Id));
