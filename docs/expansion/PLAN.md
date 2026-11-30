@@ -129,7 +129,7 @@ Statuses: not started, in progress, done, blocked (with the reason in Notes).
 
 **The other surfaces**
 - **Off-site:** reads work through the cloud copy and changes are forwarded (`src/Ehr.Web/Forwarding`). While the clinic's server is unreachable, the new feature's save actions are hidden with an explanation. Add the feature to the off-site tests (`OffSiteOutageTests.cs`, `CloudForwardingTests.cs`, and `ShownIfNotSaved` for free text a person typed).
-- **Desktop:** if a feature adds chart data, decide whether the offline copy needs it, update the offline copy (`/api/desktop/offline-panel`, `PhiReader.OfflinePanelAsync`, `src/Ehr.Desktop/src-tauri/src/charts.rs`, `frontend/app.js`), and keep NFR-02.
+- **Desktop:** if a feature adds chart data, decide whether the offline copy needs it, update the offline copy (`/api/desktop/offline-panel`, `PhiReader.OfflinePanelAsync`, `src/Ehr.Desktop/src-tauri/src/charts.rs`, `frontend/js/charts/`), and keep NFR-02.
 
 **Tests and docs**
 - **Test cases:**

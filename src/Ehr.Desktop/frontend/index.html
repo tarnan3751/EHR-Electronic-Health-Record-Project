@@ -9,7 +9,8 @@
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/ehr.css">
   <link rel="stylesheet" href="app.css">
-  <script src="app.js" defer></script>
+  <!-- The page's logic, as native ES modules from this folder (js/main.js says how they fit together). -->
+  <script type="module" src="js/main.js"></script>
 </head>
 <body class="sc-app sc-app--clinician">
   <!-- The app bar (docs/brand: AppBar, ConnectionStatus): whether changes can reach the clinic's server is always in
@@ -19,7 +20,7 @@
       <img class="sc-appbar__logo" src="img/swiftchart-lockup-reversed.png" alt="SwiftChart" width="105" height="24">
     </div>
     <!-- The two views (docs/brand: AppBar), shown while someone is signed in: the work on the left and Quick text,
-         the clinician's own, on the right, as in the web app. app.js shows the one chosen, and offers Offline charts
+         the clinician's own, on the right, as in the web app. js/views.js shows the one chosen, and offers Offline charts
          to a clinician only: an administrator's sign-in has Quick text alone. -->
     <nav id="views" class="sc-appbar__nav" aria-label="Main" hidden>
       <a class="sc-appbar__link" href="#charts" data-view="charts-view">Offline charts</a>
@@ -40,7 +41,7 @@
     <p id="sync-problem" class="sc-notice sc-notice--warning" hidden></p>
 
     <!-- An update, offered only while the window is unlocked and nothing is recording (the expansion plan's step 20;
-         src-tauri/src/updates.rs). Its words are set by app.js. -->
+         src-tauri/src/updates.rs). Its words are set by js/status.js. -->
     <section id="update" aria-label="Update" hidden>
       <p id="update-text" class="sc-notice sc-notice--info" role="status"></p>
       <div class="sc-actions">
@@ -138,7 +139,7 @@
       <p id="offline-sign-in" class="sc-notice sc-notice--info" hidden>Offline charts unavailable. Sign out and sign in again.</p>
     </section>
 
-    <!-- Quick text, the second view. Signed out, the page is the sign-in alone (app.js, renderViews). -->
+    <!-- Quick text, the second view. Signed out, the page is the sign-in alone (js/views.js). -->
     <section id="phrases" hidden>
       <h1 tabindex="-1">Quick text</h1>
       <p class="sc-lede">Reusable phrases, shared across the clinic. In a draft, type a shortcut and a space to insert its text.</p>
@@ -174,8 +175,8 @@
   </main>
 
   <!-- The lock (the expansion plan's step 19a). While it's up the body has desktop-locked: the app bar and the page are
-       inert and out of sight (app.js, app.css), kept exactly as they were, and this fills the window. Its words are set
-       by app.js from what the Rust side says (src-tauri/src/lock.rs). -->
+       inert and out of sight (js/lock.js, app.css), kept exactly as they were, and this fills the window. Its words are set
+       by js/lock.js from what the Rust side says (src-tauri/src/lock.rs). -->
   <div id="lock" class="desktop-lock" role="dialog" aria-modal="true" aria-labelledby="lock-title" hidden>
     <form id="lock-form" class="sc-form sc-card desktop-card desktop-lock__form">
       <p class="sc-brandmark">
@@ -207,7 +208,7 @@
 
   <!-- Everything SwiftChart kept on this computer was deleted, after an administrator revoked its sign-in (the expansion
        plan's step 20; src-tauri/src/wipe.rs). The page was loaded again, so nothing it showed is kept; this fills the
-       window as the lock does, and its words are set by app.js. -->
+       window as the lock does, and its words are set by js/lock.js. -->
   <div id="deleted" class="desktop-lock" role="dialog" aria-modal="true" aria-labelledby="deleted-title" hidden>
     <div class="sc-form sc-card desktop-card desktop-lock__form">
       <p class="sc-brandmark">

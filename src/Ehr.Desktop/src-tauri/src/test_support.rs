@@ -1,0 +1,96 @@
+//! What more than one module's tests use: a fake HTTP server on a free local port, and an address where nothing
+//! listens. Built for the tests only (main.rs).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+
+/// A status for `FakeServer` to close the connection without answering.
+pub const HANG_UP: u16 = 0;
+/// A status for `FakeServer` to answer 401 saying the sign-in's 12 hours are over, as DesktopTokenHandler does.
+pub const SIGN_IN_ENDED: u16 = 1401;
+/// A status for `FakeServer` to answer 401 saying an administrator revoked the sign-in, as DesktopTokenHandler does.
+pub const REVOKED_STATUS: u16 = 2401;
+
+/// One request as the fake server saw it: the method and path, the Authorization header, then the body.
+pub type Request = (String, Option<String>, String);
+
+/// An HTTP server on a free local port that answers each request with `respond`'s status and JSON.
+pub struct FakeServer {
+    pub url: String,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+impl FakeServer {
+    pub fn start(respond: impl Fn(&Request) -> (u16, String) + Send + 'static) -> FakeServer {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&requests);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let stream = stream.unwrap();
+                let request = read_request(&stream);
+                let (status, json) = respond(&request);
+                seen.lock().unwrap().push(request);
+                if status == HANG_UP {
+                    continue;
+                }
+                let (status, header) = match status {
+                    SIGN_IN_ENDED => (401, "Ehr-Sign-In: ended\r\n"),
+                    REVOKED_STATUS => (401, "Ehr-Sign-In: revoked\r\n"),
+                    _ => (status, ""),
+                };
+                write!(
+                    &stream,
+                    "HTTP/1.1 {status} Fake\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{json}",
+                    json.len()
+                )
+                .unwrap();
+            }
+        });
+        FakeServer { url, requests }
+    }
+
+    pub fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+/// Reads one request from `stream`, as `FakeServer` does.
+pub fn read_request(stream: &TcpStream) -> Request {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let mut length = 0;
+    let mut authorization = None;
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        if header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap();
+            } else if name.eq_ignore_ascii_case("authorization") {
+                authorization = Some(value.trim().to_owned());
+            }
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let method_and_path = line.rsplit_once(' ').unwrap().0.to_owned();
+    (
+        method_and_path,
+        authorization,
+        String::from_utf8(body).unwrap(),
+    )
+}
+
+/// An address where nothing is listening.
+pub fn nothing_there() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}", listener.local_addr().unwrap())
+}
