@@ -12,7 +12,7 @@
 //   chart-editing/lists.js, chart-editing/flow.js, patients/actions.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
-//   charts/state.js, state.js, tauri.js, time.js, dom.js
+//   charts/state.js, inbox/count.js, state.js, tauri.js, time.js, dom.js
 // The screens build elements with dom.js and write dates with time.js (their head comments list what they offer).
 // Nothing imports main.js: a module that needs a redraw calls refresh() from state.js.
 
@@ -29,6 +29,7 @@ import { holdLock } from './charts/recording.js';
 import './chart-access/index.js';
 // The chart's orders, results and refill requests, registered as its actions when this loads.
 import './orders/view.js';
+import { clearInboxCount, countInbox } from './inbox/count.js';
 import { locked, setRefresh } from './state.js';
 import { call, invoke, listen, setOnStopped } from './tauri.js';
 // The chart's vital signs and lists screens, which register their chart actions as they load.
@@ -63,6 +64,10 @@ async function refresh() {
     renderSignIn(view);
     // Each view draws its part, in the registry's order (views.js).
     for (const each of views) each.render?.(view, signedIn);
+    // The app bar's inbox count, asked again on every redraw: a sign-in, the lock opening, each sync round's "changed".
+    // Offline, none is shown: the last number may no longer be true.
+    if (signedIn && view.status.server != null) countInbox();
+    else clearInboxCount();
   }
 }
 

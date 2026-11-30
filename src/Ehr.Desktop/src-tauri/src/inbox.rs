@@ -60,6 +60,13 @@ pub struct InboxOpens {
     pub fragment: Option<String>,
 }
 
+/// The app bar's count: how many items in the account's own inbox still need action, `{ "waiting": n }`, for a
+/// clinician or an administrator alike, the number the web's app bar shows.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct InboxCount {
+    pub waiting: i64,
+}
+
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub struct InboxItemDone {
     pub id: Uuid,
@@ -151,6 +158,18 @@ async fn items(sync: &Sync, done: bool) -> Result<ClinicianInbox, Failed> {
     get(sync, "load the inbox", &path).await
 }
 
+/// The app bar's count, for whichever role the session has (`Role::Staff`): the server answers a clinician's, an
+/// administrator's and a both-roles token alike. Asked only when the page asks; nothing here polls.
+async fn count(sync: &Sync) -> Result<InboxCount, Failed> {
+    asking::get(
+        sync,
+        Role::Staff,
+        "count the inbox",
+        &format!("{INBOX}/count"),
+    )
+    .await
+}
+
 async fn mark_done(sync: &Sync, id: Uuid) -> Result<InboxItemDone, Failed> {
     post(sync, "mark it done", &format!("{INBOX}/{id}/done"), NO_BODY).await
 }
@@ -199,6 +218,11 @@ pub async fn inbox_items(
     done: bool,
 ) -> Result<ClinicianInbox, Failed> {
     asked!(app, handle, |sync| items(sync, done))
+}
+
+#[tauri::command]
+pub async fn inbox_count(app: State<'_, App>, handle: AppHandle) -> Result<InboxCount, Failed> {
+    asked!(app, handle, |sync| count(sync))
 }
 
 #[tauri::command]
@@ -290,6 +314,7 @@ mod tests {
         let (method_and_path, _, _) = request;
         let (method, path) = method_and_path.split_once(' ').unwrap();
         let answer = match (method, path) {
+            ("GET", "/api/desktop/inbox/count") => json!({ "waiting": 3 }),
             ("GET", path) if path.starts_with(INBOX) => json!({ "items": [{
                 "id": ITEM, "kind": "message", "kindName": "Message", "summary": "A patient sent a message",
                 "createdAt": "2026-11-28T10:00:00+00:00", "doneAt": null, "patientId": PATIENT,
@@ -327,6 +352,10 @@ mod tests {
         );
         assert_eq!(opens.fragment, None);
         items(&sync, true).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(count(&sync).await.unwrap()).unwrap(),
+            json!({ "waiting": 3 })
+        );
         assert_eq!(mark_done(&sync, item()).await.unwrap().id, item());
         let listed = conversations(&sync, patient()).await.unwrap();
         assert!(listed.may_write && listed.threads[0].new);
@@ -345,6 +374,7 @@ mod tests {
         let expected = [
             ("GET /api/desktop/inbox".to_owned(), none()),
             ("GET /api/desktop/inbox?done=true".to_owned(), none()),
+            ("GET /api/desktop/inbox/count".to_owned(), none()),
             (format!("POST /api/desktop/inbox/{ITEM}/done"), none()),
             (
                 format!("GET /api/desktop/patients/{PATIENT}/messages"),
@@ -374,8 +404,8 @@ mod tests {
         }
     }
 
-    /// This screen's requests go through asking.rs as Role::Clinician: an administrator's session is refused, with
-    /// nothing sent.
+    /// This screen's requests go through asking.rs as Role::Clinician, and the app bar's count as Role::Staff: an
+    /// administrator's session is refused the screen's, with nothing sent, and has its count asked.
     #[tokio::test]
     async fn only_a_clinicians_session_is_sent() {
         let server = FakeServer::start(the_api);
@@ -395,5 +425,10 @@ mod tests {
             refused
         );
         assert!(server.requests().is_empty(), "nothing sent");
+
+        assert_eq!(count(&admin).await.unwrap(), InboxCount { waiting: 3 });
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, "GET /api/desktop/inbox/count");
     }
 }

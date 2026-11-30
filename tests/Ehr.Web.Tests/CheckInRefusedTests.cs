@@ -29,6 +29,9 @@ public class CheckInRefusedTests(WebApps apps) : IClassFixture<WebApps>
             await refuse.ExecuteNonQueryAsync(Cancel);
         }
 
+        // On the appointment's day, the only one it can be checked in on: the app's clock at its start, signed in again.
+        AppointmentTests.SetClock(apps, AppointmentTests.At(AppointmentTests.Day(5), "09:00"));
+        session = await SignInAsync(apps.OnPrem, clinician);
         using var checkedIn = await AppointmentTests.ChangeAsync(session.Client, appointment, "CheckIn");
 
         Assert.Equal(HttpStatusCode.Conflict, checkedIn.StatusCode);

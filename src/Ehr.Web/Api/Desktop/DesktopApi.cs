@@ -70,6 +70,8 @@ public static class DesktopApi
         desktop.MapPost("/unlock", UnlockAsync);
         desktop.MapPost("/sign-out", SignOutAsync);
         desktop.MapDesktopUpdates();
+        // The app bar's inbox count, either role's (DesktopInboxApi.cs).
+        desktop.MapDesktopInboxCount();
         // The desktop's patient data, a clinician's only, and refused to a build older than the minimum
         // (DesktopVersionFilter).
         var data = desktop.MapGroup("").RequireAuthorization(EhrPolicies.DesktopClinician).RequireDesktopVersion();

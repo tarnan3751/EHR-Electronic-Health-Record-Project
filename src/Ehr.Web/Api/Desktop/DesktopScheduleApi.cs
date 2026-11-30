@@ -23,6 +23,9 @@ namespace Ehr.Web.Api.Desktop;
 // its write and the read of the appointment as it now is, which the answer carries (the page's redirect reads it again).
 // A time the clinician is already booked for is a ValidationProblem with a 409, as the page answers it; a change to an
 // appointment someone else changed first is a 409 Refusal (ScheduleRefusalCodes.Changed), and nothing is saved.
+// A check-in off the appointment's clinic day, or a no-show before its start, is a 409 Refusal in the page's words
+// (ScheduleRefusalCodes.NotNow), and nothing is saved; the appointment's answer says which it allows now (canCheckIn,
+// canNoShow).
 public static class DesktopScheduleApi
 {
     public const string Path = "/api/desktop/schedule";
@@ -64,7 +67,7 @@ public static class DesktopScheduleApi
         {
             var opening = await desk.OpenAsync(id, changing: false, patientId, cancellationToken);
             return copy => opening.Access == AppointmentAccess.Open
-                ? Results.Ok(Describe(opening, copy, clinic, onPrem))
+                ? Results.Ok(Describe(opening, copy, clinic, onPrem, desk))
                 : Refused(opening.Access, onPrem, AppointmentDesk.ChangingNeedsThePanel, copy);
         }, cancellationToken);
 
@@ -77,7 +80,7 @@ public static class DesktopScheduleApi
     static Task<IResult> NoShowAsync(
         Guid patientId, Guid id, VersionRequest request, EhrDbContext db, AppointmentDesk desk, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
         CancellationToken cancellationToken) =>
-        ChangeAsync(patientId, id, "no-show", db, desk, site, clinic, onPrem, _ => desk.NoShowAsync(id, request.Version, cancellationToken), cancellationToken);
+        ChangeAsync(patientId, id, "no-show", db, desk, site, clinic, onPrem, detail => desk.NoShowAsync(detail, request.Version, cancellationToken), cancellationToken);
 
     static Task<IResult> RescheduleAsync(
         Guid patientId, Guid id, RescheduleRequest request, EhrDbContext db, AppointmentDesk desk, AuditSource site, ClinicTime clinic, OnPremStatus onPrem,
@@ -105,6 +108,11 @@ public static class DesktopScheduleApi
             }
 
             var done = await change(opening.Detail!);
+            if (done.Refused is { } reason)
+            {
+                return Refusing(StatusCodes.Status409Conflict, $"{AppointmentDesk.NotSaved} {reason}", ScheduleRefusalCodes.NotNow);
+            }
+
             if (done.Errors.Count > 0)
             {
                 return Problems(done);
@@ -119,7 +127,7 @@ public static class DesktopScheduleApi
             // the chart closed to the caller meanwhile: then only the words.
             var now = await desk.OpenAsync(id, changing: false, patientId, cancellationToken);
             return Results.Ok(new AppointmentSaved(
-                AppointmentDesk.SavedWords[saved], now.Access == AppointmentAccess.Open ? Describe(now, null, clinic, onPrem) : null));
+                AppointmentDesk.SavedWords[saved], now.Access == AppointmentAccess.Open ? Describe(now, null, clinic, onPrem, desk) : null));
         }, cancellationToken);
 
     static Task<IResult> BookingFormAsync(
@@ -160,7 +168,7 @@ public static class DesktopScheduleApi
                     : Refused(AppointmentAccess.PanelOnly, onPrem, AppointmentDesk.BookingNeedsThePanel);
         }, cancellationToken);
 
-    static AppointmentAnswer Describe(AppointmentOpening opening, CopyOf? copy, ClinicTime clinic, OnPremStatus onPrem)
+    static AppointmentAnswer Describe(AppointmentOpening opening, CopyOf? copy, ClinicTime clinic, OnPremStatus onPrem, AppointmentDesk desk)
     {
         var (appointment, patient) = (opening.Detail!.Appointment, opening.Detail.Patient);
         var booked = appointment.Status == AppointmentStatus.Booked;
@@ -175,7 +183,12 @@ public static class DesktopScheduleApi
                 $"{clinic.Plain(appointment.StartsAt, "dddd, MMMM d, yyyy")}, {AppointmentForm.Time(clinic, appointment)}",
                 clinic.Day(appointment.StartsAt), clinic.Plain(appointment.StartsAt, "HH:mm"), appointment.Reason, appointment.Status,
                 AppointmentStatus.Names[appointment.Status], appointment.CancelReason, appointment.Version),
-            Banner(patient, opening.Detail.Allergies), opening.CanChange && onPrem.IsReachable, note, Form(clinic), copy, clinic.Id);
+            Banner(patient, opening.Detail.Allergies), opening.CanChange && onPrem.IsReachable, note, Form(clinic), copy, clinic.Id)
+        {
+            // As the page offers its two buttons: only where it offers its forms, and only when the rule allows each now.
+            CanCheckIn = opening.CanChange && onPrem.IsReachable && desk.CanCheckIn(appointment),
+            CanNoShow = opening.CanChange && onPrem.IsReachable && desk.CanNoShow(appointment),
+        };
     }
 
     static AppointmentPatient Banner(Patient patient, IReadOnlyList<AllergyIntolerance> allergies) => new(

@@ -13,9 +13,9 @@ namespace Ehr.Architecture.Tests;
 // The desktop app's API (Ehr.Web's Api/Desktop and Api/Sync) as it is mapped. Every endpoint but the sign-in and the
 // updates, which are anonymous, takes only policies of the desktop's token. Every route under /api/desktop is a
 // clinician's patient data, and takes DesktopClinician, a clinician's token only, unless it is listed here as not: the
-// sign-in and the updates, the lock and sign-out, which either token may use, and the administration under
-// /api/desktop/admin, which takes DesktopAdmin, an administrator's token only, and nothing else does. Quick text sync,
-// under /api/sync, takes neither. So a route added under /api/desktop is checked as patient data until someone decides
+// sign-in and the updates, the lock and sign-out and the app bar's inbox count, which either token may use (the count
+// takes the Desktop policy alone), and the administration under /api/desktop/admin, which takes DesktopAdmin, an
+// administrator's token only, and nothing else does. Quick text sync, under /api/sync, takes neither. So a route added under /api/desktop is checked as patient data until someone decides
 // otherwise here. Everything but the sign-in, the lock and sign-out refuses a build older than the minimum
 // (DesktopVersionFilter, marked by DesktopVersionRequired). A route added without these turns this red.
 public class DesktopEndpointTests
@@ -26,8 +26,12 @@ public class DesktopEndpointTests
     // Signed in, and never refused for the version: so an old build's lock opens and it can sign out.
     static readonly string[] Unversioned = ["/api/desktop/unlock", "/api/desktop/sign-out"];
 
+    // Signed in with either role's token, and refused to an old build: the app bar's count of the account's own inbox,
+    // which says nothing about any patient (DesktopInboxApi.MapDesktopInboxCount).
+    static readonly string[] EitherRole = ["/api/desktop/inbox/count"];
+
     // Under /api/desktop and not patient data: the anonymous routes, those either token may use, and the administration.
-    static readonly string[] NotPatientData = [.. Anonymous, .. Unversioned];
+    static readonly string[] NotPatientData = [.. Anonymous, .. Unversioned, .. EitherRole];
 
     // What the web's admin pages offer: an administrator's token only (DesktopAdmin).
     const string AdministrationPrefix = DesktopAdminApi.Path + "/";
@@ -75,6 +79,11 @@ public class DesktopEndpointTests
                 problems.Add(administration ? $"{path} is the administration without DesktopAdmin." : $"{path} takes DesktopAdmin, which a clinician's token can't pass.");
             }
 
+            if (EitherRole.Contains(path) && !named.SequenceEqual([EhrPolicies.Desktop]))
+            {
+                problems.Add($"{path} is either role's and should take the Desktop policy alone: {string.Join(", ", named)}.");
+            }
+
             if (!Unversioned.Contains(path) && route.Metadata.GetMetadata<DesktopVersionRequired>() is null)
             {
                 problems.Add($"{path} isn't refused to a build older than the minimum (RequireDesktopVersion).");
@@ -85,7 +94,7 @@ public class DesktopEndpointTests
         {
             "/api/desktop/patients/{id:guid}/chart", "/api/desktop/patients/{id:guid}/emergency-access", "/api/desktop/patients/{id:guid}/assign",
             "/api/desktop/patients/{id:guid}/unassign", "/api/desktop/offline-panel", "/api/desktop/drafts/pull", "/api/sync/quick-texts/", "/api/desktop/admin/staff",
-            "/api/desktop/inbox/", "/api/desktop/inbox/{id:guid}/done", "/api/desktop/patients/{id:guid}/messages", "/api/desktop/patients/{id:guid}/messages/{thread:guid}",
+            "/api/desktop/inbox/", "/api/desktop/inbox/{id:guid}/done", "/api/desktop/inbox/count", "/api/desktop/patients/{id:guid}/messages", "/api/desktop/patients/{id:guid}/messages/{thread:guid}",
             "/api/desktop/patients/{id:guid}/messages/{thread:guid}/reply",
             "/api/desktop/schedule/", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}", "/api/desktop/patients/{patientId:guid}/appointments/",
             "/api/desktop/patients/{patientId:guid}/appointments/new", "/api/desktop/patients/{patientId:guid}/appointments/{id:guid}/check-in",

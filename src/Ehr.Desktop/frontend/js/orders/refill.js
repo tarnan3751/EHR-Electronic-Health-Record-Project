@@ -3,6 +3,7 @@
 
 import { busy, el, loading, muted, notice as standing, screenTitle, tag } from '../dom.js';
 import { focusFirst, read, refusal, textField, when } from './common.js';
+import { countInbox } from '../inbox/count.js';
 import { ask } from '../tauri.js';
 import { orderForm } from './form.js';
 
@@ -74,6 +75,7 @@ async function drawRefill(place, nav, notice, mine, requestId) {
     await busy(decline, async () => {
       const { value, failed } = await ask('orders_decline', { patient: nav.patient.id, request: refill.id, message: form.elements.message.value });
       if (value) {
+        countInbox();
         await nav.reload({ state: 'Declined.' });
         return;
       }

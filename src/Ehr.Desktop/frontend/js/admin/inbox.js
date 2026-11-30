@@ -6,6 +6,7 @@ import { byId, cell, dash, el, empty, failureNotice, link, loading, muted, table
 import { screens } from '../screens.js';
 import { clinicTime, clinicZone } from '../time.js';
 import { openReview } from './access.js';
+import { countInbox } from '../inbox/count.js';
 import { ask } from '../tauri.js';
 
 const section = byId('inbox');
@@ -25,6 +26,7 @@ async function load() {
     if (shown) list.replaceChildren(shown);
     return;
   }
+  countInbox({ listRead: true });
   if (!inbox.items.length) {
     list.replaceChildren(empty(done ? 'Nothing done yet.' : 'Nothing needs your action.'));
     return;
@@ -52,6 +54,7 @@ function row(item, zone) {
   const tr = el('tr', {}, cell('sc-table__mono', clinicTime(item.doneAt ?? item.createdAt, zone)), what,
     item.patientId ? cell('sc-table__id', item.patientId) : dash(), actions);
   tr.dataset.inboxItem = item.kind;
+  tr.dataset.inboxId = item.id;
   return tr;
 }
 
@@ -63,6 +66,8 @@ export const administratorsInbox = {
     list.replaceChildren();
     load();
   },
+  // The list as it is now, in place: the app bar's count changed (inbox/view.js).
+  refresh: () => load(),
   // A tab chosen: Needs action, or Done.
   showDone(value) {
     done = value;

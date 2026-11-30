@@ -14,6 +14,7 @@ import { ask } from '../tauri.js';
 import { administratorsInbox } from '../admin/inbox.js';
 import { openChartAction } from '../patients/actions.js';
 import { showChart } from '../patients/parts.js';
+import { clearInboxCount, countInbox, COUNT_CHANGED } from './count.js';
 import { showView } from '../state.js';
 // The chart's Messages action, registered as it loads (patients/actions.js), which a conversation opens.
 import './messages.js';
@@ -64,6 +65,8 @@ async function load(focusAt = null) {
     if (shown) list.replaceChildren(shown);
     return;
   }
+  // The list as it is now, and the app bar's count with it ("Mark done" draws it again too).
+  countInbox({ listRead: true });
   const parts = [];
   if (inbox.notNow) parts.push(muted(inbox.notNow));
   if (!inbox.items.length) {
@@ -131,8 +134,24 @@ function row(item, zone) {
   if (item.note) actions.append(muted(item.note));
   const tr = el('tr', {}, cell('sc-table__mono', clinicTime(item.doneAt ?? item.createdAt, zone)), what, patient, actions);
   tr.dataset.inboxItem = item.kind;
+  tr.dataset.inboxId = item.id;
   return tr;
 }
+
+// The count changed and no list here asked: an item arrived, or was answered somewhere else. Each list on screen is
+// read again, and the focus stays on the item it was on (or, that item gone, goes to the view's title).
+document.addEventListener(COUNT_CHANGED, async () => {
+  for (const [shown, within, read] of [[roles.clinician, list, () => load()], [roles.admin, administrators, () => administratorsInbox.refresh()]]) {
+    if (!shown || within.offsetParent === null) continue;
+    const active = within.contains(document.activeElement) ? document.activeElement : null;
+    const id = active?.closest('tr[data-inbox-id]')?.dataset.inboxId;
+    const nth = active ? [...active.closest('tr')?.querySelectorAll('a, button') ?? []].indexOf(active) : -1;
+    await read();
+    if (!active || within.contains(document.activeElement)) continue;
+    const row = [...within.querySelectorAll('tr[data-inbox-id]')].find((each) => each.dataset.inboxId === id);
+    (row?.querySelectorAll('a, button')[nth] ?? section.querySelector('h1')).focus();
+  }
+});
 
 // "Mark done": answered, the list again; not sent, the list as it was, with "Try again".
 async function markDone(item, control) {
@@ -192,9 +211,10 @@ export const inboxView = {
     else administratorsInbox.close();
     if (roles.clinician) load();
   },
-  // Signed out: nothing of either list stays, nor whose they were.
+  // Signed out: nothing of either list stays, nor whose they were, nor the app bar's count.
   close() {
     clear();
+    clearInboxCount();
     administratorsInbox.close();
     roles = { clinician: false, admin: false };
     done = false;
