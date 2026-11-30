@@ -22,6 +22,11 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
 
     public const int MaxReasonLength = VisitSummaryConfiguration.MaxReasonLength;
 
+    // What releasing or withdrawing one says for a patient off the clinician's panel: here and in the desktop's notes API.
+    public const string ReleaseOffPanel = "To write a visit summary, add this patient to My patients.";
+
+    public const string WithdrawOffPanel = "To withdraw a visit summary, add this patient to My patients.";
+
     // The three parts, as the form, the note's page and the portal name them.
     public static readonly string[] Parts = ["What we talked about", "What we found", "What happens next"];
 
@@ -59,7 +64,7 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
 
         if (!await phi.IsAssignedAsync(patient, cancel))
         {
-            return new(403, ["To write a visit summary, add this patient to My patients."]);
+            return new(403, [ReleaseOffPanel]);
         }
 
         object summary = new VisitSummary
@@ -100,7 +105,7 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
 
             return refusal.SqlState switch
             {
-                PostgresErrorCodes.InsufficientPrivilege => new(403, ["To write a visit summary, add this patient to My patients."]),
+                PostgresErrorCodes.InsufficientPrivilege => new(403, [ReleaseOffPanel]),
                 PostgresErrorCodes.UniqueViolation => new(409, ["A summary is already released. Withdraw it first to write another."]),
                 _ => new(404, ["This note is unavailable."]),
             };
@@ -109,6 +114,46 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
         {
             db.Entry(summary).State = EntityState.Detached;
         }
+    }
+
+    // "Release visit summary", as the Summary page and the desktop's notes API do it: refused while the note has a
+    // standing summary, then released (ReleaseAsync) and, once released, the patient told (NotifyReleasedAsync).
+    // `portalLink`: the configured portal's, never built from a request (step 6c). The caller has read the note as this
+    // patient's.
+    public async Task<SummaryResult> ReleaseAndNotifyAsync(
+        ClinicalNote note, string? talkedAbout, string? found, string? nextSteps, bool sensitive, string portalLink, CancellationToken cancel)
+    {
+        if ((await phi.NoteSummariesAsync(note, cancel)).Any(summary => summary.WithdrawnAt is null))
+        {
+            return new(409, ["A summary is already released. Withdraw it first to write another."]);
+        }
+
+        var result = await ReleaseAsync(note.PatientId, note.Id, talkedAbout, found, nextSteps, sensitive, cancel);
+        if (result.Status == 200)
+        {
+            await NotifyReleasedAsync(note.PatientId, portalLink, cancel);
+        }
+
+        return result;
+    }
+
+    // "Withdraw summary", as the WithdrawSummary page and the desktop's notes API do it: refused once withdrawn, then
+    // withdrawn (WithdrawAsync) and, when the patient or a proxy had viewed it, the patient told, whatever was sent that
+    // day (NotifyPatientAsync). The caller has read the summary as one of this patient's note's.
+    public async Task<SummaryResult> WithdrawAndNotifyAsync(Guid patient, VisitSummaryEntry summary, string? reason, string portalLink, CancellationToken cancel)
+    {
+        if (summary.WithdrawnAt is not null)
+        {
+            return new(409, ["Already withdrawn."]);
+        }
+
+        var result = await WithdrawAsync(patient, summary.Id, reason, cancel);
+        if (result.Status == 200 && result.Viewed)
+        {
+            await NotifyPatientAsync(patient, portalLink, cancel);
+        }
+
+        return result;
     }
 
     // Withdraws a released summary, with a reason. The caller has read it as a summary of this patient's note. Viewed, in
@@ -134,7 +179,7 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
 
         if (!await phi.IsAssignedAsync(patient, cancel))
         {
-            return new(403, ["To withdraw a visit summary, add this patient to My patients."]);
+            return new(403, [WithdrawOffPanel]);
         }
 
         // Only the column the apps may update; the row is found by its ID, under row-level security.
@@ -153,13 +198,13 @@ public sealed class VisitSummaries(EhrDbContext db, PhiReader phi, NoteWriteAuth
         {
             // No row the database lets this person change: the panel was checked above, so it is no longer there for them.
             await transaction.RollbackToSavepointAsync(savepoint, cancel);
-            return new(403, ["To withdraw a visit summary, add this patient to My patients."]);
+            return new(403, [WithdrawOffPanel]);
         }
         catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.CheckViolation or PostgresErrorCodes.InsufficientPrivilege } refusal)
         {
             await transaction.RollbackToSavepointAsync(savepoint, cancel);
             return refusal.SqlState == PostgresErrorCodes.InsufficientPrivilege
-                ? new(403, ["To withdraw a visit summary, add this patient to My patients."])
+                ? new(403, [WithdrawOffPanel])
                 : new(409, ["Already withdrawn."]);
         }
         finally

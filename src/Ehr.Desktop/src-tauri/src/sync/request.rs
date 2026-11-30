@@ -47,7 +47,7 @@ pub enum Failure {
     /// server's when its 5xx gave any (the cloud app's "Not saved. The clinic's server can't be reached."), or say to
     /// check.
     Unknown(String),
-    /// The server refused this request for a reason of its own (400, 403, 404 or 409), and did nothing: `problem` is the
+    /// The server refused this request for a reason of its own (400, 403, 404, 409 or 422), and did nothing: `problem` is the
     /// words to show, a `Refusal`'s, or a ValidationProblem's field messages together, or else the status; `fields` is
     /// each field's messages, when the server sent them by field; `copy`, the copy that refused, when the body named
     /// one beside `problem`, as the patients API's refusal of a chart does (none from anything else).
@@ -158,6 +158,23 @@ impl Sync {
     ) -> Result<Answered<T>, Failure> {
         self.request(doing, Sent::Once, |server| post(self, server, path, body))
             .await
+    }
+
+    /// A write of raw bytes in `media_type`, such as a chunk of a recording: as `post`, it happens at most once.
+    pub async fn post_bytes<T: DeserializeOwned>(
+        &self,
+        doing: &str,
+        path: &str,
+        media_type: &str,
+        body: &[u8],
+    ) -> Result<Answered<T>, Failure> {
+        self.request(doing, Sent::Once, |server| {
+            self.http
+                .post(format!("{server}{path}"))
+                .header(reqwest::header::CONTENT_TYPE, media_type)
+                .body(body.to_vec())
+        })
+        .await
     }
 
     /// A POST that only reads, and so is safe to send twice: passed over to the next server after a 5xx or a lost
@@ -320,6 +337,7 @@ impl Sync {
                 | StatusCode::FORBIDDEN
                 | StatusCode::NOT_FOUND
                 | StatusCode::CONFLICT
+                | StatusCode::UNPROCESSABLE_ENTITY
         ) {
             return Err(refused(doing, status, response).await);
         }
@@ -367,6 +385,14 @@ async fn server_words(response: Response) -> Option<String> {
         .map(|refusal| refusal.problem)
 }
 
+/// The words of a refusal that is neither a `Refusal` nor a ValidationProblem: a message, or a list of errors.
+#[derive(serde::Deserialize)]
+struct Said {
+    message: Option<String>,
+    #[serde(default)]
+    errors: Vec<String>,
+}
+
 /// A refusal in the server's words: a `Refusal` (`{"problem": …}`), as sign-in reads one, or ASP.NET's ValidationProblem
 /// (`{"errors": {"field": ["message"]}}`), its messages together in field order; with neither, the status. A `copy`
 /// beside them is read on its own, so a body whose copy isn't understood still gives its words.
@@ -392,6 +418,13 @@ async fn refused(doing: &str, status: StatusCode, response: Response) -> Failure
             .collect::<Vec<_>>()
             .join(" ");
         (problem, validation.errors)
+    } else if let Ok(said) = serde_json::from_slice::<Said>(&body)
+        && let Some(words) = said
+            .message
+            .or_else(|| (!said.errors.is_empty()).then(|| said.errors.join(" ")))
+    {
+        // The dictation API's refusals: `{"error", "message"}`, and its reviews' `{"errors": ["…"]}`.
+        (words, BTreeMap::new())
     } else {
         (
             format!("Couldn't {doing}. The server answered {status}."),
@@ -633,6 +666,12 @@ mod tests {
                 )
             } else if request.0.contains("conflict") {
                 (409, "{}".to_owned())
+            } else if request.0.contains("unprocessable") {
+                (
+                    422,
+                    json!({ "error": "review_exists", "message": "Resume or discard the existing dictation review before dictating again." })
+                        .to_string(),
+                )
             } else {
                 (429, "{}".to_owned())
             }
@@ -665,6 +704,16 @@ mod tests {
         assert_eq!(
             String::from(post("/conflict").await.unwrap_err()),
             "Couldn't save. The server answered 409 Conflict."
+        );
+        assert_eq!(
+            post("/unprocessable").await.unwrap_err(),
+            Failure::Refused {
+                status: 422,
+                problem: "Resume or discard the existing dictation review before dictating again."
+                    .to_owned(),
+                fields: BTreeMap::new(),
+                copy: None
+            }
         );
         assert_eq!(
             post("/busy").await.unwrap_err(),

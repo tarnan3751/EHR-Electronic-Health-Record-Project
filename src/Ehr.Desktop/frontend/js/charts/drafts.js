@@ -1,7 +1,7 @@
 // Drafts on the open chart: the draft box (with quick text), saving and editing a draft, and the saved drafts' list.
 
 import { actions, button, byId, el, version } from '../dom.js';
-import { currentPhrases, expansion } from '../quick-text.js';
+import { expandTyped } from '../quick-text.js';
 import { call } from '../tauri.js';
 import { offlineAvailable, reopenChart, selectedPatient } from './state.js';
 
@@ -22,30 +22,8 @@ export function enableDraftSave() {
   draftForm.querySelector('button').disabled = false;
 }
 
-// Only what was typed is expanded: never pasted text, a deletion or an undo. The phrase goes in as typing does where
-// the web view lets it, so undo still works in the box afterwards: put in directly, the phrase left undo doing nothing
-// there, for it or for anything typed before it. How far one undo goes is the web view's own choice: WebKitGTK's takes
-// the phrase together with the words typed before it; Chromium's, in the web app, brings the shortcut back. Putting the
-// phrase in calls this listener again, which waits. The web app's note editor does the same
-// (src/Ehr.Design/wwwroot/js/note-editor.js).
-let expanding = false;
-byId('draft-body').addEventListener('input', (event) => {
-  if (expanding || event.isComposing || (event.inputType !== 'insertText' && event.inputType !== 'insertLineBreak')) return;
-  const box = event.target;
-  // execCommand types into whatever has the focus, so only into the box it was typed in.
-  if (document.activeElement !== box || box.selectionStart !== box.selectionEnd) return;
-  const found = expansion(box.value, box.selectionStart, currentPhrases());
-  if (!found) return;
-  expanding = true;
-  try {
-    box.setSelectionRange(found.start, found.end);
-    if (!document.execCommand('insertText', false, found.body)) box.setRangeText(found.body, found.start, found.end);
-  } finally {
-    expanding = false;
-  }
-  const after = found.start + found.body.length + 1;
-  box.setSelectionRange(after, after);
-});
+// Quick text as the draft is typed (quick-text.js's expandTyped, which the notes editor shares).
+byId('draft-body').addEventListener('input', expandTyped);
 
 export function renderDraft(patient, draft) {
   const labels = {

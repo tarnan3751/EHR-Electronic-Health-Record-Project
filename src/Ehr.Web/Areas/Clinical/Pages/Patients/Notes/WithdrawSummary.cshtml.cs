@@ -42,18 +42,12 @@ public class WithdrawSummaryModel(PhiReader phi, PatientAssignments assignments,
             return refused;
         }
 
-        var result = Summary.WithdrawnAt is not null
-            ? new SummaryResult(StatusCodes.Status409Conflict, ["Already withdrawn."])
-            : await summaries.WithdrawAsync(patientId, summaryId, Reason, HttpContext.RequestAborted);
+        // Refused once withdrawn; viewed before it was withdrawn, the patient is told, whatever was sent that day. The link
+        // is the configured portal's, never built from this request (step 6c). The domain's rules (VisitSummaries), which
+        // the desktop's notes API follows too.
+        var result = await summaries.WithdrawAndNotifyAsync(patientId, Summary, Reason, Links.Build(addresses.Value.PortalBaseUrl, "/portal/summaries"), HttpContext.RequestAborted);
         if (result.Status == StatusCodes.Status200OK)
         {
-            // Viewed before it was withdrawn: the patient is told, whatever was sent that day. The link is the configured
-            // portal's, never built from this request (step 6c).
-            if (result.Viewed)
-            {
-                await summaries.NotifyPatientAsync(patientId, Links.Build(addresses.Value.PortalBaseUrl, "/portal/summaries"), HttpContext.RequestAborted);
-            }
-
             return RedirectToPage("View", null, new { patientId, noteId, done = "withdrawn" }, "summary");
         }
 

@@ -10,6 +10,10 @@
 //   inbox/view.js, inbox/messages.js, schedule/book.js, schedule/view.js, schedule/appointment.js, schedule/parts.js,
 //   patients/view.js, patients/list.js, patients/chart.js, patients/emergency.js, chart-editing/vitals.js,
 //   chart-editing/lists.js, chart-editing/flow.js, patients/actions.js, patients/parts.js,
+//   inbox/view.js, inbox/messages.js,
+//   notes/notes.js, notes/editor.js, notes/review.js, notes/transcript.js, notes/forms.js,
+//   patients/view.js, patients/list.js, patients/chart.js, chart-editing/vitals.js, chart-editing/lists.js,
+//   chart-editing/flow.js, patients/actions.js, patients/parts.js,
 //   admin/staff.js, admin/audit.js, admin/inbox.js, admin/access.js, admin/common.js, screens.js,
 //   charts/view.js, charts/panel.js, charts/chart.js, charts/drafts.js, charts/recording.js, quick-text.js,
 //   charts/state.js, charts/clock.js, state.js, tauri.js, dom.js
@@ -19,6 +23,8 @@
 import { views } from './views.js';
 // The chart's actions register as they load (patients/actions.js).
 import './schedule/book.js';
+// The chart's Notes action, registered as it loads (patients/actions.js).
+import './notes/notes.js';
 import { renderSignIn } from './sign-in.js';
 import { applyLock, applyLockAndRedraw, setServerAnswered, showDeleted } from './lock.js';
 import { renderAccount, renderStatus, renderUpdate, renderVersion } from './status.js';

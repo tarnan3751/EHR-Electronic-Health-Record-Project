@@ -24,6 +24,7 @@ mod chart_access;
 mod chart_editing;
 mod inbox;
 mod key;
+mod notes;
 mod orders;
 mod patients;
 mod rules;
@@ -1393,6 +1394,25 @@ fn main() {
             admin::admin_emergency_access,
             admin::admin_review,
             admin::admin_inbox,
+            notes::notes_list,
+            notes::notes_note,
+            notes::notes_draft,
+            notes::notes_sign,
+            notes::notes_discard,
+            notes::notes_add_addendum,
+            notes::notes_change_sensitivity,
+            notes::notes_release_summary,
+            notes::notes_withdraw_summary,
+            notes::notes_start,
+            notes::notes_editor,
+            notes::notes_save,
+            notes::notes_vitals,
+            notes::notes_review,
+            notes::notes_decide,
+            notes::notes_finish_review,
+            notes::notes_discard_review,
+            notes::notes_dismiss_proposal,
+            notes::notes_dictate,
             chart_access::chart_forms,
             chart_access::chart_ask_form,
             chart_access::chart_form_answers,
