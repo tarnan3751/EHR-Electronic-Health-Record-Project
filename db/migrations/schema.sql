@@ -37,7 +37,7 @@ CREATE TABLE ehr.quick_texts (
 CREATE UNIQUE INDEX ix_quick_texts_shortcut ON ehr.quick_texts (shortcut);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261001063107_InitialQuickText', '10.0.13');
+VALUES ('20261001063107_InitialQuickText', '10.0.16');
 
 COMMIT;
 
@@ -60,7 +60,7 @@ CREATE TABLE ehr.sync_operations (
 CREATE INDEX ix_change_log_transaction_id ON ehr.change_log (transaction_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261007041719_SyncLog', '10.0.13');
+VALUES ('20261007041719_SyncLog', '10.0.16');
 
 COMMIT;
 
@@ -218,7 +218,7 @@ CREATE INDEX ix_staff_users_normalized_email ON ehr.staff_users (normalized_emai
 CREATE UNIQUE INDEX ix_staff_users_normalized_user_name ON ehr.staff_users (normalized_user_name);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261025220332_SecurityFoundation', '10.0.13');
+VALUES ('20261025220332_SecurityFoundation', '10.0.16');
 
 COMMIT;
 
@@ -244,7 +244,7 @@ CREATE UNIQUE INDEX ix_patient_enrollments_code_hash ON ehr.patient_enrollments 
 CREATE INDEX ix_patient_enrollments_patient_id ON ehr.patient_enrollments (patient_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261025223256_PatientEnrollments', '10.0.13');
+VALUES ('20261025223256_PatientEnrollments', '10.0.16');
 
 COMMIT;
 
@@ -270,7 +270,7 @@ CREATE INDEX ix_audit_events_actor_id_occurred_at ON ehr.audit_events (actor_id,
 CREATE INDEX ix_audit_events_patient_id_occurred_at ON ehr.audit_events (patient_id, occurred_at);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261025230200_AuditEventsClientIds', '10.0.13');
+VALUES ('20261025230200_AuditEventsClientIds', '10.0.16');
 
 COMMIT;
 
@@ -291,7 +291,7 @@ CREATE INDEX ix_patient_assignments_clinician_id ON ehr.patient_assignments (cli
 CREATE UNIQUE INDEX ix_patient_assignments_patient_id_clinician_id ON ehr.patient_assignments (patient_id, clinician_id) WHERE ended_at IS NULL;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261027100839_PatientAssignments', '10.0.13');
+VALUES ('20261027100839_PatientAssignments', '10.0.16');
 
 COMMIT;
 
@@ -313,7 +313,7 @@ CREATE INDEX ix_break_glass_accesses_clinician_id_patient_id_expires_at ON ehr.b
 CREATE INDEX ix_break_glass_accesses_patient_id ON ehr.break_glass_accesses (patient_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261027101614_BreakGlass', '10.0.13');
+VALUES ('20261027101614_BreakGlass', '10.0.16');
 
 COMMIT;
 
@@ -336,7 +336,7 @@ CREATE INDEX ix_desktop_sessions_staff_user_id ON ehr.desktop_sessions (staff_us
 CREATE UNIQUE INDEX ix_desktop_sessions_token_hash ON ehr.desktop_sessions (token_hash);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261027102835_DesktopSessions', '10.0.13');
+VALUES ('20261027102835_DesktopSessions', '10.0.16');
 
 COMMIT;
 
@@ -410,7 +410,7 @@ CREATE INDEX ix_encounters_patient_id ON ehr.encounters (patient_id);
 CREATE INDEX ix_medication_statements_patient_id ON ehr.medication_statements (patient_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261115092953_ChartSections', '10.0.13');
+VALUES ('20261115092953_ChartSections', '10.0.16');
 
 COMMIT;
 
@@ -444,7 +444,7 @@ END
 $$;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261115104258_PatientSearchIndexes', '10.0.13');
+VALUES ('20261115104258_PatientSearchIndexes', '10.0.16');
 
 COMMIT;
 
@@ -465,7 +465,7 @@ CREATE INDEX ix_clinical_drafts_clinician_id ON ehr.clinical_drafts (clinician_i
 CREATE INDEX ix_clinical_drafts_patient_id ON ehr.clinical_drafts (patient_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261115202104_ClinicalDrafts', '10.0.13');
+VALUES ('20261115202104_ClinicalDrafts', '10.0.16');
 
 COMMIT;
 
@@ -503,7 +503,7 @@ CREATE INDEX ix_clinical_notes_patient_id_signed_at ON ehr.clinical_notes (patie
 CREATE INDEX ix_clinical_notes_signer_id ON ehr.clinical_notes (signer_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261116000819_ClinicalNotes', '10.0.13');
+VALUES ('20261116000819_ClinicalNotes', '10.0.16');
 
 COMMIT;
 
@@ -604,7 +604,7 @@ CREATE INDEX ix_orders_signer_id ON ehr.orders (signer_id);
 CREATE INDEX ix_orders_type_catalog_code ON ehr.orders (type, catalog_code);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261116033502_Orders', '10.0.13');
+VALUES ('20261116033502_Orders', '10.0.16');
 
 COMMIT;
 
@@ -637,7 +637,7 @@ CREATE INDEX ix_observations_order_id_patient_id ON ehr.observations (order_id, 
 CREATE INDEX ix_observations_patient_id_effective_at ON ehr.observations (patient_id, effective_at);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261116040750_Observations', '10.0.13');
+VALUES ('20261116040750_Observations', '10.0.16');
 
 COMMIT;
 
@@ -696,7 +696,7 @@ CREATE INDEX ix_ai_note_reviews_patient_id ON ehr.ai_note_reviews (patient_id);
 CREATE UNIQUE INDEX ix_ai_note_reviews_session_id ON ehr.ai_note_reviews (session_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261116052725_AiFieldReviews', '10.0.13');
+VALUES ('20261116052725_AiFieldReviews', '10.0.16');
 
 COMMIT;
 
@@ -730,7 +730,7 @@ ALTER TABLE ehr.orders ADD CONSTRAINT fk_orders_orders_replaces_order_id FOREIGN
 ALTER TABLE ehr.orders ADD CONSTRAINT fk_orders_staff_users_discontinuer_id FOREIGN KEY (discontinuer_id) REFERENCES ehr.staff_users (id) ON DELETE RESTRICT;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261118072929_OrderChanges', '10.0.13');
+VALUES ('20261118072929_OrderChanges', '10.0.16');
 
 COMMIT;
 
@@ -790,7 +790,7 @@ CREATE INDEX ix_chart_history_patient_id_table_name_changed_at ON ehr.chart_hist
 CREATE INDEX ix_clinical_codes_kind_display_key ON ehr.clinical_codes (kind, display_key text_pattern_ops);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261118081856_ChartLists', '10.0.13');
+VALUES ('20261118081856_ChartLists', '10.0.16');
 
 COMMIT;
 
@@ -798,7 +798,7 @@ START TRANSACTION;
 ALTER TABLE ehr.audit_events ADD sensitive boolean NOT NULL DEFAULT FALSE;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261118095004_AuditSensitive', '10.0.13');
+VALUES ('20261118095004_AuditSensitive', '10.0.16');
 
 COMMIT;
 
@@ -821,7 +821,7 @@ $$;
 CREATE UNIQUE INDEX ix_allergy_intolerances_one_no_known_allergy ON ehr.allergy_intolerances (patient_id) WHERE code = 'no-known-allergy' AND clinical_status = 'active';
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261121224028_OneNoKnownAllergy', '10.0.13');
+VALUES ('20261121224028_OneNoKnownAllergy', '10.0.16');
 
 COMMIT;
 
@@ -837,7 +837,7 @@ CREATE INDEX ix_clinical_codes_display ON ehr.clinical_codes USING GIN (to_tsvec
 CREATE INDEX ix_clinical_codes_kind_code ON ehr.clinical_codes (kind, code text_pattern_ops);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261123180010_ClinicalCodeSearch', '10.0.13');
+VALUES ('20261123180010_ClinicalCodeSearch', '10.0.16');
 
 COMMIT;
 
@@ -1007,7 +1007,7 @@ CREATE INDEX ix_drug_interactions_ingredient_b ON ehr.drug_interactions (ingredi
 CREATE INDEX ix_order_result_codes_observation_code ON ehr.order_result_codes (observation_code);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261123180020_ReferenceTables', '10.0.13');
+VALUES ('20261123180020_ReferenceTables', '10.0.16');
 
 COMMIT;
 
@@ -1036,7 +1036,7 @@ CREATE INDEX ix_inbox_items_recipient_id_created_at ON ehr.inbox_items (recipien
 CREATE INDEX ix_inbox_items_recipient_id_done_at ON ehr.inbox_items (recipient_id, done_at) WHERE done_at IS NOT NULL;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261123180030_InboxItems', '10.0.13');
+VALUES ('20261123180030_InboxItems', '10.0.16');
 
 COMMIT;
 
@@ -1073,7 +1073,7 @@ CREATE UNIQUE INDEX ix_appointments_encounter_id ON ehr.appointments (encounter_
 CREATE INDEX ix_appointments_patient_id_starts_at ON ehr.appointments (patient_id, starts_at);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261123190010_Appointments', '10.0.13');
+VALUES ('20261123190010_Appointments', '10.0.16');
 
 COMMIT;
 
@@ -1081,7 +1081,7 @@ START TRANSACTION;
 ALTER TABLE ehr.appointments ADD version integer NOT NULL DEFAULT 1;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261123190020_AppointmentVersion', '10.0.13');
+VALUES ('20261123190020_AppointmentVersion', '10.0.16');
 
 COMMIT;
 
@@ -1118,7 +1118,7 @@ CREATE INDEX ix_messages_patient_id ON ehr.messages (patient_id);
 CREATE INDEX ix_messages_thread_id_sent_at ON ehr.messages (thread_id, sent_at);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261123190030_Messages', '10.0.13');
+VALUES ('20261123190030_Messages', '10.0.16');
 
 COMMIT;
 
@@ -1126,7 +1126,7 @@ START TRANSACTION;
 CREATE INDEX ix_messages_unread_from_staff ON ehr.messages (patient_id) WHERE sender_kind = 'staff' AND read_at IS NULL;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261124052432_UnreadMessagesIndex', '10.0.13');
+VALUES ('20261124052432_UnreadMessagesIndex', '10.0.16');
 
 COMMIT;
 
@@ -1154,7 +1154,7 @@ CREATE UNIQUE INDEX ix_proxy_grants_patient_id_proxy_email ON ehr.proxy_grants (
 CREATE INDEX ix_proxy_grants_proxy_email ON ehr.proxy_grants (proxy_email);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261125200010_ProxyGrants', '10.0.13');
+VALUES ('20261125200010_ProxyGrants', '10.0.16');
 
 COMMIT;
 
@@ -1181,7 +1181,7 @@ CREATE INDEX ix_result_acknowledgments_order_id_patient_id ON ehr.result_acknowl
 CREATE INDEX ix_result_acknowledgments_patient_id ON ehr.result_acknowledgments (patient_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261125210010_OrderResults', '10.0.13');
+VALUES ('20261125210010_OrderResults', '10.0.16');
 
 COMMIT;
 
@@ -1207,7 +1207,7 @@ CREATE UNIQUE INDEX ix_proxy_invitations_code_hash ON ehr.proxy_invitations (cod
 CREATE INDEX ix_proxy_invitations_grant_id ON ehr.proxy_invitations (grant_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261125210020_ProxyOnlyAccounts', '10.0.13');
+VALUES ('20261125210020_ProxyOnlyAccounts', '10.0.16');
 
 COMMIT;
 
@@ -1229,7 +1229,7 @@ ALTER TABLE ehr.drug_interactions ADD CONSTRAINT ck_drug_interactions_level CHEC
 ALTER TABLE ehr.drug_interactions ADD CONSTRAINT ck_drug_interactions_source CHECK (source IN ('ddinter', 'onc', 'fda-label'));
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060100_InteractionSources', '10.0.13');
+VALUES ('20261127060100_InteractionSources', '10.0.16');
 
 COMMIT;
 
@@ -1239,7 +1239,7 @@ ALTER TABLE ehr.orders ADD safety_override_reason character varying(500);
 ALTER TABLE ehr.orders ADD safety_warnings jsonb;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060200_OrderSafety', '10.0.13');
+VALUES ('20261127060200_OrderSafety', '10.0.16');
 
 COMMIT;
 
@@ -1299,7 +1299,7 @@ ALTER TABLE ehr.encounters DROP COLUMN heart_rate_per_minute;
 ALTER TABLE ehr.encounters DROP COLUMN systolic_mm_hg;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060300_VitalSigns', '10.0.13');
+VALUES ('20261127060300_VitalSigns', '10.0.16');
 
 COMMIT;
 
@@ -1307,7 +1307,7 @@ START TRANSACTION;
 CREATE UNIQUE INDEX ux_observations_vital_sign_once ON ehr.observations (patient_id, code, effective_at, encounter_id) NULLS NOT DISTINCT WHERE category = 'vital-signs';
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060400_VitalSignOnce', '10.0.13');
+VALUES ('20261127060400_VitalSignOnce', '10.0.16');
 
 COMMIT;
 
@@ -1340,7 +1340,7 @@ CREATE INDEX ix_note_addenda_note_id_signed_at ON ehr.note_addenda (note_id, sig
 CREATE INDEX ix_note_addenda_patient_id ON ehr.note_addenda (patient_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060500_NoteAddenda', '10.0.13');
+VALUES ('20261127060500_NoteAddenda', '10.0.16');
 
 COMMIT;
 
@@ -1430,7 +1430,7 @@ END
 $$;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060600_VitalCorrections', '10.0.13');
+VALUES ('20261127060600_VitalCorrections', '10.0.16');
 
 COMMIT;
 
@@ -1484,7 +1484,7 @@ END
 $$;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060700_NoteSensitivity', '10.0.13');
+VALUES ('20261127060700_NoteSensitivity', '10.0.16');
 
 COMMIT;
 
@@ -1524,7 +1524,7 @@ END
 $$;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060800_InheritedSensitivity', '10.0.13');
+VALUES ('20261127060800_InheritedSensitivity', '10.0.16');
 
 COMMIT;
 
@@ -1762,7 +1762,7 @@ CREATE UNIQUE INDEX ux_observations_vital_sign_once ON ehr.observations (patient
 ALTER TABLE ehr.observations ADD CONSTRAINT ck_observations_reading CHECK ((reading_id IS NOT NULL) = (category = 'vital-signs' AND code IS NOT NULL AND code IN ('8480-6', '8462-4')));
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127060900_VitalReadings', '10.0.13');
+VALUES ('20261127060900_VitalReadings', '10.0.16');
 
 COMMIT;
 
@@ -2068,7 +2068,7 @@ END
 $$;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127061000_ChildrenRanges', '10.0.13');
+VALUES ('20261127061000_ChildrenRanges', '10.0.16');
 
 COMMIT;
 
@@ -2080,7 +2080,7 @@ CREATE TABLE ehr.lab_keys (
 );
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127070100_LabKeys', '10.0.13');
+VALUES ('20261127070100_LabKeys', '10.0.16');
 
 COMMIT;
 
@@ -2133,7 +2133,7 @@ CREATE INDEX ix_visit_summaries_sensitive_marked_by ON ehr.visit_summaries (sens
 CREATE INDEX ix_visit_summaries_withdrawn_by ON ehr.visit_summaries (withdrawn_by);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127080100_VisitSummaries', '10.0.13');
+VALUES ('20261127080100_VisitSummaries', '10.0.16');
 
 COMMIT;
 
@@ -2177,7 +2177,7 @@ CREATE INDEX ix_refill_requests_requested_by ON ehr.refill_requests (requested_b
 CREATE UNIQUE INDEX ux_refill_requests_open ON ehr.refill_requests (medication_statement_id) WHERE status = 'requested';
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127080200_RefillRequests', '10.0.13');
+VALUES ('20261127080200_RefillRequests', '10.0.16');
 
 COMMIT;
 
@@ -2260,7 +2260,7 @@ CREATE INDEX ix_questionnaire_responses_questionnaire_code ON ehr.questionnaire_
 CREATE UNIQUE INDEX ix_questionnaire_responses_request_id ON ehr.questionnaire_responses (request_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127080300_PreVisitForms', '10.0.13');
+VALUES ('20261127080300_PreVisitForms', '10.0.16');
 
 COMMIT;
 
@@ -2280,7 +2280,7 @@ ALTER TABLE ehr.audit_events ADD CONSTRAINT ck_audit_events_part
                         'download', 'views', 'refills', 'forms')) NOT VALID;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127080400_AuditEventParts', '10.0.13');
+VALUES ('20261127080400_AuditEventParts', '10.0.16');
 
 COMMIT;
 
@@ -2337,7 +2337,7 @@ END
 $$;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127090100_SoapNotes', '10.0.13');
+VALUES ('20261127090100_SoapNotes', '10.0.16');
 
 COMMIT;
 
@@ -2375,7 +2375,7 @@ CREATE UNIQUE INDEX ix_ai_chart_proposals_review_id_ordinal ON ehr.ai_chart_prop
 CREATE INDEX ix_ai_chart_proposals_review_id_patient_id ON ehr.ai_chart_proposals (review_id, patient_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127090200_AiChartProposals', '10.0.13');
+VALUES ('20261127090200_AiChartProposals', '10.0.16');
 
 COMMIT;
 
@@ -2434,7 +2434,7 @@ CREATE INDEX ix_ambient_transcripts_id_patient_id ON ehr.ambient_transcripts (id
 ALTER TABLE ehr.ai_note_reviews ADD CONSTRAINT fk_ai_note_reviews_ambient_consents_consent_id_patient_id FOREIGN KEY (consent_id, patient_id) REFERENCES ehr.ambient_consents (id, patient_id) ON DELETE RESTRICT;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127090300_AmbientListening', '10.0.13');
+VALUES ('20261127090300_AmbientListening', '10.0.16');
 
 COMMIT;
 
@@ -2457,7 +2457,7 @@ CREATE INDEX ix_emergency_access_reviews_reviewer_id ON ehr.emergency_access_rev
 CREATE INDEX ix_audit_events_break_glass ON ehr.audit_events (occurred_at DESC, id DESC) WHERE action = 'break_glass';
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127090400_EmergencyAccessReviews', '10.0.13');
+VALUES ('20261127090400_EmergencyAccessReviews', '10.0.16');
 
 COMMIT;
 
@@ -2467,7 +2467,7 @@ ALTER TABLE ehr.inbox_items DROP CONSTRAINT ck_inbox_items_kind;
 ALTER TABLE ehr.inbox_items ADD CONSTRAINT ck_inbox_items_kind CHECK (kind IN ('message', 'result', 'refill-request', 'emergency-access-review', 'addendum', 'summary-withdrawn', 'form-alert', 'unrouted-result'));
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127100100_UnroutedResults', '10.0.13');
+VALUES ('20261127100100_UnroutedResults', '10.0.16');
 
 COMMIT;
 
@@ -2483,7 +2483,7 @@ CREATE TABLE ehr.staff_user_passkeys (
 CREATE INDEX ix_staff_user_passkeys_user_id ON ehr.staff_user_passkeys (user_id);
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127100200_StaffPasskeys', '10.0.13');
+VALUES ('20261127100200_StaffPasskeys', '10.0.16');
 
 COMMIT;
 
@@ -2495,7 +2495,7 @@ CREATE INDEX ix_desktop_sessions_revoked_by ON ehr.desktop_sessions (revoked_by)
 ALTER TABLE ehr.desktop_sessions ADD CONSTRAINT fk_desktop_sessions_staff_users_revoked_by FOREIGN KEY (revoked_by) REFERENCES ehr.staff_users (id) ON DELETE RESTRICT;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261127100300_DesktopSessionRevokedBy', '10.0.13');
+VALUES ('20261127100300_DesktopSessionRevokedBy', '10.0.16');
 
 COMMIT;
 
@@ -2503,7 +2503,7 @@ START TRANSACTION;
 ALTER TABLE ehr.clinical_drafts ADD discarded_at timestamp with time zone;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261128224003_DiscardClinicalDrafts', '10.0.13');
+VALUES ('20261128224003_DiscardClinicalDrafts', '10.0.16');
 
 COMMIT;
 
@@ -2517,7 +2517,7 @@ ALTER TABLE ehr.clinical_codes ADD search_words tsvector GENERATED ALWAYS AS (CA
 CREATE INDEX ix_clinical_codes_kind_commonness ON ehr.clinical_codes (kind, commonness) WHERE commonness > 0;
 
 INSERT INTO ehr.__ef_migrations_history (migration_id, product_version)
-VALUES ('20261129213751_CodeCommonness', '10.0.13');
+VALUES ('20261129213751_CodeCommonness', '10.0.16');
 
 COMMIT;
 
